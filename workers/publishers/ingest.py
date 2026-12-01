@@ -7,10 +7,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors.arknights import read_arknights_news
 from workers.collectors.rss import read_feed
 from workers.processors.extract import extract_candidates
+from workers.publishers.event_history import record
 
 
 def ingest(engine, location, *, source_key, source_name, game, source_url,
@@ -95,13 +96,3 @@ def reconcile(db, announcement_id, evidence_id, candidates):
             record(db, event, evidence_id, active=False)
             changed += 1
     return changed
-
-
-def record(db, event, evidence_id, *, active):
-    event.active = active
-    event.evidence_id = evidence_id
-    db.flush()
-    db.add(EventRevision(
-        event_id=event.id, evidence_id=evidence_id, active=active,
-        title=event.title, kind=event.kind, starts_on=event.starts_on, ends_on=event.ends_on,
-    ))

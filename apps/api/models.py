@@ -52,6 +52,9 @@ class Event(Base):
     starts_on: Mapped[date] = mapped_column(Date, index=True)
     ends_on: Mapped[date | None] = mapped_column(Date)
     evidence_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"))
+    starts_at: Mapped[str | None] = mapped_column(String(5))
+    ends_at: Mapped[str | None] = mapped_column(String(5))
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text)
 
 
 class EventRevision(Base):
@@ -65,6 +68,9 @@ class EventRevision(Base):
     kind: Mapped[str] = mapped_column(String(32))
     starts_on: Mapped[date] = mapped_column(Date)
     ends_on: Mapped[date | None] = mapped_column(Date)
+    starts_at: Mapped[str | None] = mapped_column(String(5))
+    ends_at: Mapped[str | None] = mapped_column(String(5))
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text)
 
 
 class EventProposalBatch(Base):
@@ -79,3 +85,21 @@ class EventProposalBatch(Base):
     model: Mapped[str] = mapped_column(String(150))
     created_at: Mapped[str] = mapped_column(String(32))
     candidates: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class EventProposalReview(Base):
+    __tablename__ = "event_proposal_reviews"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "candidate_index"),
+        UniqueConstraint("event_id", "announcement_revision_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("event_proposal_batches.id"))
+    candidate_index: Mapped[int]
+    announcement_revision_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"))
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"))
+    status: Mapped[str] = mapped_column(String(16))
+    reviewer: Mapped[str] = mapped_column(String(100))
+    reviewed_at: Mapped[str] = mapped_column(String(32))
+    request: Mapped[dict] = mapped_column(JSON)

@@ -49,7 +49,15 @@ uv run python -m workers.extract_cli run <revision_id>
 uv run python -m workers.extract_cli show <batch_id>
 ```
 
-候选保留原文引文、所在字段、字符位置和年份是否推断。公告改版后旧批次仍可查询，`current` 标记对应快照是否最新。同一公告版本与模型重复运行会返回已有批次。当前 `show` 用于人工核对候选，审核状态与发布入口待后续实现。
+候选保留原文引文、所在字段、字符位置和年份是否推断。同一公告版本与模型重复运行会返回已有批次。`show` 显示候选编号、审核状态、已有日历事件及其 ID。核对引文、北京时间、推断年份和类别后，可以在受信任的运行环境执行：
+
+```powershell
+uv run python -m workers.extract_cli show 1
+uv run python -m workers.extract_cli approve 1 1 --reviewer "审核人"
+uv run python -m workers.extract_cli reject 1 2 --reviewer "审核人" --reason "公告未给出活动日期"
+```
+
+使用实际批次和候选编号。通过审核会立即更新该数据库的日历。`--title` 和 `--kind` 可更正标题、类别。日期必须由已校验的公告原文支持。若新公告版本修改同一项，审核时追加 `--event-id` 并填写原有事件 ID，可保留改期历史。过期批次的待审项无法发布，既有的审核和已发布内容仍可追溯。相同审核命令重跑会返回原决定；每个候选的审核记录只写入一次。跨公告的事件合并留待后续实现。
 
 ## PostgreSQL 与队列
 

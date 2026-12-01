@@ -11,6 +11,7 @@ type Kind = keyof typeof labels;
 type Evidence = { title: string; url: string; observed_at: string; excerpt: string | null };
 type Schedule = {
   id: number; title: string; kind: Kind; starts_on: string; ends_on: string | null;
+  starts_at: string | null; ends_at: string | null;
   game: string; evidence: Evidence; active: boolean;
 };
 
@@ -20,9 +21,14 @@ function nextDay(day: string) {
   return value.toISOString().slice(0, 10);
 }
 
-function dateRange(item: Pick<Schedule, "starts_on" | "ends_on">) {
-  return item.ends_on && item.ends_on !== item.starts_on
-    ? item.starts_on + " 至 " + item.ends_on : item.starts_on;
+function dateRange(item: Pick<Schedule, "starts_on" | "ends_on" | "starts_at" | "ends_at">) {
+  const start = item.starts_at ? item.starts_on + " " + item.starts_at : item.starts_on;
+  if (!item.ends_on) return start;
+  if (item.ends_on !== item.starts_on) {
+    return start + " 至 " + item.ends_on + (item.ends_at ? " " + item.ends_at : "");
+  }
+  if (!item.ends_at) return start;
+  return item.starts_at ? start + "–" + item.ends_at : start + " 截至 " + item.ends_at;
 }
 
 export default function Calendar({ initialDate }: { initialDate: string }) {

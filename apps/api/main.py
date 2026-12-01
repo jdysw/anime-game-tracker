@@ -17,11 +17,11 @@ def health():
     return {"status": "ok"}
 
 
-def evidence(revision, event_key):
+def evidence(revision, event_key, excerpt):
     return {
         "id": revision.id, "title": revision.title, "url": revision.url,
         "observed_at": revision.observed_at,
-        "excerpt": next(
+        "excerpt": excerpt or next(
             (line.strip() for line in revision.body.splitlines()
              if line.strip().startswith(event_key + "|")),
             None,
@@ -33,6 +33,7 @@ def event_fields(item):
     return {
         "title": item.title, "kind": item.kind, "starts_on": item.starts_on,
         "ends_on": item.ends_on, "active": item.active,
+        "starts_at": item.starts_at, "ends_at": item.ends_at,
     }
 
 
@@ -53,7 +54,7 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
     with Session(engine) as db:
         return [
             {"id": event.id, "game": source.game, "source": source.name,
-             "evidence": evidence(revision, event.event_key), **event_fields(event)}
+             "evidence": evidence(revision, event.event_key, event.evidence_excerpt), **event_fields(event)}
             for event, source, revision in db.execute(query.order_by(Event.starts_on, Event.id))
         ]
 
@@ -68,6 +69,7 @@ def history(event_id: int):
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
         ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
         return [
-            {"id": change.id, "evidence": evidence(revision, event.event_key), **event_fields(change)}
+            {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt),
+             **event_fields(change)}
             for change, revision in db.execute(query)
         ]
