@@ -4,17 +4,10 @@ from urllib.parse import urlsplit
 
 import feedparser
 import httpx
-from pydantic import BaseModel
+from workers.collectors.items import CollectedAnnouncement
 
 
-class FeedItem(BaseModel):
-    external_id: str
-    title: str
-    url: str
-    body: str
-
-
-def read_feed(location: str) -> list[FeedItem]:
+def read_feed(location: str) -> list[CollectedAnnouncement]:
     if urlsplit(location).scheme in {"https", "http"}:
         response = httpx.get(location, timeout=20, follow_redirects=True)
         response.raise_for_status()
@@ -32,7 +25,7 @@ def read_feed(location: str) -> list[FeedItem]:
         if urlsplit(url).scheme not in {"https", "http"} or not urlsplit(url).hostname:
             continue
         identity = entry.get("id") or url
-        items.append(FeedItem(
+        items.append(CollectedAnnouncement(
             external_id=sha256(identity.encode()).hexdigest(),
             title=entry.get("title", ""),
             url=url,

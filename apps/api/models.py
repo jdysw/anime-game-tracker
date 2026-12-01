@@ -35,6 +35,7 @@ class AnnouncementRevision(Base):
     title: Mapped[str] = mapped_column(Text)
     url: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
+    content_kind: Mapped[str] = mapped_column(String(24), server_default="rss_summary")
     observed_at: Mapped[str] = mapped_column(String(32))
 
 

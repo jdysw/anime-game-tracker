@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from hashlib import sha256
 
@@ -7,13 +8,22 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+from workers.collectors.arknights import read_arknights_news
 from workers.collectors.rss import read_feed
 from workers.processors.extract import extract_candidates
 
 
-def ingest(engine, location, *, source_key, source_name, game, source_url, publish_structured=False):
+def ingest(engine, location, *, source_key, source_name, game, source_url,
+           publish_structured=False, collector="rss"):
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-    items = read_feed(location)
+    if collector == "arknights":
+        if publish_structured:
+            raise ValueError("真实公告应先归档")
+        items = asyncio.run(read_arknights_news())
+    elif collector == "rss":
+        items = read_feed(location)
+    else:
+        raise ValueError(f"未知采集器: {collector}")
     counts = {"announcements": 0, "events": 0, "rejected": 0}
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     with Session(engine) as db, db.begin():
@@ -40,11 +50,13 @@ def ingest(engine, location, *, source_key, source_name, game, source_url, publi
             revision = db.scalar(select(AnnouncementRevision).filter_by(
                 announcement_id=announcement.id,
             ).order_by(AnnouncementRevision.id.desc()).limit(1))
-            digest = sha256(item.model_dump_json().encode()).hexdigest()
+            # Keep digests compatible with RSS archives created before content_kind was added.
+            digest = sha256(item.model_dump_json(exclude_defaults=True).encode()).hexdigest()
             if revision is None or revision.digest != digest:
                 revision = AnnouncementRevision(
                     announcement_id=announcement.id, digest=digest, title=item.title,
-                    url=item.url, body=item.body, observed_at=observed_at,
+                    url=item.url, body=item.body, content_kind=item.content_kind,
+                    observed_at=observed_at,
                 )
                 db.add(revision)
                 db.flush()

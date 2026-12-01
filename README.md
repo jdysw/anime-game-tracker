@@ -26,6 +26,18 @@ npm run dev
 
 CLI 默认归档 RSS 公告内容。显式指定 `--publish-structured` 时，RSS 描述每行使用 `稳定标识|类型|标题|开始日期|结束日期`，类型为 `launch`、`version`、`activity`，结束日期可空。同一公告的完全有效描述代表该公告的完整日程。使用项目维护者验证过的来源，示例选项主要用于开发验收。
 
+## 归档真实官网公告
+
+在项目根目录执行以下命令，或追加 `--queue` 提交至已启动的 Celery。
+
+```powershell
+uv sync --locked
+uv run alembic upgrade head
+uv run python -m workers.cli --arknights
+```
+
+此命令从明日方舟国服官网采集最多 6 篇最新公告。官网正文仅写入归档，供下一阶段提取候选事件。[来源接入记录](docs/来源接入.md)
+
 ## PostgreSQL 与队列
 
 支持 Docker 的机器可先执行 `docker compose up -d`，为 API、迁移和任务进程设置相同的配置。Compose 凭据仅供本机开发。
