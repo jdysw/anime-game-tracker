@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session
 
+from workers.collection_status import collection_status
 from workers.publishers.review import Kind, ReviewRequest, review_candidate
 from workers.publishers.review_view import batch_details, list_review_batches
 
@@ -42,6 +43,11 @@ class Decision(BaseModel):
 
 def review_router(get_engine):
     router = APIRouter(prefix="/admin", dependencies=[Depends(identify_operator)])
+
+    @router.get("/collection")
+    def collection():
+        with Session(get_engine()) as db:
+            return collection_status(db)
 
     @router.get("/batches")
     def batches(pending: bool = True, before: Annotated[int | None, Query(gt=0)] = None):

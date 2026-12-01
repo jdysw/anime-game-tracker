@@ -1,14 +1,19 @@
+import asyncio
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from bs4 import BeautifulSoup
+from crawlee import ConcurrencySettings
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event
+from workers.collectors import arknights
 from workers.collectors.arknights import ArchiveUnavailable, NEWS_URL, latest_ids, parse_article
 from workers.publishers import ingest as publisher
 
@@ -36,6 +41,39 @@ def test_official_page_uses_ids_and_full_text():
         parse_article(article("17日"), "999")
     with pytest.raises(ValueError, match="正文"):
         parse_article(page("articleData", {"cid": "123", "title": "空"}), "123")
+
+
+def test_sequential_crawls_get_fresh_request_queues(monkeypatch):
+    seen = []
+    bodies = {
+        "/robots.txt": "User-agent: *\nAllow: /\n",
+        "/news": str(page("initialData", {"LATEST": {"list": [{"cid": "123"}]}})),
+        "/news/123": str(article("17日")),
+    }
+
+    class Fixture(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            content_type = "text/plain" if self.path == "/robots.txt" else "text/html"
+            self.send_header("Content-Type", content_type + "; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(bodies[self.path].encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(arknights, "NEWS_URL", f"http://127.0.0.1:{server.server_port}/news")
+    monkeypatch.setattr(arknights, "ConcurrencySettings", lambda **_: ConcurrencySettings(max_concurrency=1))
+    try:
+        for _ in range(2):
+            item, = asyncio.run(arknights.read_arknights_news())
+            assert "维护17日" in item.body
+        assert seen.count("/news") == seen.count("/news/123") == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def test_official_revision_and_failed_batch_preserve_history(tmp_path, monkeypatch):

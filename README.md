@@ -90,6 +90,18 @@ uv run celery -A workers.tasks:app worker --pool=solo --loglevel=INFO
 
 本地验收使用 PostgreSQL 17.12、Redis 7.4.3 的 Windows 测试实例。验证了 Alembic 迁移、网页审核、不同来源并发提交的去重，以及用 Celery 经 Redis 入队、归档明日方舟国服官网公告。部署环境可继续用上面的 Compose 配置。
 
+### 周期采集与告警
+
+完成迁移并启动 Celery 工作进程后，在独立终端使用相同数据库和队列配置启动一个 Celery Beat 实例：
+
+```powershell
+uv run celery -A workers.tasks:app beat --loglevel=INFO --schedule .data/collection-beat
+```
+
+使用自定义数据库地址时，请先创建 `.data` 目录，或将 `--schedule` 指向可写的持久目录。启动 Beat 后，默认每 30 分钟归档一次《明日方舟》国服官网公告。可设置 `TRACKER_ARKNIGHTS_INTERVAL_SECONDS` 调整，最短 60 秒，设为 `0` 可停用该计划。定时任务只归档公告。
+
+在 `/admin` 的「采集运行」查看运行记录和未恢复的告警。暂时性网络或官网错误最多自动重试 3 次，以 15、30、60 秒间隔退避。缺文件或无效输入直接记录失败。同一来源已有活跃采集时会跳过重叠任务。运行超过 30 分钟，或重试长时间未到达时，后台会提示中断。后续成功清除该来源的活跃告警，历史记录仍可追溯。告警显示在后台，无需配置外部通知渠道。
+
 ## 验证
 
 ```powershell

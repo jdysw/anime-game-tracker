@@ -1,19 +1,59 @@
 import os
+from uuid import uuid4
 
-import httpx
 from celery import Celery
+from celery.exceptions import Retry
 
 from apps.api.db import make_engine
-from workers.publishers.ingest import ingest
+from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
+from workers.collectors.arknights import ARKNIGHTS_SOURCE
+
+MAX_RETRIES = 3
+
+
+def scheduled_collections(interval):
+    if interval == 0:
+        return {}
+    if interval < 60:
+        raise ValueError("官网采集间隔须为 0 或至少 60 秒")
+    return {
+        "arknights-cn-archive": {
+            "task": "workers.tasks.ingest_feed",
+            "schedule": interval,
+            "args": (None,),
+            "kwargs": {"trigger": "scheduled", **ARKNIGHTS_SOURCE},
+            "options": {"expires": interval},
+        },
+    }
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
-app.conf.update(accept_content=["json"], task_serializer="json", task_ignore_result=True)
+app.conf.update(
+    accept_content=["json"], task_serializer="json", task_ignore_result=True,
+    timezone="Asia/Shanghai",
+    beat_schedule=scheduled_collections(int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800"))),
+)
 
 
-@app.task(autoretry_for=(httpx.TransportError,), retry_backoff=True, retry_kwargs={"max_retries": 3})
-def ingest_feed(location, **source):
+@app.task(bind=True, max_retries=MAX_RETRIES)
+def ingest_feed(self, location, *, trigger="queued", **source):
     engine = make_engine()
     try:
-        return ingest(engine, location, **source)
+        task_id = self.request.id or str(uuid4())
+        run_id = start_run(engine, source["source_key"], task_id, self.request.retries + 1, trigger)
+        if run_id is None:
+            return {"status": "skipped"}
+        can_retry = not self.request.called_directly and self.request.retries < self.max_retries
+        try:
+            return collect(engine, run_id, location, source, can_retry=can_retry)
+        except CollectionFailed as error:
+            if not (error.retryable and can_retry):
+                raise
+            try:
+                raise self.retry(exc=error, countdown=15 * 2 ** self.request.retries, expires=None)
+            except Retry:
+                raise
+            except Exception:
+                finish_run(engine, run_id, "failed", prior="retrying", error_code="retry_dispatch")
+                raise
     finally:
         engine.dispose()

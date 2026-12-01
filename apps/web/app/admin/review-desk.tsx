@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import CollectionMonitor from "./collection-monitor";
+import type { CollectionStatus } from "./collection-monitor";
 
 const kinds = { launch: "开服", version: "版本", activity: "活动" };
 const states = { pending: "待审核", approved: "已通过", rejected: "已拒绝", outdated: "公告已更新" };
@@ -26,9 +28,10 @@ type Decision = {
   event_id?: number; link_event_id?: number; distinct?: boolean;
 };
 
-async function adminRequest<T>(token: string, route: string, decision?: Decision): Promise<T> {
+async function adminRequest<T>(token: string, route: string, decision?: Decision, signal?: AbortSignal): Promise<T> {
   const response = await fetch("/backend/admin" + route, {
     cache: "no-store",
+    signal,
     method: decision ? "POST" : "GET",
     headers: { Authorization: "Bearer " + token, ...(decision && { "Content-Type": "application/json" }) },
     body: decision ? JSON.stringify(decision) : undefined,
@@ -133,6 +136,30 @@ export default function ReviewDesk() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [view, setView] = useState<"review" | "collection">("review");
+  const [collection, setCollection] = useState<CollectionStatus | null>(null);
+  const [collectionError, setCollectionError] = useState(false);
+  const authenticated = page !== null;
+
+  const refreshCollection = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await adminRequest<CollectionStatus>(token, "/collection", undefined, signal);
+      if (!signal?.aborted) {
+        setCollection(result);
+        setCollectionError(false);
+      }
+    } catch {
+      if (!signal?.aborted) setCollectionError(true);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const controller = new AbortController();
+    void refreshCollection(controller.signal);
+    const interval = window.setInterval(() => void refreshCollection(controller.signal), 30000);
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, [authenticated, refreshCollection]);
 
   async function load(task: () => Promise<void>) {
     setBusy(true);
@@ -177,14 +204,25 @@ export default function ReviewDesk() {
       <label>访问密钥<input required type="password" autoComplete="off" value={token}
         onChange={event => setToken(event.target.value)} /></label>
       <button type="submit" disabled={busy}>进入审核</button>
-    </form> : <div className="review-layout" aria-busy={busy}>
+    </form> : <>
+      <nav className="admin-views" aria-label="管理后台">
+        <button type="button" className="secondary" aria-pressed={view === "review"}
+          onClick={() => setView("review")}>候选审核</button>
+        <button type="button" className="secondary" aria-pressed={view === "collection"}
+          onClick={() => setView("collection")}>
+          采集运行{collection?.alerts.length ? "（" + collection.alerts.length + " 条告警）" : ""}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => {
+          setPage(null); setBatch(null); setToken(""); setError(""); setNotice("");
+          setCollection(null); setCollectionError(false); setView("review");
+        }}>退出</button>
+      </nav>
+      {view === "collection" ? <CollectionMonitor status={collection} error={collectionError}
+        refresh={() => void refreshCollection()} /> : <div className="review-layout" aria-busy={busy}>
       <aside className="review-queue" aria-label="审核批次">
         <div className="review-filters">
           <button type="button" className="secondary" aria-pressed={pending} disabled={busy} onClick={() => filter(true)}>待审核</button>
           <button type="button" className="secondary" aria-pressed={!pending} disabled={busy} onClick={() => filter(false)}>全部</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => {
-            setPage(null); setBatch(null); setToken(""); setError(""); setNotice("");
-          }}>退出</button>
         </div>
         {page.batches.length === 0 && <p>{pending ? "没有待审核批次。" : "尚无候选批次。"}</p>}
         <ul>{page.batches.map(item => <li key={item.id}><button type="button" className="queue-item"
@@ -206,6 +244,7 @@ export default function ReviewDesk() {
             onDecision={decision => decide(candidate, decision)} />)}
         </>}
       </section>
-    </div>}
+      </div>}
+    </>}
   </>;
 }

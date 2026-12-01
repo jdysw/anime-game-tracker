@@ -1,8 +1,9 @@
 import argparse
+from uuid import uuid4
 
 from apps.api.db import make_engine
-from workers.collectors.arknights import NEWS_URL
-from workers.publishers.ingest import ingest
+from workers.collection_runs import CollectionFailed, collect, start_run
+from workers.collectors.arknights import ARKNIGHTS_SOURCE
 
 
 def main():
@@ -23,8 +24,7 @@ def main():
     if arknights:
         if location or args["publish_structured"] or any(args[key] is not None for key in source_fields):
             parser.error("--arknights 使用固定官网来源，来源参数和样例发布选项不可同时使用")
-        args.update(collector="arknights", source_key="arknights-cn", source_name="明日方舟国服官网",
-                    game="明日方舟", source_url=NEWS_URL)
+        args.update(ARKNIGHTS_SOURCE)
     elif not location or not all(args[key] for key in source_fields):
         parser.error("RSS 采集需要位置及全部来源参数")
     if queue:
@@ -33,7 +33,11 @@ def main():
     else:
         engine = make_engine()
         try:
-            print(ingest(engine, location, **args))
+            run_id = start_run(engine, args["source_key"], str(uuid4()), 1, "manual")
+            print(collect(engine, run_id, location, args, can_retry=False)
+                  if run_id is not None else {"status": "skipped"})
+        except (CollectionFailed, ValueError) as error:
+            parser.exit(1, f"{error}\n")
         finally:
             engine.dispose()
 

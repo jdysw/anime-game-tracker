@@ -2,6 +2,7 @@ import json
 import re
 from datetime import timedelta
 from hashlib import sha256
+from uuid import uuid4
 
 from bs4 import BeautifulSoup
 from crawlee import ConcurrencySettings
@@ -13,6 +14,10 @@ from crawlee.storages import RequestQueue
 from workers.collectors.items import CollectedAnnouncement
 
 NEWS_URL = "https://ak.hypergryph.com/news"
+ARKNIGHTS_SOURCE = {
+    "collector": "arknights", "source_key": "arknights-cn", "source_name": "明日方舟国服官网",
+    "game": "明日方舟", "source_url": NEWS_URL,
+}
 ARTICLE_LIMIT = 6
 ARTICLE_BODY = "div._0868052a"
 FLIGHT_PUSH = "self.__next_f.push("
@@ -79,9 +84,15 @@ async def read_arknights_news() -> list[CollectedAnnouncement]:
     failures = []
     ids = []
     storage = MemoryStorageClient()
+    queues = []
+    scope = uuid4().hex
 
-    async def open_queue(**settings):
-        return await RequestQueue.open(**(settings | {"storage_client": storage}))
+    async def open_queue(alias="seed", **settings):
+        # Crawlee caches memory queue wrappers by class and alias across runs in one process.
+        queue = await RequestQueue.open(alias=f"arknights-{alias}-{scope}",
+                                        **(settings | {"storage_client": storage}))
+        queues.append(queue)
+        return queue
 
     request_manager = ThrottlingRequestManager(
         inner=await open_queue(),
@@ -116,7 +127,11 @@ async def read_arknights_news() -> list[CollectedAnnouncement]:
     async def failed(context, error):
         failures.append(f"{context.request.url}: {error}")
 
-    await crawler.run([NEWS_URL])
+    try:
+        await crawler.run([NEWS_URL])
+    finally:
+        for queue in reversed(queues):
+            await queue.drop()
     if failures or not ids or len(items) != len(ids):
         reason = "；".join(failures) or "请求未取得完整公告"
         raise ArchiveUnavailable(f"明日方舟官网采集失败（本批未归档）: {reason}")

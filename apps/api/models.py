@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import JSON, Date, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from apps.api.db import Base
@@ -107,3 +107,26 @@ class EventProposalReview(Base):
         ForeignKey("event_revisions.id", name="fk_event_proposal_reviews_linked_revision"), index=True,
     )
     linked_evidence_excerpt: Mapped[str | None] = mapped_column(Text)
+
+
+class CollectionRun(Base):
+    __tablename__ = "collection_runs"
+    __table_args__ = (
+        UniqueConstraint("task_id", "attempt"),
+        Index("ix_collection_runs_source_id", "source_key", "id"),
+        Index(
+            "uq_collection_runs_active_source", "source_key", unique=True,
+            sqlite_where=text("status = 'running'"), postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(64))
+    attempt: Mapped[int]
+    source_key: Mapped[str] = mapped_column(String(100))
+    trigger: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[str] = mapped_column(String(32))
+    finished_at: Mapped[str | None] = mapped_column(String(32))
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
