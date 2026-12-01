@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from apps.api.db import Base
@@ -65,3 +65,17 @@ class EventRevision(Base):
     kind: Mapped[str] = mapped_column(String(32))
     starts_on: Mapped[date] = mapped_column(Date)
     ends_on: Mapped[date | None] = mapped_column(Date)
+
+
+class EventProposalBatch(Base):
+    __tablename__ = "event_proposal_batches"
+    __table_args__ = (UniqueConstraint("announcement_revision_id", "extractor", "model"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    announcement_revision_id: Mapped[int] = mapped_column(
+        ForeignKey("announcement_revisions.id"), index=True,
+    )
+    extractor: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(150))
+    created_at: Mapped[str] = mapped_column(String(32))
+    candidates: Mapped[list[dict]] = mapped_column(JSON)

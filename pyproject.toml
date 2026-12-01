@@ -13,6 +13,8 @@ dependencies = [
   "uvicorn>=0.34,<1",
   "tzdata>=2025.1",
   "crawlee[beautifulsoup]>=1,<2",
+  "instructor>=1,<2",
+  "openai>=2,<3",
 ]
 
 [dependency-groups]

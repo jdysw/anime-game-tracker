@@ -38,6 +38,19 @@ uv run python -m workers.cli --arknights
 
 此命令从明日方舟国服官网采集最多 6 篇最新公告。官网正文仅写入归档，供下一阶段提取候选事件。[来源接入记录](docs/来源接入.md)
 
+## 提取并复核候选
+
+先升级数据库。配置所选模型的 `TRACKER_LLM_BASE_URL`、`TRACKER_LLM_MODEL` 和 `TRACKER_LLM_API_KEY`。模型服务需要支持 OpenAI 兼容的 Chat Completions JSON 模式。运行 `run` 时，所选官网公告的标题和正文会发给该模型服务。
+
+```powershell
+uv run alembic upgrade head
+uv run python -m workers.extract_cli list
+uv run python -m workers.extract_cli run <revision_id>
+uv run python -m workers.extract_cli show <batch_id>
+```
+
+候选保留原文引文、所在字段、字符位置和年份是否推断。公告改版后旧批次仍可查询，`current` 标记对应快照是否最新。同一公告版本与模型重复运行会返回已有批次。当前 `show` 用于人工核对候选，审核状态与发布入口待后续实现。
+
 ## PostgreSQL 与队列
 
 支持 Docker 的机器可先执行 `docker compose up -d`，为 API、迁移和任务进程设置相同的配置。Compose 凭据仅供本机开发。
