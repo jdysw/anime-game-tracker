@@ -40,7 +40,7 @@ uv run python -m workers.cli --arknights
 
 ## 提取并复核候选
 
-先升级数据库。配置所选模型的 `TRACKER_LLM_BASE_URL`、`TRACKER_LLM_MODEL` 和 `TRACKER_LLM_API_KEY`。模型服务需要支持 OpenAI 兼容的 Chat Completions。默认使用 `json_schema`，只支持 JSON 对象模式的服务可设 `TRACKER_LLM_OUTPUT_MODE=json`。运行 `run` 时，所选官网公告的标题和正文会发给该模型服务。
+先升级数据库。配置所选模型的 `TRACKER_LLM_BASE_URL`、`TRACKER_LLM_MODEL` 和 `TRACKER_LLM_API_KEY`。模型服务需要支持 OpenAI 兼容的 Chat Completions。默认使用 `json_schema`，只支持 JSON 对象模式的服务可设 `TRACKER_LLM_OUTPUT_MODE=json`。模型服务支持关闭推理时，可设 `TRACKER_LLM_REASONING_EFFORT=none`，避免推理占满输出额度。运行 `run` 时，所选官网公告的标题和正文会发给该模型服务。
 
 ```powershell
 uv run alembic upgrade head

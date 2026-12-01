@@ -1,22 +1,15 @@
 import re
-from datetime import date, time
+from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 
 class LocalDateTime(BaseModel):
     day: date
-    clock: time | None = None
+    clock: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     year_inferred: bool
     quote: str = Field(min_length=1, max_length=400)
-
-    @model_validator(mode="after")
-    def check_local_clock(self):
-        if self.clock is not None and self.clock.tzinfo is not None:
-            raise ValueError("使用不带时区偏移的北京时间")
-        return self
-
 
 class Proposal(BaseModel):
     kind: Literal["launch", "version", "activity"]
@@ -38,6 +31,13 @@ class Proposal(BaseModel):
 
 class Proposals(BaseModel):
     events: list[Proposal] = Field(max_length=30)
+
+    @model_validator(mode="after")
+    def check_source(self, info: ValidationInfo):
+        context = info.context or {}
+        if "announcement_body" in context:
+            ground_proposals(self, context["announcement_body"], context["announcement_title"])
+        return self
 
 
 def locate_quote(quote, body, title, *, allow_title=False, near=None):
@@ -66,9 +66,10 @@ def locate_date(value: LocalDateTime, body: str, title: str, near: int | None):
     if not value.year_inferred and match[1] is None:
         raise ValueError("年份应标记为推断")
     if value.clock:
-        hour = f"0?{value.clock.hour}" if value.clock.hour < 10 else str(value.clock.hour)
-        if value.clock.second or value.clock.microsecond or not re.search(
-            rf"(?<!\d){hour}[:：]{value.clock.minute:02d}(?![\d:：])", value.quote,
+        hour, minute = value.clock.split(":")
+        hours = f"0?{hour[1]}" if hour.startswith("0") else hour
+        if not re.search(
+            rf"(?<!\d){hours}[:：]{minute}(?![\d:：])", value.quote,
         ):
             raise ValueError("时刻与公告引文不符")
     return locate_quote(value.quote, body, title, near=near)

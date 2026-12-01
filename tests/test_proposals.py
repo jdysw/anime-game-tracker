@@ -31,6 +31,8 @@ def test_instructor_proposals_are_stored_without_publishing(tmp_path, monkeypatc
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
     monkeypatch.setenv("TRACKER_LLM_BASE_URL", "https://provider.example/v1")
     monkeypatch.setenv("TRACKER_LLM_API_KEY", "offline-test")
+    monkeypatch.setenv("TRACKER_LLM_OUTPUT_MODE", "json_schema")
+    monkeypatch.setenv("TRACKER_LLM_REASONING_EFFORT", "none")
     calls = []
 
     def fake_completion(request):
@@ -38,6 +40,7 @@ def test_instructor_proposals_are_stored_without_publishing(tmp_path, monkeypatc
         calls.append(body)
         assert request.url.path == "/v1/chat/completions"
         assert body["response_format"]["type"] == "json_schema"
+        assert body["reasoning_effort"] == "none"
         return httpx.Response(200, json={
             "id": "test", "object": "chat.completion", "created": 1, "model": "offline",
             "choices": [{"index": 0, "finish_reason": "stop",
