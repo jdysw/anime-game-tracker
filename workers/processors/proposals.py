@@ -40,18 +40,21 @@ class Proposals(BaseModel):
     events: list[Proposal] = Field(max_length=30)
 
 
-def locate_quote(quote, body, title, *, allow_title=False):
+def locate_quote(quote, body, title, *, allow_title=False, near=None):
     if not quote.strip():
         raise ValueError("证据为空")
     offset = body.find(quote)
     if offset >= 0:
+        if near is not None:
+            matches = re.finditer(re.escape(quote), body)
+            offset = min((match.start() for match in matches), key=lambda index: abs(index - near))
         return {"field": "body", "offset": offset, "length": len(quote)}
     if allow_title and (offset := title.find(quote)) >= 0:
         return {"field": "title", "offset": offset, "length": len(quote)}
     raise ValueError("候选证据无法在对应公告快照中定位")
 
 
-def locate_date(value: LocalDateTime, body: str, title: str):
+def locate_date(value: LocalDateTime, body: str, title: str, near: int | None):
     month = f"0?{value.day.month}" if value.day.month < 10 else str(value.day.month)
     day = f"0?{value.day.day}" if value.day.day < 10 else str(value.day.day)
     match = re.search(
@@ -68,17 +71,19 @@ def locate_date(value: LocalDateTime, body: str, title: str):
             rf"(?<!\d){hour}[:：]{value.clock.minute:02d}(?![\d:：])", value.quote,
         ):
             raise ValueError("时刻与公告引文不符")
-    return locate_quote(value.quote, body, title)
+    return locate_quote(value.quote, body, title, near=near)
 
 
 def ground_proposals(proposals: Proposals, body: str, title: str) -> list[dict]:
     candidates = []
     for event in proposals.events:
         candidate = event.model_dump(mode="json")
-        candidate["title_evidence"] = locate_quote(event.title_quote, body, title, allow_title=True)
+        title_evidence = locate_quote(event.title_quote, body, title, allow_title=True)
+        candidate["title_evidence"] = title_evidence
+        near = title_evidence["offset"] if title_evidence["field"] == "body" else None
         if event.start:
-            candidate["start"]["evidence"] = locate_date(event.start, body, title)
+            candidate["start"]["evidence"] = locate_date(event.start, body, title, near)
         if event.end:
-            candidate["end"]["evidence"] = locate_date(event.end, body, title)
+            candidate["end"]["evidence"] = locate_date(event.end, body, title, near)
         candidates.append(candidate)
     return candidates

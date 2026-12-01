@@ -37,7 +37,7 @@ def test_instructor_proposals_are_stored_without_publishing(tmp_path, monkeypatc
         body = json.loads(request.content)
         calls.append(body)
         assert request.url.path == "/v1/chat/completions"
-        assert body["response_format"]["type"] == "json_object"
+        assert body["response_format"]["type"] == "json_schema"
         return httpx.Response(200, json={
             "id": "test", "object": "chat.completion", "created": 1, "model": "offline",
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -91,3 +91,9 @@ def test_evidence_rejects_mismatched_date_even_when_quote_exists():
     })
     with pytest.raises(ValueError, match="日期"):
         ground_proposals(proposals, BODY, "虚构公告")
+
+
+def test_repeated_schedule_is_located_near_its_own_section():
+    body = "前一期 12月02日12:00\n" + BODY
+    _, activity = ground_proposals(Proposals.model_validate(DATA), body, "虚构公告")
+    assert activity["start"]["evidence"]["offset"] == body.rindex("12月02日12:00")
