@@ -1,0 +1,26 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #17213d; background: #e9edf8; font: 16px/1.5 "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+main { width: min(1120px, calc(100% - 32px)); margin: 48px auto 80px; }
+header { border-top: 5px solid #273881; padding: 18px 0 22px; }
+h1 { margin: 0; font-size: clamp(32px, 5vw, 56px); letter-spacing: -.06em; }
+header p { color: #495572; margin: 2px 0; }
+.calendar-panel, .details { background: #fff; padding: clamp(12px, 3vw, 28px); }
+.details { border-top: 1px solid #c9d1e6; }
+.details h2 { margin: 0; }
+a { color: #2b4290; }
+.filters { margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px; }
+button { font: inherit; cursor: pointer; }
+.filters button { color: #273881; border: 1px solid #abb8dc; padding: 5px 13px; background: #fff; }
+.filters button[aria-pressed=true] { background: #273881; color: #fff; border-color: #273881; }
+:focus-visible { outline: 3px solid #ab4400; outline-offset: 3px; }
+.fc { --fc-button-bg-color: #273881; --fc-button-border-color: #273881; --fc-today-bg-color: #edf2ff; }
+.fc .kind-launch { --fc-event-bg-color: #704787; --fc-event-border-color: #704787; }
+.fc .kind-version { --fc-event-bg-color: #273881; --fc-event-border-color: #273881; }
+.fc .kind-activity { --fc-event-bg-color: #176556; --fc-event-border-color: #176556; }
+.fc a.fc-event { cursor: pointer; }
+@media (max-width: 700px) {
+  main { margin-top: 22px; }
+  .fc .fc-toolbar { flex-wrap: wrap; gap: 8px; }
+  .fc .fc-toolbar-title { font-size: 1.15rem; }
+  .fc .fc-daygrid-event { white-space: normal; font-size: .7rem; }
+}

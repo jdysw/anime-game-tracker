@@ -1,0 +1,73 @@
+from datetime import date
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from apps.api.db import make_engine
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+
+app = FastAPI(title="国服二游资讯聚合")
+engine = make_engine()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+def evidence(revision, event_key):
+    return {
+        "id": revision.id, "title": revision.title, "url": revision.url,
+        "observed_at": revision.observed_at,
+        "excerpt": next(
+            (line.strip() for line in revision.body.splitlines()
+             if line.strip().startswith(event_key + "|")),
+            None,
+        ),
+    }
+
+
+def event_fields(item):
+    return {
+        "title": item.title, "kind": item.kind, "starts_on": item.starts_on,
+        "ends_on": item.ends_on, "active": item.active,
+    }
+
+
+@app.get("/events")
+def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None):
+    if start >= end or (end - start).days > 100:
+        raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
+    query = select(Event, Source, AnnouncementRevision).join(
+        Announcement, Event.announcement_id == Announcement.id,
+    ).join(Source, Announcement.source_key == Source.key).join(
+        AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id,
+    ).where(
+        Event.active.is_(True), Source.region == "CN", Event.starts_on < end,
+        func.coalesce(Event.ends_on, Event.starts_on) >= start,
+    )
+    if kind:
+        query = query.where(Event.kind == kind)
+    with Session(engine) as db:
+        return [
+            {"id": event.id, "game": source.game, "source": source.name,
+             "evidence": evidence(revision, event.event_key), **event_fields(event)}
+            for event, source, revision in db.execute(query.order_by(Event.starts_on, Event.id))
+        ]
+
+
+@app.get("/events/{event_id}/history")
+def history(event_id: int):
+    with Session(engine) as db:
+        event = db.get(Event, event_id)
+        if event is None:
+            raise HTTPException(404, "事件不存在")
+        query = select(EventRevision, AnnouncementRevision).join(
+            AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
+        ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
+        return [
+            {"id": change.id, "evidence": evidence(revision, event.event_key), **event_fields(change)}
+            for change, revision in db.execute(query)
+        ]

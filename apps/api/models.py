@@ -1,0 +1,66 @@
+from datetime import date
+
+from sqlalchemy import Date, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from apps.api.db import Base
+
+
+class Source(Base):
+    __tablename__ = "sources"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    game: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(Text)
+    region: Mapped[str] = mapped_column(String(16))
+
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    __table_args__ = (UniqueConstraint("source_key", "external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_key: Mapped[str] = mapped_column(ForeignKey("sources.key"))
+    external_id: Mapped[str] = mapped_column(String(64))
+    observed_at: Mapped[str] = mapped_column(String(32))
+
+
+class AnnouncementRevision(Base):
+    __tablename__ = "announcement_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"), index=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    observed_at: Mapped[str] = mapped_column(String(32))
+
+
+class Event(Base):
+    __tablename__ = "events"
+    __table_args__ = (UniqueConstraint("announcement_id", "event_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"))
+    event_key: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool]
+    title: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(32))
+    starts_on: Mapped[date] = mapped_column(Date, index=True)
+    ends_on: Mapped[date | None] = mapped_column(Date)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"))
+
+
+class EventRevision(Base):
+    __tablename__ = "event_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"))
+    active: Mapped[bool]
+    title: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(32))
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[date | None] = mapped_column(Date)

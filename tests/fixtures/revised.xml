@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>虚构游戏测试公告</title>
+    <link>https://example.com/demo</link>
+    <description>本地验收用虚构数据</description>
+    <item>
+      <guid isPermaLink="false">tracker-demo-01</guid>
+      <title>星港纪事十二月日程（改期）</title>
+      <link>https://example.com/demo/announcement</link>
+      <description><![CDATA[launch|launch|星港纪事国服开服|2026-12-10|
+release|version|星港纪事 1.1 更新|2026-12-18|
+winter|activity|冬日巡游|2026-12-20|2027-01-03]]></description>
+    </item>
+  </channel>
+</rss>

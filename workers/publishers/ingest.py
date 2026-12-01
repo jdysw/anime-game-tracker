@@ -1,0 +1,95 @@
+from datetime import datetime, timezone
+from hashlib import sha256
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+from workers.collectors.rss import read_feed
+from workers.processors.extract import extract_candidates
+
+
+def ingest(engine, location, *, source_key, source_name, game, source_url, publish_structured=False):
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    items = read_feed(location)
+    counts = {"announcements": 0, "events": 0, "rejected": 0}
+    insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
+    with Session(engine) as db, db.begin():
+        db.execute(insert(Source).values(
+            key=source_key, name=source_name, game=game, url=source_url, region="CN",
+        ).on_conflict_do_nothing(index_elements=[Source.key]))
+        source = db.scalar(select(Source).where(Source.key == source_key).with_for_update())
+        if (source.name, source.game, source.url) != (source_name, game, source_url):
+            raise ValueError("来源标识已绑定到其他配置")
+
+        for item in items:
+            announcement = db.scalar(select(Announcement).filter_by(
+                source_key=source_key, external_id=item.external_id,
+            ))
+            if announcement is None:
+                announcement = Announcement(
+                    source_key=source_key, external_id=item.external_id, observed_at=observed_at,
+                )
+                db.add(announcement)
+                db.flush()
+            elif announcement.observed_at >= observed_at:
+                continue
+            announcement.observed_at = observed_at
+            revision = db.scalar(select(AnnouncementRevision).filter_by(
+                announcement_id=announcement.id,
+            ).order_by(AnnouncementRevision.id.desc()).limit(1))
+            digest = sha256(item.model_dump_json().encode()).hexdigest()
+            if revision is None or revision.digest != digest:
+                revision = AnnouncementRevision(
+                    announcement_id=announcement.id, digest=digest, title=item.title,
+                    url=item.url, body=item.body, observed_at=observed_at,
+                )
+                db.add(revision)
+                db.flush()
+                counts["announcements"] += 1
+            if publish_structured:
+                try:
+                    candidates = extract_candidates(item.body)
+                except ValueError:
+                    counts["rejected"] += 1
+                    continue
+                counts["events"] += reconcile(db, announcement.id, revision.id, candidates)
+    return counts
+
+
+def reconcile(db, announcement_id, evidence_id, candidates):
+    current = {
+        event.event_key: event
+        for event in db.scalars(select(Event).filter_by(announcement_id=announcement_id))
+    }
+    changed = 0
+    for candidate in candidates:
+        values = candidate.model_dump(exclude={"key"})
+        event = current.pop(candidate.key, None)
+        if event is None:
+            event = Event(announcement_id=announcement_id, event_key=candidate.key)
+            db.add(event)
+        if not event.active or any(getattr(event, key) != value for key, value in values.items()):
+            for key, value in values.items():
+                setattr(event, key, value)
+            record(db, event, evidence_id, active=True)
+            changed += 1
+        else:
+            event.evidence_id = evidence_id
+    for event in current.values():
+        if event.active:
+            record(db, event, evidence_id, active=False)
+            changed += 1
+    return changed
+
+
+def record(db, event, evidence_id, *, active):
+    event.active = active
+    event.evidence_id = evidence_id
+    db.flush()
+    db.add(EventRevision(
+        event_id=event.id, evidence_id=evidence_id, active=active,
+        title=event.title, kind=event.kind, starts_on=event.starts_on, ends_on=event.ends_on,
+    ))
