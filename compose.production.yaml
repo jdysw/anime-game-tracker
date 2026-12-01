@@ -1,0 +1,97 @@
+name: anime-game-tracker-prod
+
+x-backend: &backend
+  image: anime-game-tracker-backend:local
+  build:
+    context: .
+    dockerfile: infrastructure/docker/Dockerfile
+
+x-database: &database
+  DATABASE_URL: "postgresql+psycopg://tracker:${TRACKER_POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password}@postgres:5432/tracker"
+
+x-queue: &queue
+  CELERY_BROKER_URL: redis://redis:6379/0
+  TRACKER_ARKNIGHTS_INTERVAL_SECONDS: "${TRACKER_ARKNIGHTS_INTERVAL_SECONDS:-1800}"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tracker
+      POSTGRES_USER: tracker
+      POSTGRES_PASSWORD: "${TRACKER_POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password}"
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tracker", "-d", "tracker"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    environment:
+      <<: *database
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *backend
+    environment:
+      <<: *database
+      TRACKER_ADMIN_USER: "${TRACKER_ADMIN_USER:-}"
+      TRACKER_ADMIN_TOKEN: "${TRACKER_ADMIN_TOKEN:-}"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${TRACKER_VPS_API_PORT:-18080}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    environment:
+      <<: [*database, *queue]
+      TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
+      TRACKER_R2_ENDPOINT: "${TRACKER_R2_ENDPOINT:-}"
+      TRACKER_R2_ACCESS_KEY_ID: "${TRACKER_R2_ACCESS_KEY_ID:-}"
+      TRACKER_R2_SECRET_ACCESS_KEY: "${TRACKER_R2_SECRET_ACCESS_KEY:-}"
+    command: ["celery", "-A", "workers.tasks:app", "worker", "--concurrency", "2", "--loglevel=INFO"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    init: true
+    restart: unless-stopped
+
+  beat:
+    <<: *backend
+    environment:
+      <<: *queue
+      TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
+    command: ["celery", "-A", "workers.tasks:app", "beat", "--loglevel=INFO", "--schedule", "/app/.data/collection-beat"]
+    volumes: [beat-data:/app/.data]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    init: true
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  beat-data:

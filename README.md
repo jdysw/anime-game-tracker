@@ -102,6 +102,10 @@ uv run celery -A workers.tasks:app beat --loglevel=INFO --schedule .data/collect
 
 在 `/admin` 的「采集运行」查看运行记录和未恢复的告警。暂时性网络或官网错误最多自动重试 3 次，以 15、30、60 秒间隔退避。缺文件或无效输入直接记录失败。同一来源已有活跃采集时会跳过重叠任务。运行超过 30 分钟，或重试长时间未到达时，后台会提示中断。后续成功清除该来源的活跃告警，历史记录仍可追溯。告警显示在后台，无需配置外部通知渠道。
 
+## 部署和对象归档
+
+Vercel 前台、VPS 后端、Cloudflare HTTPS 接入、私有 R2 归档和备份恢复步骤见 [分层部署](docs/部署.md)。
+
 ## 验证
 
 ```powershell

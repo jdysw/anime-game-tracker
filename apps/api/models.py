@@ -37,6 +37,17 @@ class AnnouncementRevision(Base):
     body: Mapped[str] = mapped_column(Text)
     content_kind: Mapped[str] = mapped_column(String(24), server_default="rss_summary")
     observed_at: Mapped[str] = mapped_column(String(32))
+    archive_key: Mapped[str | None] = mapped_column(String(120))
+    archive_attempts: Mapped[int] = mapped_column(server_default="0")
+    archive_available_at: Mapped[str | None] = mapped_column(String(32))
+    archive_error: Mapped[str | None] = mapped_column(String(24))
+
+    __table_args__ = (
+        Index(
+            "ix_announcement_revisions_archive_pending", "archive_available_at", "id",
+            sqlite_where=text("archive_key IS NULL"), postgresql_where=text("archive_key IS NULL"),
+        ),
+    )
 
 
 class Event(Base):

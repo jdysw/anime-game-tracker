@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
@@ -18,6 +19,16 @@ app.include_router(review_router(lambda: engine))
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    try:
+        with Session(engine) as db:
+            db.execute(select(AnnouncementRevision.archive_key).limit(0))
+    except SQLAlchemyError:
+        raise HTTPException(503, "数据库尚未就绪") from None
+    return {"status": "ready"}
 
 
 def evidence(revision, event_key, excerpt):

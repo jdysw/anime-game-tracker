@@ -7,6 +7,7 @@ from celery.exceptions import Retry
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.snapshot_archive import ObjectArchive, archive_pending
 
 MAX_RETRIES = 3
 
@@ -27,11 +28,31 @@ def scheduled_collections(interval):
     }
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
+schedule = scheduled_collections(int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")))
+if os.getenv("TRACKER_R2_BUCKET"):
+    schedule["archive-announcement-snapshots"] = {
+        "task": "workers.tasks.archive_snapshots",
+        "schedule": 60,
+        "options": {"expires": 60},
+    }
 app.conf.update(
     accept_content=["json"], task_serializer="json", task_ignore_result=True,
     timezone="Asia/Shanghai",
-    beat_schedule=scheduled_collections(int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800"))),
+    beat_schedule=schedule,
 )
+
+
+@app.task
+def archive_snapshots():
+    storage = ObjectArchive.from_env()
+    if storage is None:
+        return {"status": "disabled"}
+    engine = make_engine()
+    try:
+        return archive_pending(engine, storage)
+    finally:
+        engine.dispose()
+        storage.client.close()
 
 
 @app.task(bind=True, max_retries=MAX_RETRIES)
