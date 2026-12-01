@@ -71,7 +71,7 @@ services:
       TRACKER_R2_ENDPOINT: "${TRACKER_R2_ENDPOINT:-}"
       TRACKER_R2_ACCESS_KEY_ID: "${TRACKER_R2_ACCESS_KEY_ID:-}"
       TRACKER_R2_SECRET_ACCESS_KEY: "${TRACKER_R2_SECRET_ACCESS_KEY:-}"
-    command: ["celery", "-A", "workers.tasks:app", "worker", "--concurrency", "2", "--loglevel=INFO"]
+    command: ["celery", "-A", "workers.tasks:app", "worker", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
