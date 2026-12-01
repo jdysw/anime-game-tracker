@@ -69,6 +69,12 @@ uv run python -m workers.extract_cli reject 1 2 --reviewer "审核人" --reason 
 
 重复提示按时间和类别筛选，审核者仍需判断活动是否相同。补充公告存在时间冲突时，应先复核原发布公告的日期。
 
+### 网页审核后台
+
+在启动 FastAPI 的终端设置 `TRACKER_ADMIN_USER` 为审核者名称，并设置 `TRACKER_ADMIN_TOKEN` 为至少 24 字符的随机访问密钥。启动 API 和网站后，打开 `/admin` 并输入密钥。审核者身份由服务端写入记录，本阶段支持一组操作者配置。
+
+审核页支持待审和全部批次、公告引文、重复提示、标题或类别更正、独立发布、关联和拒绝。后台和命令行使用同一套发布规则。环境变量仅设置在 API，勿使用 `NEXT_PUBLIC_` 前缀，也勿将密钥写入项目文件。若从本机以外访问，请在 HTTPS 下部署，并限制后台入口的访问范围。
+
 ## PostgreSQL 与队列
 
 支持 Docker 的机器可先执行 `docker compose up -d`，为 API、迁移和任务进程设置相同的配置。Compose 凭据仅供本机开发。
@@ -81,6 +87,8 @@ uv run celery -A workers.tasks:app worker --pool=solo --loglevel=INFO
 ```
 
 提交任务的 CLI 命令追加 `--queue`。原始文件路径须能被任务进程访问。Redis 仅供受信任的进程使用。前台使用 `TRACKER_API_URL` 在构建时配置 API 地址，默认是 `http://127.0.0.1:8000`。
+
+本地验收使用 PostgreSQL 17.12、Redis 7.4.3 的 Windows 测试实例。验证了 Alembic 迁移、网页审核、不同来源并发提交的去重，以及用 Celery 经 Redis 入队、归档明日方舟国服官网公告。部署环境可继续用上面的 Compose 配置。
 
 ## 验证
 

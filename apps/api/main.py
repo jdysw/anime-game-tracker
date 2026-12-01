@@ -6,11 +6,13 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from apps.api.admin import review_router
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
+app.include_router(review_router(lambda: engine))
 
 
 @app.get("/health")

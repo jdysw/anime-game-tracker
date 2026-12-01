@@ -148,3 +148,40 @@ def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monk
             assert len(client.get("/events", params=month).json()) == 2
     finally:
         engine.dispose()
+
+
+def test_admin_api_requires_token_and_records_configured_operator(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    monkeypatch.delenv("TRACKER_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "operator")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    monkeypatch.setattr(main, "engine", engine)
+
+    try:
+        original = store_batch(engine, "17")
+        current = store_batch(engine, "18")
+        base = f"/admin/batches/{current}"
+        decision = base + "/candidates/1/decision"
+        with TestClient(main.app) as client:
+            assert client.get("/admin/batches").status_code == 503
+            token = "test-only-admin-token-012345"
+            monkeypatch.setenv("TRACKER_ADMIN_TOKEN", token)
+            assert client.get("/admin/batches").status_code == 401
+            assert client.get(base, headers={"Authorization": "Bearer wrong"}).status_code == 401
+            assert client.post(decision, json={"status": "approved"}).status_code == 401
+            headers = {"Authorization": f"Bearer {token}"}
+            response = client.get("/admin/batches", headers=headers)
+            assert response.headers["cache-control"] == "no-store"
+            assert [batch["id"] for batch in response.json()["batches"]] == [current]
+            history = client.get("/admin/batches?pending=false", headers=headers).json()["batches"]
+            assert [(batch["id"], batch["current"]) for batch in history] == [(current, True), (original, False)]
+            assert client.post(decision, headers=headers,
+                               json={"status": "approved", "reviewer": "spoofed"}).status_code == 422
+            assert client.post(decision, headers=headers, json={"status": "approved"}).status_code == 200
+            detail = client.get(base, headers=headers).json()
+            assert detail["candidates"][0]["review"]["reviewer"] == "operator"
+            assert detail["candidates"][0]["review"]["status"] == "approved"
+            assert client.get("/admin/batches", headers=headers).json()["batches"][0]["remaining"] == 2
+    finally:
+        engine.dispose()

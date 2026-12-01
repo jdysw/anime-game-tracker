@@ -1,0 +1,37 @@
+.review-desk { --ink: #17213d; --rail: #edf2ff; --line: #c9d1e6; --action: #273881; }
+.review-desk header a { display: inline-block; margin-bottom: 5px; font-size: .88rem; }
+.review-desk button { background: var(--action); color: white; border: 1px solid var(--action); padding: 7px 12px; }
+.review-desk button:disabled { opacity: .58; cursor: default; }
+.review-desk button.secondary { background: white; color: var(--action); }
+.review-desk button[aria-pressed=true] { background: var(--rail); color: var(--ink); }
+.review-desk input, .review-desk select { display: block; width: 100%; padding: 8px; border: 1px solid #8797bf; background: white; color: var(--ink); font: inherit; }
+.review-login { display: grid; grid-template-columns: minmax(0, 360px) auto; align-items: end; gap: 12px; justify-content: start; background: white; padding: 24px; }
+.review-layout { display: grid; grid-template-columns: minmax(220px, .7fr) minmax(0, 1.65fr); align-items: start; background: white; }
+.review-queue { padding: 20px; min-width: 0; }
+.review-queue ul { list-style: none; padding: 0; margin: 14px 0; }
+.review-queue li { margin-bottom: 7px; }
+.review-filters, .review-targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.review-desk .queue-item { width: 100%; text-align: left; background: white; color: var(--ink); border-color: var(--line); padding: 12px; }
+.queue-item span { display: block; color: #495572; font-size: .83rem; margin-top: 4px; }
+.review-sheet { border-left: 1px solid var(--line); padding: 24px; min-width: 0; }
+.review-sheet h2 { margin: 0 0 6px; font-size: clamp(20px, 3vw, 29px); }
+.candidate { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+.candidate-heading { display: flex; gap: 10px 20px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
+.candidate-heading h3 { margin: 0; font-size: 1.06rem; }
+.candidate-heading span { color: #495572; font-size: .88rem; }
+.candidate-evidence { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 12px 0; }
+.candidate-evidence dt { color: #495572; font-size: .8rem; }
+.candidate-evidence dd { margin: 0; }
+.candidate blockquote { margin: 6px 0; border-left: 3px solid #8797bf; background: var(--rail); padding: 7px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-matches { background: #f0f3fb; padding: 8px 12px; margin-top: 12px; }
+.review-matches ul { margin: 2px 0; padding-left: 20px; }
+.decision-form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.decision-form label { flex: 1 1 155px; min-width: 0; font-size: .88rem; }
+.decision-form .review-targets { flex: 1 1 100%; }
+.review-message { margin: 0 0 10px; padding: 8px 12px; background: white; border-left: 3px solid #176556; }
+.review-message.error { border-color: #9e3824; }
+@media (max-width: 700px) {
+  .review-login, .review-layout { grid-template-columns: 1fr; }
+  .review-sheet { border-left: 0; border-top: 1px solid var(--line); }
+  .review-queue, .review-sheet { padding: 14px; }
+}
