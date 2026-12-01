@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date
 from typing import Literal
 
@@ -6,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
@@ -68,8 +69,21 @@ def history(event_id: int):
         query = select(EventRevision, AnnouncementRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
         ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
+        related = defaultdict(dict)
+        sources = select(EventProposalReview, AnnouncementRevision, Source).join(
+            AnnouncementRevision, EventProposalReview.announcement_revision_id == AnnouncementRevision.id,
+        ).join(Announcement).join(Source).where(
+            EventProposalReview.event_id == event_id,
+            EventProposalReview.linked_event_revision_id.is_not(None),
+        ).order_by(EventProposalReview.id.desc())
+        for review, revision, source in db.execute(sources):
+            related[review.linked_event_revision_id].setdefault(
+                revision.announcement_id,
+                {"source": source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt)},
+            )
         return [
             {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt),
+             "related_sources": list(related[change.id].values()),
              **event_fields(change)}
             for change, revision in db.execute(query)
         ]

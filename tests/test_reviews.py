@@ -11,27 +11,27 @@ from apps.api.models import Announcement, AnnouncementRevision, Event, EventProp
 from workers.publishers.review import ReviewRequest, review_candidate
 
 
-def store_batch(engine, day):
+def store_batch(engine, day, *, source_key="demo", game="样例", region="CN", clock="06:00", title="公开样例"):
     observed_at = "2026-12-01T12:00:00.000000+00:00"
-    quote = f"2026年12月{day}日06:00至12:00"
+    quote = f"2026年12月{day}日{clock}至12:00"
     with Session(engine) as db, db.begin():
-        announcement = db.scalar(select(Announcement))
+        announcement = db.scalar(select(Announcement).filter_by(source_key=source_key))
         if announcement is None:
-            db.add(Source(key="demo", name="虚构来源", game="样例", url="https://example.com", region="CN"))
+            db.add(Source(key=source_key, name="虚构来源", game=game, url="https://example.com", region=region))
             db.flush()
-            announcement = Announcement(source_key="demo", external_id="1", observed_at=observed_at)
+            announcement = Announcement(source_key=source_key, external_id="1", observed_at=observed_at)
             db.add(announcement)
             db.flush()
         revision = AnnouncementRevision(
-            announcement_id=announcement.id, digest=day, title="公开样例",
-            url="https://example.com/news", body="虚构维护\n" + quote,
+            announcement_id=announcement.id, digest=day, title=title,
+            url=f"https://example.com/news/{source_key}", body="虚构维护\n" + quote,
             observed_at=observed_at, content_kind="official_article",
         )
         db.add(revision)
         db.flush()
         candidate = {
             "kind": "activity", "title": "模型候选", "title_quote": "虚构维护",
-            "start": {"day": f"2026-12-{day}", "clock": "06:00", "year_inferred": False, "quote": quote},
+            "start": {"day": f"2026-12-{day}", "clock": clock, "year_inferred": False, "quote": quote},
             "end": {"day": f"2026-12-{day}", "clock": "12:00", "year_inferred": False, "quote": quote},
         }
         batch = EventProposalBatch(
@@ -88,5 +88,63 @@ def test_review_publication_rejects_stale_items_and_preserves_event_identity(tmp
         with Session(engine) as db:
             assert db.scalar(select(func.count()).select_from(EventProposalReview)) == 3
             assert db.scalar(select(func.count()).select_from(Event)) == 1
+    finally:
+        engine.dispose()
+
+
+def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    monkeypatch.setattr(main, "engine", engine)
+    review = ReviewRequest(status="approved", reviewer="tester", kind="activity")
+    month = {"start": "2026-12-01", "end": "2027-01-01"}
+
+    try:
+        primary = store_batch(engine, "17")
+        support = store_batch(engine, "17", source_key="support", title="另一篇公告")
+        other_game = store_batch(engine, "17", source_key="other-game", game="另一个游戏")
+        other_region = store_batch(engine, "17", source_key="other-region", region="JP")
+        different_time = store_batch(engine, "17", source_key="different-time", clock="07:00")
+        _, event_id = review_candidate(engine, primary, 1, review)
+        link = review.model_copy(update={"link_event_id": event_id})
+
+        with pytest.raises(ValueError, match="可能重复"):
+            review_candidate(engine, support, 1, review)
+        with pytest.raises(ValueError, match="时间与现有事件不一致"):
+            review_candidate(engine, different_time, 1, link)
+        for unrelated in (other_game, other_region):
+            with pytest.raises(ValueError, match="同一游戏和地区"):
+                review_candidate(engine, unrelated, 1, link)
+
+        decision = review_candidate(engine, support, 1, link)
+        assert decision[1] == event_id
+        assert review_candidate(engine, support, 1, link) == decision
+        with TestClient(main.app) as client:
+            row, = client.get("/events", params=month).json()
+            assert row["id"] == event_id
+            history = client.get(f"/events/{event_id}/history").json()
+            source, = history[0]["related_sources"]
+            assert source["title"] == "另一篇公告"
+            assert "12月17日" in source["excerpt"]
+
+            support2 = store_batch(engine, "17", source_key="support", title="另一篇公告的新版本")
+            review_candidate(engine, support2, 1, link)
+            history = client.get(f"/events/{event_id}/history").json()
+            assert [entry["title"] for entry in history[0]["related_sources"]] == ["另一篇公告的新版本"]
+
+            revised = store_batch(engine, "18")
+            review_candidate(engine, revised, 1, review.model_copy(update={"event_id": event_id}))
+            history = client.get(f"/events/{event_id}/history").json()
+            assert [row["starts_on"] for row in history] == ["2026-12-18", "2026-12-17"]
+            assert history[0]["related_sources"] == []
+            assert history[1]["related_sources"][0]["title"] == "另一篇公告的新版本"
+
+            sibling = store_batch(engine, "18", source_key="sibling")
+            with pytest.raises(ValueError, match="可能重复"):
+                review_candidate(engine, sibling, 1, review)
+            separate = ReviewRequest(status="approved", reviewer="tester", distinct=True, reason="不同的活动")
+            assert review_candidate(engine, sibling, 1, separate)[1] != event_id
+            assert len(client.get("/events", params=month).json()) == 2
     finally:
         engine.dispose()

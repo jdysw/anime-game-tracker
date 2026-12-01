@@ -1,7 +1,7 @@
 import argparse
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -10,8 +10,9 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.publishers.event_matching import possible_duplicates
 from workers.publishers.review import ReviewRequest, review_candidate
 
 EXTRACTOR = "cn-schedule-v3"
@@ -113,7 +114,10 @@ def main():
         decision.add_argument("--reviewer", required=True)
         decision.add_argument("--reason", required=action == "reject", default="")
         if action == "approve":
-            decision.add_argument("--event-id", type=int)
+            target = decision.add_mutually_exclusive_group()
+            target.add_argument("--event-id", type=int)
+            target.add_argument("--link-event-id", type=int)
+            target.add_argument("--distinct", action="store_true")
             decision.add_argument("--title")
             decision.add_argument("--kind", choices=("launch", "version", "activity"))
     args = parser.parse_args()
@@ -127,6 +131,7 @@ def main():
                 reviewer=args.reviewer, reason=args.reason,
                 event_id=getattr(args, "event_id", None), title=getattr(args, "title", None),
                 kind=getattr(args, "kind", None),
+                link_event_id=getattr(args, "link_event_id", None), distinct=getattr(args, "distinct", False),
             ))
             result = {"review_id": decision_id, "event_id": event_id}
         else:
@@ -144,6 +149,8 @@ def main():
                     if batch is None:
                         raise ValueError("候选批次不存在")
                     revision = db.get(AnnouncementRevision, batch.announcement_revision_id)
+                    announcement = db.get(Announcement, revision.announcement_id)
+                    source = db.get(Source, announcement.source_key)
                     current = db.scalar(current_revisions().where(AnnouncementRevision.id == revision.id))
                     decisions = {row.candidate_index: row for row in db.scalars(
                         select(EventProposalReview).filter_by(batch_id=batch.id),
@@ -153,7 +160,9 @@ def main():
                         "current": current is not None, "model": batch.model,
                         "candidates": [
                             {**candidate, "number": number,
-                             "review": review_summary(decisions.get(number), current is not None)}
+                             "review": review_summary(decisions.get(number), current is not None),
+                             "possible_duplicates": duplicate_summary(db, source, candidate)
+                             if current is not None and number not in decisions else []}
                             for number, candidate in enumerate(batch.candidates, 1)
                         ],
                         "published_events": [
@@ -175,7 +184,23 @@ def review_summary(decision, current):
     if decision is None:
         return {"status": "pending" if current else "outdated"}
     return {"status": decision.status, "reviewer": decision.reviewer, "reviewed_at": decision.reviewed_at,
-            "reason": decision.request["reason"], "event_id": decision.event_id}
+            "reason": decision.request["reason"], "event_id": decision.event_id,
+            "linked": decision.linked_event_revision_id is not None}
+
+
+def duplicate_summary(db, source, candidate):
+    start = candidate.get("start")
+    if start is None:
+        return []
+    clock = start.get("clock")
+    events = possible_duplicates(db, source, candidate["kind"], date.fromisoformat(start["day"]),
+                                 clock[:5] if clock else None)
+    return [
+        {"id": event.id, "title": event.title, "starts_on": event.starts_on.isoformat(),
+         "starts_at": event.starts_at, "ends_on": event.ends_on.isoformat() if event.ends_on else None,
+         "ends_at": event.ends_at}
+        for event in events
+    ]
 
 
 if __name__ == "__main__":

@@ -103,3 +103,7 @@ class EventProposalReview(Base):
     reviewer: Mapped[str] = mapped_column(String(100))
     reviewed_at: Mapped[str] = mapped_column(String(32))
     request: Mapped[dict] = mapped_column(JSON)
+    linked_event_revision_id: Mapped[int | None] = mapped_column(
+        ForeignKey("event_revisions.id", name="fk_event_proposal_reviews_linked_revision"), index=True,
+    )
+    linked_evidence_excerpt: Mapped[str | None] = mapped_column(Text)

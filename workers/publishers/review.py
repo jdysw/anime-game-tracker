@@ -3,12 +3,15 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
+from apps.api.models import (
+    Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
+)
 from workers.processors.proposals import Proposals
 from workers.publishers.event_history import record
+from workers.publishers.event_matching import game_events, possible_duplicates, same_schedule
 
 Kind = Literal["launch", "version", "activity"]
 
@@ -18,13 +21,20 @@ class ReviewRequest(BaseModel):
     reviewer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     event_id: int | None = Field(default=None, gt=0)
+    link_event_id: int | None = Field(default=None, gt=0)
+    distinct: bool = False
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
     kind: Kind | None = None
 
     @model_validator(mode="after")
-    def check_rejection(self):
-        if self.status == "rejected" and (not self.reason or self.event_id or self.title or self.kind):
+    def check_review_action(self):
+        publication = self.event_id or self.link_event_id or self.distinct or self.title or self.kind
+        if self.status == "rejected" and (not self.reason or publication):
             raise ValueError("拒绝候选需要说明原因，且不能指定发布参数")
+        if self.link_event_id and (self.event_id or self.title or self.distinct):
+            raise ValueError("关联来源不能同时更新现有日程或新建独立事件")
+        if self.distinct and (self.event_id or not self.reason):
+            raise ValueError("确认独立事件时需要说明原因")
         return self
 
 
@@ -38,13 +48,18 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             raise ValueError("批次或候选编号不存在")
         revision = db.get(AnnouncementRevision, batch.announcement_revision_id)
         announcement = db.get(Announcement, revision.announcement_id)
+        source = db.get(Source, announcement.source_key)
+        if engine.dialect.name == "postgresql":
+            # Serializes the duplicate check across source rows for one game and region.
+            lock_key = f"tracker:review:{source.region}:{source.game}"
+            db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
         # PostgreSQL ingestion and review acquire the same source lock before checking revisions.
         db.execute(select(Source.key).where(Source.key == announcement.source_key).with_for_update()).one()
         existing = db.scalar(select(EventProposalReview).filter_by(
             batch_id=batch_id, candidate_index=candidate_number,
         ))
         if existing is not None:
-            if existing.request != request:
+            if {"link_event_id": None, "distinct": False, **existing.request} != request:
                 raise ValueError("此候选已有审核决定")
             return existing.id, existing.event_id
         latest_id = db.scalar(select(AnnouncementRevision.id).filter_by(
@@ -54,6 +69,8 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             raise ValueError("公告已修订，请审核最新快照")
 
         event = None
+        linked_revision_id = None
+        linked_excerpt = None
         if review.status == "approved":
             candidate = {**batch.candidates[candidate_number - 1]}
             for key in ("start", "end"):
@@ -66,34 +83,56 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             ).events[0]
             if proposal.start is None:
                 raise ValueError("候选缺少有证据的开始日期，无法发布")
-            if review.event_id is None:
-                event = Event(announcement_id=announcement.id, event_key=f"review-{batch_id}-{candidate_number}")
-                db.add(event)
-            else:
+            kind = review.kind or proposal.kind
+            excerpts = [proposal.start.quote]
+            if proposal.end and proposal.end.quote != proposal.start.quote:
+                excerpts.append(proposal.end.quote)
+            excerpt = "\n".join(excerpts)
+            if review.link_event_id:
+                event = db.scalar(game_events(source).where(Event.id == review.link_event_id))
+                if event is None or event.announcement_id == announcement.id:
+                    raise ValueError("关联需要同一游戏和地区下另一篇公告的有效事件")
+                if event.kind != kind or not same_schedule(event, proposal):
+                    raise ValueError("候选的类别或已知时间与现有事件不一致，请复核证据")
+                linked_revision_id = db.scalar(select(EventRevision.id).filter_by(
+                    event_id=event.id,
+                ).order_by(EventRevision.id.desc()).limit(1))
+                if linked_revision_id is None:
+                    raise ValueError("现有事件缺少发布历史")
+                linked_excerpt = excerpt
+            elif review.event_id:
                 event = db.get(Event, review.event_id)
                 if event is None or event.announcement_id != announcement.id:
                     raise ValueError("只能更新同一公告下的日历事件")
+            else:
+                if not review.distinct:
+                    matches = possible_duplicates(db, source, kind, proposal.start.day, proposal.start.clock)
+                    if matches:
+                        choices = "、".join(f"{item.id} {item.title}" for item in matches)
+                        raise ValueError(f"发现可能重复的日程：{choices}。请选择关联、更新或确认独立")
+                event = Event(announcement_id=announcement.id, event_key=f"review-{batch_id}-{candidate_number}")
+                db.add(event)
+            if event.id is not None:
                 if db.scalar(select(EventProposalReview.id).filter_by(
                     event_id=event.id, announcement_revision_id=revision.id,
                 )):
                     raise ValueError("此日历事件已由当前公告版本审核发布")
 
-            event.title = review.title or proposal.title
-            event.kind = review.kind or proposal.kind
-            event.starts_on, event.starts_at = proposal.start.day, proposal.start.clock
-            event.ends_on, event.ends_at = (
-                (proposal.end.day, proposal.end.clock) if proposal.end else (None, None)
-            )
-            excerpts = [proposal.start.quote]
-            if proposal.end and proposal.end.quote != proposal.start.quote:
-                excerpts.append(proposal.end.quote)
-            event.evidence_excerpt = "\n".join(excerpts)
-            record(db, event, revision.id, active=True)
+            if linked_revision_id is None:
+                event.title = review.title or proposal.title
+                event.kind = kind
+                event.starts_on, event.starts_at = proposal.start.day, proposal.start.clock
+                event.ends_on, event.ends_at = (
+                    (proposal.end.day, proposal.end.clock) if proposal.end else (None, None)
+                )
+                event.evidence_excerpt = excerpt
+                record(db, event, revision.id, active=True)
 
         decision = EventProposalReview(
             batch_id=batch_id, candidate_index=candidate_number, announcement_revision_id=revision.id,
             event_id=event.id if event else None, status=review.status, reviewer=review.reviewer,
             reviewed_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"), request=request,
+            linked_event_revision_id=linked_revision_id, linked_evidence_excerpt=linked_excerpt,
         )
         db.add(decision)
         db.flush()

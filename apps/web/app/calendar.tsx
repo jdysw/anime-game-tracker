@@ -14,6 +14,9 @@ type Schedule = {
   starts_at: string | null; ends_at: string | null;
   game: string; evidence: Evidence; active: boolean;
 };
+type ScheduleChange = Omit<Schedule, "game"> & {
+  related_sources: (Evidence & { id: number; source: string })[];
+};
 
 function nextDay(day: string) {
   const value = new Date(day + "T00:00:00Z");
@@ -38,7 +41,7 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
   const [kind, setKind] = useState<Kind | "">("");
   const [selected, setSelected] = useState<Schedule | null>(null);
   const [status, setStatus] = useState<"empty" | "error" | "">("");
-  const [changes, setChanges] = useState<Omit<Schedule, "game">[]>([]);
+  const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
 
   async function selectEvent(item: Schedule) {
@@ -115,6 +118,12 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
           {new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai"}).format(new Date(change.evidence.observed_at))}
         </time>
         {change.evidence.excerpt && <details><summary>查看该版证据</summary><p>{change.evidence.excerpt}</p></details>}
+        {change.related_sources?.length > 0 && <ul aria-label="关联公告">
+          {change.related_sources.map((source) => <li key={source.id}>
+            <a href={source.url} rel="noreferrer">{source.title}</a>
+            {source.excerpt && <details><summary>查看关联证据</summary><p>{source.excerpt}</p></details>}
+          </li>)}
+        </ul>}
       </li>)}</ol>
     </section>}
   </>;
