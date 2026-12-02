@@ -5,7 +5,6 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import listPlugin from "@fullcalendar/list";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EventInput } from "@fullcalendar/core";
 
 const labels = { launch: "开服", version: "版本更新", activity: "限时活动" };
 type Kind = keyof typeof labels;
@@ -54,28 +53,6 @@ function displayTitle(title: string) {
   return title.replace(/^\[(?:明日方舟|活动预告)\]/, "");
 }
 
-function calendarEvents(items: Schedule[], month: boolean, start: string, end: string): EventInput[] {
-  return items.flatMap((item): EventInput[] => {
-    const shared = {
-      title: displayTitle(item.title), allDay: true, interactive: true,
-      classNames: ["kind-" + item.kind], extendedProps: { schedule: item },
-    };
-    if (!month) return [{ ...shared, id: String(item.id), start: item.starts_on,
-      end: item.ends_on ? nextDay(item.ends_on) : undefined }];
-
-    const milestones = [{ day: item.starts_on, marker: "start" }];
-    if (item.ends_on && item.ends_on !== item.starts_on) {
-      milestones.push({ day: item.ends_on, marker: "end" });
-    }
-    return milestones.filter(({ day }) => day >= start && day < end).map(({ day, marker }) => ({
-      ...shared, id: item.id + "-" + marker, start: day,
-      classNames: [...shared.classNames, "calendar-milestone", "milestone-" + marker],
-      extendedProps: { schedule: item, marker, rank: item.kind !== "activity" ? 0 :
-        item.title.includes("SideStory") ? 1 : 2 },
-    }));
-  });
-}
-
 export default function Calendar({ initialDate }: { initialDate: string }) {
   const calendar = useRef<FullCalendar>(null);
   const eventRequest = useRef<AbortController | null>(null);
@@ -93,17 +70,6 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
   const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
-  const [calendarView, setCalendarView] = useState("dayGridMonth");
-  const [compact, setCompact] = useState(false);
-  const monthView = calendarView === "dayGridMonth";
-
-  useEffect(() => {
-    const layout = window.matchMedia("(max-width: 600px)");
-    function update() { setCompact(layout.matches); }
-    update();
-    layout.addEventListener("change", update);
-    return () => layout.removeEventListener("change", update);
-  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -162,22 +128,23 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
     eventRequest.current?.abort();
     const request = new AbortController();
     eventRequest.current = request;
-    const start = startStr.slice(0, 10);
-    const end = endStr.slice(0, 10);
-    const query = new URLSearchParams({ start, end });
+    const query = new URLSearchParams({ start: startStr.slice(0, 10), end: endStr.slice(0, 10) });
     if (kind) query.set("kind", kind);
     try {
       const response = await fetch("/backend/events?" + query, { signal: request.signal });
       if (!response.ok) throw new Error();
       const results: Schedule[] = await response.json();
-      const events = calendarEvents(results, monthView, start, end);
-      if (!request.signal.aborted) setStatus(events.length ? "" : "empty");
-      return events;
+      if (!request.signal.aborted) setStatus(results.length ? "" : "empty");
+      return results.map((item) => ({
+        id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
+        end: item.ends_on ? nextDay(item.ends_on) : undefined,
+        classNames: ["kind-" + item.kind], interactive: true, extendedProps: { schedule: item },
+      }));
     } catch {
       if (!request.signal.aborted) setStatus("error");
       return [];
     }
-  }, [kind, monthView]);
+  }, [kind]);
 
   const today = agenda?.filter(item => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
     .sort((left, right) => Number(right.starts_on === initialDate) - Number(left.starts_on === initialDate)
@@ -228,21 +195,10 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
       </div>
       </div>
       {status === "error" && <p className="calendar-message" role="alert">日程暂时无法加载。 <button onClick={() => calendar.current?.getApi().refetchEvents()}>重试</button></p>}
-      {status === "empty" && <p className="calendar-message" role="status">
-        {monthView ? "这一时段没有开始或截止的日程。" : "这一时段暂无日程。"}
-      </p>}
-      {monthView && <p className="calendar-caption">月历标出开始和截止日期，周视图可查看活动持续时段。</p>}
+      {status === "empty" && <p className="calendar-message" role="status">这一时段暂无日程。</p>}
       <FullCalendar ref={calendar} plugins={[dayGridPlugin, listPlugin]} locale={zhCn}
         initialDate={initialDate} initialView="dayGridMonth" timeZone="Asia/Shanghai" height="auto"
-        dayMaxEvents={monthView ? (compact ? 0 : 2) : 3}
-        moreLinkText={count => monthView && compact ? count + " 项" : "+" + count}
-        eventOrder={monthView ? "rank,title" : "start,-duration,allDay,title"}
-        eventDidMount={({ el, event }) => { el.title = event.title; }}
-        datesSet={({ view }) => setCalendarView(view.type)}
-        eventContent={({ event }) => event.extendedProps.marker ? <span className="milestone-line">
-          <span>{event.extendedProps.marker === "end" ? "截止" : "开始"}</span>
-          <strong>{event.title}</strong>
-        </span> : true}
+        dayMaxEvents={3} moreLinkText={count => "+" + count}
         headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,listMonth" }}
         views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"}, listMonth: {buttonText: "列表"} }}
         eventClick={({ event }) => void selectEvent(event.extendedProps.schedule as Schedule)}
