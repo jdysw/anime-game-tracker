@@ -5,7 +5,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from apps.api.models import CollectionRun
-from workers.collectors.arknights import ArchiveUnavailable
+from workers.collectors.official_pages import ArchiveUnavailable
 from workers.publishers.ingest import ingest
 
 RUN_TIMEOUT = timedelta(minutes=30)

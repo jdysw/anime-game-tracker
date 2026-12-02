@@ -4,12 +4,17 @@ from uuid import uuid4
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.endfield import ENDFIELD_SOURCE
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("location", nargs="?")
-    parser.add_argument("--arknights", action="store_true", help="归档明日方舟国服官网公告")
+    official = parser.add_mutually_exclusive_group()
+    official.add_argument("--arknights", dest="official", action="store_const", const="arknights",
+                          help="归档明日方舟国服官网公告")
+    official.add_argument("--endfield", dest="official", action="store_const", const="endfield",
+                          help="归档明日方舟：终末地国服官网公告")
     parser.add_argument("--source-key")
     parser.add_argument("--source-name")
     parser.add_argument("--game")
@@ -19,12 +24,12 @@ def main():
     args = vars(parser.parse_args())
     queue = args.pop("queue")
     location = args.pop("location")
-    arknights = args.pop("arknights")
+    official = args.pop("official")
     source_fields = ("source_key", "source_name", "game", "source_url")
-    if arknights:
+    if official:
         if location or args["publish_structured"] or any(args[key] is not None for key in source_fields):
-            parser.error("--arknights 使用固定官网来源，来源参数和样例发布选项不可同时使用")
-        args.update(ARKNIGHTS_SOURCE)
+            parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
+        args.update(ARKNIGHTS_SOURCE if official == "arknights" else ENDFIELD_SOURCE)
     elif not location or not all(args[key] for key in source_fields):
         parser.error("RSS 采集需要位置及全部来源参数")
     if queue:

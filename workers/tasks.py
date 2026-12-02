@@ -8,31 +8,41 @@ from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
 from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.endfield import ENDFIELD_SOURCE
+from workers.endfield_review import run_endfield_review
 from workers.snapshot_archive import ObjectArchive, archive_pending
 
 MAX_RETRIES = 3
 
 
-def scheduled_collections(interval):
-    if interval == 0:
-        return {}
-    if interval < 60:
-        raise ValueError("官网采集间隔须为 0 或至少 60 秒")
-    return {
-        "arknights-cn-archive": {
+def scheduled_collections(interval, endfield_interval=0):
+    schedule = {}
+    for source, seconds in ((ARKNIGHTS_SOURCE, interval), (ENDFIELD_SOURCE, endfield_interval)):
+        if seconds == 0:
+            continue
+        if seconds < 60:
+            raise ValueError("官网采集间隔须为 0 或至少 60 秒")
+        schedule[source["source_key"] + "-archive"] = {
             "task": "workers.tasks.ingest_feed",
-            "schedule": interval,
+            "schedule": seconds,
             "args": (None,),
-            "kwargs": {"trigger": "scheduled", **ARKNIGHTS_SOURCE},
-            "options": {"expires": interval},
-        },
-    }
+            "kwargs": {"trigger": "scheduled", **source},
+            "options": {"expires": seconds},
+        }
+    return schedule
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
-schedule = scheduled_collections(int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")))
-if schedule:
+schedule = scheduled_collections(
+    int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_ENDFIELD_INTERVAL_SECONDS", "1800")),
+)
+if "arknights-cn-archive" in schedule:
     schedule["arknights-auto-review"] = {
         "task": "workers.tasks.review_arknights", "schedule": 300, "options": {"expires": 300},
+    }
+if "endfield-cn-archive" in schedule:
+    schedule["endfield-auto-review"] = {
+        "task": "workers.tasks.review_endfield", "schedule": 300, "options": {"expires": 300},
     }
 if os.getenv("TRACKER_R2_BUCKET"):
     schedule["archive-announcement-snapshots"] = {
@@ -52,6 +62,15 @@ def review_arknights():
     engine = make_engine()
     try:
         return run_auto_review(engine)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_endfield():
+    engine = make_engine()
+    try:
+        return run_endfield_review(engine)
     finally:
         engine.dispose()
 

@@ -8,4 +8,4 @@ class CollectedAnnouncement(BaseModel):
     title: str
     url: str
     body: str
-    content_kind: Literal["rss_summary", "official_article"] = "rss_summary"
+    content_kind: Literal["rss_summary", "official_article", "official_media"] = "rss_summary"

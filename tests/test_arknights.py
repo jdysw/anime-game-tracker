@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event
-from workers.collectors import arknights
-from workers.collectors.arknights import ArchiveUnavailable, NEWS_URL, latest_ids, parse_article
+from workers.collectors import arknights, official_pages
+from workers.collectors.arknights import NEWS_URL, latest_ids, parse_article
+from workers.collectors.official_pages import ArchiveUnavailable
 from workers.publishers import ingest as publisher
 
 
@@ -64,7 +65,7 @@ def test_sequential_crawls_get_fresh_request_queues(monkeypatch):
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr(arknights, "NEWS_URL", f"http://127.0.0.1:{server.server_port}/news")
-    monkeypatch.setattr(arknights, "ConcurrencySettings", lambda **_: ConcurrencySettings(max_concurrency=1))
+    monkeypatch.setattr(official_pages, "ConcurrencySettings", lambda **_: ConcurrencySettings(max_concurrency=1))
     try:
         for _ in range(2):
             item, = asyncio.run(arknights.read_arknights_news())

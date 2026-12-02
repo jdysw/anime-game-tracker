@@ -1,17 +1,11 @@
 import json
 import re
-from datetime import timedelta
 from hashlib import sha256
-from uuid import uuid4
 
 from bs4 import BeautifulSoup
-from crawlee import ConcurrencySettings
-from crawlee.crawlers import BeautifulSoupCrawler
-from crawlee.request_loaders import ThrottlingRequestManager
-from crawlee.storage_clients import MemoryStorageClient
-from crawlee.storages import RequestQueue
 
 from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.official_pages import article_text, read_official_pages
 
 NEWS_URL = "https://ak.hypergryph.com/news"
 ARKNIGHTS_SOURCE = {
@@ -21,10 +15,6 @@ ARKNIGHTS_SOURCE = {
 ARTICLE_LIMIT = 6
 ARTICLE_BODY = "div._0868052a"
 FLIGHT_PUSH = "self.__next_f.push("
-
-
-class ArchiveUnavailable(RuntimeError):
-    pass
 
 
 def page_property(soup: BeautifulSoup, name: str):
@@ -64,9 +54,7 @@ def parse_article(soup: BeautifulSoup, cid: str) -> CollectedAnnouncement:
     article = soup.select_one(ARTICLE_BODY)
     if article is None:
         raise ValueError(f"官网公告缺少正文: {cid}")
-    for tag in article.select("br, p, li, h1, h2, h3, h4, blockquote, tr"):
-        tag.append("\n")
-    body = "\n".join(line.strip() for line in article.get_text().splitlines() if line.strip())
+    body = article_text(article)
     title = data["title"].strip()
     if not body or not title:
         raise ValueError(f"官网公告标题或正文为空: {cid}")
@@ -80,59 +68,8 @@ def parse_article(soup: BeautifulSoup, cid: str) -> CollectedAnnouncement:
 
 
 async def read_arknights_news() -> list[CollectedAnnouncement]:
-    items = {}
-    failures = []
-    ids = []
-    storage = MemoryStorageClient()
-    queues = []
-    scope = uuid4().hex
-
-    async def open_queue(alias="seed", **settings):
-        # Crawlee caches memory queue wrappers by class and alias across runs in one process.
-        queue = await RequestQueue.open(alias=f"arknights-{alias}-{scope}",
-                                        **(settings | {"storage_client": storage}))
-        queues.append(queue)
-        return queue
-
-    request_manager = ThrottlingRequestManager(
-        inner=await open_queue(),
-        domains=["ak.hypergryph.com"],
-        request_manager_opener=open_queue,
-        max_domain_stall=timedelta(minutes=1),
+    return await read_official_pages(
+        NEWS_URL, ARKNIGHTS_SOURCE["source_name"],
+        lambda soup: [f"{NEWS_URL}/{cid}" for cid in latest_ids(soup)],
+        lambda soup, url: parse_article(soup, url.rsplit("/", 1)[-1]), ARTICLE_LIMIT,
     )
-    crawler = BeautifulSoupCrawler(
-        max_request_retries=1,
-        max_requests_per_crawl=1 + ARTICLE_LIMIT,
-        concurrency_settings=ConcurrencySettings(max_concurrency=1, max_tasks_per_minute=12),
-        respect_robots_txt_file=True,
-        retry_on_blocked=False,
-        storage_client=storage,
-        request_manager=request_manager,
-        configure_logging=False,
-    )
-
-    @crawler.router.default_handler
-    async def crawl(context):
-        url = context.request.url
-        if context.request.loaded_url != url:
-            raise ValueError(f"官网页面发生跳转: {url}")
-        if url == NEWS_URL:
-            ids.extend(latest_ids(context.soup))
-            await context.add_requests([f"{NEWS_URL}/{cid}" for cid in ids])
-        else:
-            cid = url.rsplit("/", 1)[-1]
-            items[cid] = parse_article(context.soup, cid)
-
-    @crawler.failed_request_handler
-    async def failed(context, error):
-        failures.append(f"{context.request.url}: {error}")
-
-    try:
-        await crawler.run([NEWS_URL])
-    finally:
-        for queue in reversed(queues):
-            await queue.drop()
-    if failures or not ids or len(items) != len(ids):
-        reason = "；".join(failures) or "请求未取得完整公告"
-        raise ArchiveUnavailable(f"明日方舟官网采集失败（本批未归档）: {reason}")
-    return [items[cid] for cid in ids]

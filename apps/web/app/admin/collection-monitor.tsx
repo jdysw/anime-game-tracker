@@ -16,7 +16,7 @@ type Run = {
 export type CollectionStatus = { runs: Run[]; alerts: Run[] };
 
 function sourceLabel(key: string) {
-  return key === "arknights-cn" ? "明日方舟国服官网" : key;
+  return ({ "arknights-cn": "明日方舟国服官网", "endfield-cn": "终末地国服官网" } as Record<string, string>)[key] ?? key;
 }
 
 export default function CollectionMonitor({ status, error, refresh }: {
