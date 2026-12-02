@@ -61,6 +61,7 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
   const [title, setTitle] = useState(candidate.title);
   const [reason, setReason] = useState("");
   const [correcting, setCorrecting] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
   const [start, setStart] = useState(candidate.start ?? emptyPoint);
   const [end, setEnd] = useState(candidate.end ?? emptyPoint);
   const canPublish = Boolean(candidate.start || correcting);
@@ -85,7 +86,9 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
   return <article className="candidate">
     <div className="candidate-heading">
       <h3>{candidate.title}</h3>
-      <span>{candidate.review.linked ? "已关联" : states[candidate.review.status]}</span>
+      <span className={"review-status status-" + candidate.review.status}>
+        {candidate.review.linked ? "已关联" : states[candidate.review.status]}
+      </span>
     </div>
     <dl className="candidate-evidence">
       <div><dt>类别</dt><dd>{kinds[candidate.kind]}</dd></div>
@@ -96,11 +99,18 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
     </dl>
     <details open={pending || undefined}>
       <summary>公告引文</summary>
-      {[...new Set([candidate.title_quote, candidate.start?.quote, candidate.end?.quote].filter(Boolean))].map(quote =>
-        <blockquote key={quote}>{quote}</blockquote>)}
+      {[...new Set([candidate.title_quote, candidate.start?.quote, candidate.end?.quote].filter((quote): quote is string => Boolean(quote)))].map(quote =>
+        <div className="review-quote" key={quote}>
+          <blockquote>{quote}</blockquote>
+          <button type="button" className="secondary" onClick={async () => {
+            try { await navigator.clipboard.writeText(quote); setCopyStatus("已复制引文。"); }
+            catch { setCopyStatus("无法复制，请直接选中引文。"); }
+          }}>复制</button>
+        </div>)}
+      {copyStatus && <p className="review-copy-status" role="status">{copyStatus}</p>}
     </details>
     {candidate.review.reviewer && <p>审核者 {candidate.review.reviewer}{candidate.review.reason && " · " + candidate.review.reason}</p>}
-    {pending && candidate.automation_note && <p>{candidate.automation_note}</p>}
+    {pending && candidate.automation_note && <p className="review-attention">{candidate.automation_note}</p>}
     {pending && candidate.possible_duplicates.length > 0 && <div className="review-matches">
       <strong>可能重复</strong>
       <ul>{candidate.possible_duplicates.map(item =>
@@ -169,6 +179,9 @@ export default function ReviewDesk() {
   const [page, setPage] = useState<BatchPage | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [pending, setPending] = useState(true);
+  const [queueQuery, setQueueQuery] = useState("");
+  const [cursors, setCursors] = useState<(number | null)[]>([null]);
+  const [candidateNumber, setCandidateNumber] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -206,16 +219,27 @@ export default function ReviewDesk() {
     finally { setBusy(false); }
   }
 
-  function refresh(pendingOnly: boolean, before?: number) {
+  function refresh(pendingOnly: boolean, before?: number | null) {
     return adminRequest<BatchPage>(token, "/batches?pending=" + pendingOnly + (before ? "&before=" + before : ""));
   }
 
-  function filter(pendingOnly: boolean, before?: number) {
+  function filter(pendingOnly: boolean, nextCursors: (number | null)[] = [null]) {
     void load(async () => {
-      const next = await refresh(pendingOnly, before);
+      const next = await refresh(pendingOnly, nextCursors.at(-1));
       setPage(next);
       setPending(pendingOnly);
+      setCursors(nextCursors);
       setBatch(null);
+      setCandidateNumber(null);
+    });
+  }
+
+  function openBatch(id: number) {
+    void load(async () => {
+      const current = await adminRequest<Batch>(token, "/batches/" + id);
+      setBatch(current);
+      setCandidateNumber(current.candidates.find(item => item.review.status === "pending")?.number
+        ?? current.candidates[0]?.number ?? null);
     });
   }
 
@@ -224,19 +248,30 @@ export default function ReviewDesk() {
     const route = "/batches/" + batch.batch_id;
     void load(async () => {
       await adminRequest(token, route + "/candidates/" + candidate.number + "/decision", decision);
+      setNotice("已保存审核决定。");
       const [nextBatch, nextPage] = await Promise.all([
-        adminRequest<Batch>(token, route), refresh(pending),
+        adminRequest<Batch>(token, route), refresh(pending, cursors.at(-1)),
       ]);
       setBatch(nextBatch);
       setPage(nextPage);
-      setNotice("已保存审核决定。");
+      const waiting = nextBatch.candidates.filter(item => item.review.status === "pending");
+      setCandidateNumber(waiting.find(item => item.number > candidate.number)?.number
+        ?? waiting[0]?.number ?? candidate.number);
     });
   }
+
+  const shownCandidate = batch?.candidates.find(item => item.number === candidateNumber);
+  const waitingCount = batch?.candidates.filter(item => item.review.status === "pending").length ?? 0;
+  const nextPending = page?.batches.find(item => item.remaining > 0 && item.current && item.id !== batch?.batch_id);
+  const query = queueQuery.normalize("NFKC").trim().toLowerCase();
+  const queue = page?.batches.filter(item => (item.title + " " + item.game + " " + item.source)
+    .normalize("NFKC").toLowerCase().includes(query)) ?? [];
 
   return <>
     {error && <p className="review-message error" role="alert">{error}</p>}
     {notice && <p className="review-message" role="status">{notice}</p>}
     {!page ? <form className="review-login" onSubmit={event => { event.preventDefault(); filter(true); }}>
+      <h2>登录审核后台</h2>
       <label>访问密钥<input required type="password" autoComplete="off" value={token}
         onChange={event => setToken(event.target.value)} /></label>
       <button type="submit" disabled={busy}>进入审核</button>
@@ -249,36 +284,62 @@ export default function ReviewDesk() {
           采集运行{collection?.alerts.length ? "（" + collection.alerts.length + " 条告警）" : ""}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => {
-          setPage(null); setBatch(null); setToken(""); setError(""); setNotice("");
+          setPage(null); setBatch(null); setToken(""); setError(""); setNotice(""); setQueueQuery(""); setCursors([null]);
+          setCandidateNumber(null);
           setCollection(null); setCollectionError(false); setView("review");
         }}>退出</button>
       </nav>
       {view === "collection" ? <CollectionMonitor status={collection} error={collectionError}
         refresh={() => void refreshCollection()} /> : <div className="review-layout" aria-busy={busy}>
       <aside className="review-queue" aria-label="审核批次">
+        <h2>公告队列</h2>
         <div className="review-filters">
           <button type="button" className="secondary" aria-pressed={pending} disabled={busy} onClick={() => filter(true)}>待审核</button>
           <button type="button" className="secondary" aria-pressed={!pending} disabled={busy} onClick={() => filter(false)}>全部</button>
         </div>
-        {page.batches.length === 0 && <p>{pending ? "没有待审核批次。" : "尚无候选批次。"}</p>}
-        <ul>{page.batches.map(item => <li key={item.id}><button type="button" className="queue-item"
+        <label className="queue-search">本页筛选<input type="search" value={queueQuery}
+          placeholder="按标题或游戏筛选" onChange={event => setQueueQuery(event.target.value)} /></label>
+        {queue.length === 0 && <p className="review-empty">{query ? "本页没有匹配的公告。" :
+          pending ? "没有待审核批次。" : "尚无候选批次。"}</p>}
+        <ul>{queue.map(item => <li key={item.id}><button type="button" className="queue-item"
           aria-pressed={batch?.batch_id === item.id} disabled={busy}
-          onClick={() => void load(async () => setBatch(await adminRequest<Batch>(token, "/batches/" + item.id)))}>
+          onClick={() => openBatch(item.id)}>
           <strong>{item.title}</strong>
-          <span>{item.game} · {item.current ? item.remaining + " 条待审核" : "公告已更新"}</span>
+          <span>{item.game}<span className={item.current && item.remaining ? "queue-pending" : ""}>
+            {item.current ? item.remaining + " 待审" : "公告已更新"}
+          </span></span>
         </button></li>)}</ul>
-        {page.next_before && <button type="button" className="secondary" disabled={busy}
-          onClick={() => filter(pending, page.next_before ?? undefined)}>下一页</button>}
+        {(cursors.length > 1 || page.next_before) && <div className="review-pages">
+          <button type="button" className="secondary" disabled={busy || cursors.length < 2}
+            onClick={() => filter(pending, cursors.slice(0, -1))}>上一页</button>
+          <span>第 {cursors.length} 页</span>
+          <button type="button" className="secondary" disabled={busy || !page.next_before}
+            onClick={() => filter(pending, [...cursors, page.next_before])}>下一页</button>
+        </div>}
       </aside>
       <section className="review-sheet" aria-label="批次详情">
-        {!batch ? <p>选择公告批次查看候选日程。</p> : <>
-          <h2>{batch.title}</h2>
-          <a href={batch.source_url} target="_blank" rel="noreferrer">{batch.source}原文</a>
-          {batch.body && <details className="review-original"><summary>查看归档正文</summary><pre>{batch.body}</pre></details>}
-          {batch.candidates.length === 0 && <p>此公告没有候选日程。</p>}
-          {batch.candidates.map(candidate => <CandidateReview key={batch.batch_id + "-" + candidate.number}
-            candidate={candidate} published={batch.published_events} busy={busy}
-            onDecision={decision => decide(candidate, decision)} />)}
+        {!batch ? <div className="review-empty review-empty-sheet"><h2>选择公告</h2><p>从公告队列打开一条公告，查看候选日程和证据。</p></div> : <>
+          <div className="review-sheet-heading">
+            <div><p>{batch.game} · {waitingCount} 条待审</p><h2>{batch.title}</h2></div>
+            <a href={batch.source_url} target="_blank" rel="noreferrer">打开官方公告 ↗</a>
+          </div>
+          {batch.candidates.length > 1 && <div className="candidate-nav" aria-label="切换候选日程">
+            {batch.candidates.map(candidate => <button type="button" key={candidate.number} title={candidate.title}
+              className={"secondary status-" + candidate.review.status}
+              aria-pressed={candidate.number === candidateNumber} disabled={busy}
+              onClick={() => setCandidateNumber(candidate.number)}>{candidate.number} · {states[candidate.review.status]}</button>)}
+          </div>}
+          {batch.candidates.length === 0 && <p className="review-empty">此公告没有候选日程。</p>}
+          <div className="review-inspector">
+            {shownCandidate && <CandidateReview key={batch.batch_id + "-" + shownCandidate.number}
+              candidate={shownCandidate} published={batch.published_events} busy={busy}
+              onDecision={decision => decide(shownCandidate, decision)} />}
+            {batch.body && <section className="review-original" aria-label="归档正文">
+              <h3>归档正文</h3><pre tabIndex={0}>{batch.body}</pre>
+            </section>}
+          </div>
+          {!waitingCount && nextPending && <button type="button" className="secondary next-review"
+            disabled={busy} onClick={() => openBatch(nextPending.id)}>下一批待审 →</button>}
         </>}
       </section>
       </div>}

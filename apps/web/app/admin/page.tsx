@@ -8,11 +8,14 @@ export const metadata: Metadata = {
 };
 
 export default function AdminPage() {
-  return <main className="review-desk">
-    <header>
+  return <div className="admin-surface"><main className="review-desk">
+    <header className="admin-header">
+      <div>
+      <h1>审核工作台</h1>
+      <p>处理待定日程，核对出处与时间。</p>
+      </div>
       <a href="/">国服二游日历</a>
-      <h1>公告审核</h1>
     </header>
     <ReviewDesk />
-  </main>;
+  </main></div>;
 }

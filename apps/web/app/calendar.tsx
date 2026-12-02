@@ -52,6 +52,16 @@ function displayTitle(title: string) {
   return title.replace(/^\[(?:明日方舟|活动预告)\]/, "");
 }
 
+function sourceUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+  } catch {
+    // Missing or malformed sources still allow access to the site details.
+  }
+  return "";
+}
+
 async function getSchedules(start: string, end: string, signal: AbortSignal): Promise<Schedule[]> {
   const query = new URLSearchParams({ start, end });
   const response = await fetch("/backend/events?" + query, { signal });
@@ -171,7 +181,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     .map(item => ({
       id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
       end: item.ends_on ? nextDay(item.ends_on) : undefined, classNames: ["kind-" + item.kind],
-      interactive: true, extendedProps: { schedule: item },
+      url: sourceUrl(item.evidence.url), interactive: true, extendedProps: { schedule: item },
     })), [calendarRows, filters, now]);
   const filteredAgenda = agenda?.filter(item => matchesSchedule(item, filters, now));
   const today = filteredAgenda?.filter(item => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
@@ -228,7 +238,20 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         dayMaxEvents={3} moreLinkText={count => "+" + count}
         headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,listMonth" }}
         views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"}, listMonth: {buttonText: "列表"} }}
-        eventClick={({ event }) => void selectEvent(event.extendedProps.schedule as Schedule)}
+        eventDidMount={({ el, event }) => {
+          if (!event.url) return;
+          const link = el instanceof HTMLAnchorElement ? el : el.querySelector<HTMLAnchorElement>("a[href]");
+          if (link) {
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.title = "打开官方公告";
+          }
+        }}
+        eventClick={({ event, jsEvent }) => {
+          jsEvent.preventDefault();
+          if (event.url) window.open(event.url, "_blank", "noopener,noreferrer");
+          else void selectEvent(event.extendedProps.schedule as Schedule);
+        }}
         datesSet={({ startStr, endStr }) => {
           const start = startStr.slice(0, 10);
           const end = endStr.slice(0, 10);
