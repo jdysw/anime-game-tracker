@@ -5,6 +5,7 @@ from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
+from workers.collectors.mihoyo import MIHOYO_SOURCES
 
 
 def main():
@@ -15,6 +16,9 @@ def main():
                           help="归档明日方舟国服官网公告")
     official.add_argument("--endfield", dest="official", action="store_const", const="endfield",
                           help="归档明日方舟：终末地国服官网公告")
+    for key, source in MIHOYO_SOURCES.items():
+        official.add_argument("--" + key, dest="official", action="store_const", const=key,
+                              help="归档" + source["source_name"] + "公告")
     parser.add_argument("--source-key")
     parser.add_argument("--source-name")
     parser.add_argument("--game")
@@ -29,7 +33,8 @@ def main():
     if official:
         if location or args["publish_structured"] or any(args[key] is not None for key in source_fields):
             parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
-        args.update(ARKNIGHTS_SOURCE if official == "arknights" else ENDFIELD_SOURCE)
+        sources = {"arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, **MIHOYO_SOURCES}
+        args.update(sources[official])
     elif not location or not all(args[key] for key in source_fields):
         parser.error("RSS 采集需要位置及全部来源参数")
     if queue:

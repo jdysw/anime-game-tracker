@@ -1,15 +1,8 @@
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session
-
-from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch, EventProposalReview
+from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.publishers.review import ReviewRequest, review_candidate
-from workers.publishers.review_view import current_revisions
 
 EXTRACTOR = "endfield-official-v1"
 DAY_TIME = r"(\d{4})/(\d{1,2})/(\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
@@ -55,41 +48,4 @@ def endfield_candidates(title, body):
 
 
 def run_endfield_review(engine):
-    with Session(engine) as db:
-        revisions = db.scalars(current_revisions().join(Announcement).where(
-            Announcement.source_key == "endfield-cn",
-        ).order_by(AnnouncementRevision.id)).all()
-    result = {"published": 0, "needs_review": 0}
-    insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
-    for revision in revisions:
-        candidates = endfield_candidates(revision.title, revision.body)
-        if not candidates:
-            continue
-        keys = {"announcement_revision_id": revision.id, "extractor": EXTRACTOR, "model": "official-structure"}
-        with Session(engine) as db, db.begin():
-            db.execute(insert(EventProposalBatch).values(
-                **keys, candidates=candidates, created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            ).on_conflict_do_nothing(index_elements=list(keys)))
-            batch_id = db.scalar(select(EventProposalBatch.id).filter_by(**keys))
-            if db.scalar(select(EventProposalReview.id).filter_by(batch_id=batch_id, candidate_index=1)):
-                continue
-            prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
-                AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
-            ).where(
-                EventProposalBatch.extractor == EXTRACTOR,
-                AnnouncementRevision.announcement_id == revision.announcement_id,
-                EventProposalReview.status == "approved",
-                EventProposalReview.linked_event_revision_id.is_(None),
-            ).order_by(EventProposalReview.id.desc()).limit(1))
-        if not candidates[0]["start"]:
-            result["needs_review"] += 1
-            continue
-        try:
-            review_candidate(engine, batch_id, 1, ReviewRequest(
-                status="approved", reviewer=REVIEWER, event_id=prior, reason="已核对官网北京时间起止证据",
-            ))
-        except ValueError:
-            result["needs_review"] += 1
-        else:
-            result["published"] += 1
-    return result
+    return review_official_source(engine, "endfield-cn", EXTRACTOR, REVIEWER, endfield_candidates)

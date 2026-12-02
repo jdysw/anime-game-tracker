@@ -9,15 +9,18 @@ from workers.collection_runs import CollectionFailed, collect, finish_run, start
 from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
+from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.endfield_review import run_endfield_review
+from workers.mihoyo_review import run_mihoyo_review
 from workers.snapshot_archive import ObjectArchive, archive_pending
 
 MAX_RETRIES = 3
 
 
-def scheduled_collections(interval, endfield_interval=0):
+def scheduled_collections(interval, endfield_interval=0, starrail_interval=0, zzz_interval=0):
     schedule = {}
-    for source, seconds in ((ARKNIGHTS_SOURCE, interval), (ENDFIELD_SOURCE, endfield_interval)):
+    for source, seconds in ((ARKNIGHTS_SOURCE, interval), (ENDFIELD_SOURCE, endfield_interval),
+                            (MIHOYO_SOURCES["starrail"], starrail_interval), (MIHOYO_SOURCES["zzz"], zzz_interval)):
         if seconds == 0:
             continue
         if seconds < 60:
@@ -35,6 +38,8 @@ app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1
 schedule = scheduled_collections(
     int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_ENDFIELD_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_STARRAIL_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_ZZZ_INTERVAL_SECONDS", "1800")),
 )
 if "arknights-cn-archive" in schedule:
     schedule["arknights-auto-review"] = {
@@ -44,6 +49,12 @@ if "endfield-cn-archive" in schedule:
     schedule["endfield-auto-review"] = {
         "task": "workers.tasks.review_endfield", "schedule": 300, "options": {"expires": 300},
     }
+for game, source in MIHOYO_SOURCES.items():
+    if source["source_key"] + "-archive" in schedule:
+        schedule[game + "-auto-review"] = {
+            "task": "workers.tasks.review_mihoyo", "args": (game,),
+            "schedule": 300, "options": {"expires": 300},
+        }
 if os.getenv("TRACKER_R2_BUCKET"):
     schedule["archive-announcement-snapshots"] = {
         "task": "workers.tasks.archive_snapshots",
@@ -71,6 +82,15 @@ def review_endfield():
     engine = make_engine()
     try:
         return run_endfield_review(engine)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_mihoyo(game):
+    engine = make_engine()
+    try:
+        return run_mihoyo_review(engine, game)
     finally:
         engine.dispose()
 
