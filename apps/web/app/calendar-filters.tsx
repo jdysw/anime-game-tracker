@@ -19,6 +19,9 @@ const GAME_META: Record<string, { short: string; tone: string }> = {
   "崩坏：星穹铁道": { short: "星铁", tone: "game-starrail" },
   "绝区零": { short: "绝区零", tone: "game-zzz" },
   "原神": { short: "原神", tone: "game-genshin" },
+  "鸣潮": { short: "鸣潮", tone: "game-wuwa" },
+  "重返未来：1999": { short: "1999", tone: "game-re1999" },
+  "异环": { short: "异环", tone: "game-nte" },
 };
 
 export function gameBadge(game: string) {

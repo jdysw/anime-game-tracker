@@ -26,6 +26,10 @@ ALLOWED_HOST_SUFFIXES = (
     ".mihoyo.com",
     ".hoyoverse.com",
     ".miyoushe.com",
+    ".kurogame.com",
+    ".kurogames.com",
+    ".bluepoch.com",
+    ".wanmei.com",
 )
 IMAGE_EXT = re.compile(r"\.(?:png|jpe?g|webp)(?:\?|$)", re.IGNORECASE)
 

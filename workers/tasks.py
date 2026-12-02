@@ -5,12 +5,16 @@ from celery import Celery
 from celery.exceptions import Retry
 
 from apps.api.db import make_engine
+from workers.cn_games_review import run_cn_game_review
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
 from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
+from workers.collectors.nte import NTE_SOURCE
+from workers.collectors.re1999 import RE1999_SOURCE
+from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.genshin_review import run_genshin_review
@@ -21,7 +25,10 @@ from workers.snapshot_archive import ObjectArchive, archive_pending
 MAX_RETRIES = 3
 
 
-def scheduled_collections(interval, endfield_interval=0, starrail_interval=0, zzz_interval=0, genshin_interval=0):
+def scheduled_collections(
+    interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
+    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0,
+):
     schedule = {}
     for source, seconds in (
         (ARKNIGHTS_SOURCE, interval),
@@ -29,6 +36,9 @@ def scheduled_collections(interval, endfield_interval=0, starrail_interval=0, zz
         (MIHOYO_SOURCES["starrail"], starrail_interval),
         (MIHOYO_SOURCES["zzz"], zzz_interval),
         (GENSHIN_SOURCE, genshin_interval),
+        (WUWA_SOURCE, wuwa_interval),
+        (RE1999_SOURCE, re1999_interval),
+        (NTE_SOURCE, nte_interval),
     ):
         if seconds == 0:
             continue
@@ -50,6 +60,9 @@ schedule = scheduled_collections(
     int(os.getenv("TRACKER_STARRAIL_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_ZZZ_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_GENSHIN_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_WUWA_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_RE1999_INTERVAL_SECONDS", "1800")),
+    int(os.getenv("TRACKER_NTE_INTERVAL_SECONDS", "1800")),
 )
 if "arknights-cn-archive" in schedule:
     schedule["arknights-auto-review"] = {
@@ -63,6 +76,12 @@ if "genshin-cn-archive" in schedule:
     schedule["genshin-auto-review"] = {
         "task": "workers.tasks.review_genshin", "schedule": 300, "options": {"expires": 300},
     }
+for cn_game, source in (("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE), ("nte", NTE_SOURCE)):
+    if source["source_key"] + "-archive" in schedule:
+        schedule[cn_game + "-auto-review"] = {
+            "task": "workers.tasks.review_cn_game", "args": (cn_game,),
+            "schedule": 300, "options": {"expires": 300},
+        }
 for game, source in MIHOYO_SOURCES.items():
     if source["source_key"] + "-archive" in schedule:
         schedule[game + "-auto-review"] = {
@@ -131,6 +150,15 @@ def review_genshin():
     engine = make_engine()
     try:
         return run_genshin_review(engine)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_cn_game(game):
+    engine = make_engine()
+    try:
+        return run_cn_game_review(engine, game)
     finally:
         engine.dispose()
 
