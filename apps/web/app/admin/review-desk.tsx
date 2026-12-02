@@ -9,15 +9,18 @@ const kinds = { launch: "开服", version: "版本", activity: "活动" };
 const states = { pending: "待审核", approved: "已通过", rejected: "已拒绝", outdated: "公告已更新" };
 type Kind = keyof typeof kinds;
 type Point = { day: string; clock: string | null; year_inferred: boolean; quote: string };
+type CorrectedSchedule = { start: Point; end: Point | null };
 type Existing = { id: number; title: string; kind: Kind; starts_on: string; starts_at: string | null };
 type Candidate = {
   number: number; title: string; title_quote: string; kind: Kind; start: Point | null; end: Point | null;
-  review: { status: keyof typeof states; reviewer?: string; reason?: string; linked?: boolean };
+  review: { status: keyof typeof states; reviewer?: string; reason?: string; linked?: boolean; schedule?: CorrectedSchedule | null };
+  automation_note?: string;
   possible_duplicates: Existing[];
 };
 type Batch = {
   batch_id: number; title: string; game: string; source: string; source_url: string;
   candidates: Candidate[]; published_events: Existing[];
+  body?: string;
 };
 type BatchPage = {
   batches: { id: number; title: string; game: string; source: string; current: boolean; remaining: number }[];
@@ -26,6 +29,7 @@ type BatchPage = {
 type Decision = {
   status: "approved" | "rejected"; reason: string; title?: string; kind?: Kind;
   event_id?: number; link_event_id?: number; distinct?: boolean;
+  schedule?: CorrectedSchedule;
 };
 
 async function adminRequest<T>(token: string, route: string, decision?: Decision, signal?: AbortSignal): Promise<T> {
@@ -56,6 +60,10 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
   const [target, setTarget] = useState("");
   const [title, setTitle] = useState(candidate.title);
   const [reason, setReason] = useState("");
+  const [correcting, setCorrecting] = useState(false);
+  const [start, setStart] = useState(candidate.start ?? emptyPoint);
+  const [end, setEnd] = useState(candidate.end ?? emptyPoint);
+  const canPublish = Boolean(candidate.start || correcting);
   const pending = candidate.review.status === "pending";
   const needsTarget = action === "link" || action === "update";
   const needsReason = action === "reject" || action === "distinct";
@@ -70,6 +78,7 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
     if (action === "update") decision.event_id = Number(target);
     if (action === "distinct") decision.distinct = true;
     if (action !== "reject" && action !== "link") decision.title = title;
+    if (action !== "reject" && correcting) decision.schedule = { start, end: end.day ? end : null };
     onDecision(decision);
   }
 
@@ -80,8 +89,10 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
     </div>
     <dl className="candidate-evidence">
       <div><dt>类别</dt><dd>{kinds[candidate.kind]}</dd></div>
-      <div><dt>开始（北京时间）</dt><dd>{candidate.start ? pointLabel(candidate.start) : "待确认"}</dd></div>
-      {candidate.end && <div><dt>结束（北京时间）</dt><dd>{pointLabel(candidate.end)}</dd></div>}
+      <div><dt>开始（北京时间）</dt><dd>{candidate.review.schedule?.start
+        ? pointLabel(candidate.review.schedule.start) : candidate.start ? pointLabel(candidate.start) : "待确认"}</dd></div>
+      {(candidate.review.schedule ? candidate.review.schedule.end : candidate.end) &&
+        <div><dt>结束（北京时间）</dt><dd>{pointLabel((candidate.review.schedule ? candidate.review.schedule.end : candidate.end)!)}</dd></div>}
     </dl>
     <details open={pending || undefined}>
       <summary>公告引文</summary>
@@ -89,21 +100,26 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
         <blockquote key={quote}>{quote}</blockquote>)}
     </details>
     {candidate.review.reviewer && <p>审核者 {candidate.review.reviewer}{candidate.review.reason && " · " + candidate.review.reason}</p>}
+    {pending && candidate.automation_note && <p>{candidate.automation_note}</p>}
     {pending && candidate.possible_duplicates.length > 0 && <div className="review-matches">
       <strong>可能重复</strong>
       <ul>{candidate.possible_duplicates.map(item =>
         <li key={item.id}>#{item.id} {item.title} · {item.starts_on} {item.starts_at}</li>)}</ul>
     </div>}
     {pending && <form className="decision-form" onSubmit={submit}>
+      <label className="schedule-toggle"><input type="checkbox" checked={correcting} onChange={event => {
+        setCorrecting(event.target.checked);
+        if (!event.target.checked && !candidate.start) setAction("reject");
+      }} />校正时间</label>
       <label>处理方式<select value={action} onChange={(event) => {
         setAction(event.target.value);
         setTarget("");
         setReason("");
       }}>
-        <option value="approve" disabled={!candidate.start}>发布新事件</option>
-        <option value="update" disabled={!candidate.start || !published.length}>更新同公告事件</option>
-        <option value="link" disabled={!candidate.start}>关联其他公告的事件</option>
-        <option value="distinct" disabled={!candidate.start}>确认是独立事件</option>
+        <option value="approve" disabled={!canPublish}>发布新事件</option>
+        <option value="update" disabled={!canPublish || !published.length}>更新同公告事件</option>
+        <option value="link" disabled={!canPublish}>关联其他公告的事件</option>
+        <option value="distinct" disabled={!canPublish}>确认是独立事件</option>
         <option value="reject">拒绝候选</option>
       </select></label>
       {action !== "reject" && <label>发布类别<select value={kind} onChange={event => setKind(event.target.value as Kind)}>
@@ -112,6 +128,10 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
       {action !== "reject" && action !== "link" && <label>发布标题
         <input required maxLength={200} value={title} onChange={event => setTitle(event.target.value)} />
       </label>}
+      {correcting && action !== "reject" && <div className="schedule-edit">
+        <SchedulePoint label="开始" required point={start} onChange={setStart} />
+        <SchedulePoint label="结束" required={Boolean(end.day)} point={end} onChange={setEnd} />
+      </div>}
       {needsTarget && <label>已有事件 ID
         <input required type="number" min={1} value={target} onChange={event => setTarget(event.target.value)} />
       </label>}
@@ -126,6 +146,22 @@ function CandidateReview({ candidate, published, busy, onDecision }: {
         action === "link" ? "确认关联" : "确认并发布"}</button>
     </form>}
   </article>;
+}
+
+const emptyPoint: Point = { day: "", clock: null, year_inferred: true, quote: "" };
+
+function SchedulePoint({ label, required, point, onChange }: {
+  label: string; required: boolean; point: Point; onChange: (point: Point) => void;
+}) {
+  return <fieldset>
+    <legend>{label}</legend>
+    <label>{label}日期<input type="date" required={label === "开始"} value={point.day}
+      onChange={event => onChange({ ...point, day: event.target.value })} /></label>
+    <label>{label}时刻<input type="time" value={point.clock ?? ""}
+      onChange={event => onChange({ ...point, clock: event.target.value || null })} /></label>
+    <label>{label}原文引文<textarea required={required} maxLength={400} value={point.quote}
+      onChange={event => onChange({ ...point, quote: event.target.value })} /></label>
+  </fieldset>;
 }
 
 export default function ReviewDesk() {
@@ -238,6 +274,7 @@ export default function ReviewDesk() {
         {!batch ? <p>选择公告批次查看候选日程。</p> : <>
           <h2>{batch.title}</h2>
           <a href={batch.source_url} target="_blank" rel="noreferrer">{batch.source}原文</a>
+          {batch.body && <details className="review-original"><summary>查看归档正文</summary><pre>{batch.body}</pre></details>}
           {batch.candidates.length === 0 && <p>此公告没有候选日程。</p>}
           {batch.candidates.map(candidate => <CandidateReview key={batch.batch_id + "-" + candidate.number}
             candidate={candidate} published={batch.published_events} busy={busy}

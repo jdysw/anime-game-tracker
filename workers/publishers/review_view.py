@@ -37,7 +37,7 @@ def list_review_batches(db, *, pending, before, limit=20):
     }
 
 
-def batch_details(db, batch_id):
+def batch_details(db, batch_id, *, include_body=False):
     batch = db.get(EventProposalBatch, batch_id)
     if batch is None:
         raise ValueError("候选批次不存在")
@@ -52,6 +52,7 @@ def batch_details(db, batch_id):
         "batch_id": batch.id, "revision_id": revision.id, "source_url": revision.url,
         "title": revision.title, "source": source.name, "game": source.game,
         "current": current, "model": batch.model,
+        **({"body": revision.body} if include_body else {}),
         "candidates": [
             {**candidate, "number": number,
              "review": review_summary(decisions.get(number), current),
@@ -80,7 +81,8 @@ def review_summary(decision, current):
         return {"status": "pending" if current else "outdated"}
     return {"status": decision.status, "reviewer": decision.reviewer, "reviewed_at": decision.reviewed_at,
             "reason": decision.request["reason"], "event_id": decision.event_id,
-            "linked": decision.linked_event_revision_id is not None}
+            "linked": decision.linked_event_revision_id is not None,
+            "schedule": decision.request.get("schedule")}
 
 
 def duplicate_summary(db, source, candidate):

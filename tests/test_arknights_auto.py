@@ -1,0 +1,55 @@
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from apps.api.db import make_engine
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventRevision, Source
+from workers.arknights_auto import official_candidates, run_auto_review
+
+
+def test_official_activity_year_and_ambiguity():
+    title = "[活动预告]SideStory「冬日例子」限时活动即将开启"
+    body = "一、SideStory「冬日例子」开启\n活动时间：12月31日 12:00 - 01月02日 03:59\n【明日方舟】运营组\n2026年12月20日"
+    candidate, = official_candidates(title, body)
+    assert (candidate["start"]["day"], candidate["end"]["day"]) == ("2026-12-31", "2027-01-02")
+    assert official_candidates(title, body.rsplit("\n", 2)[0])[0]["start"] is None
+    assert official_candidates(title, body + "\n该活动取消，本次取消该活动。")[0]["start"] is None
+    assert official_candidates("12月02日停机维护结束公告", body) == []
+
+
+def test_auto_review_updates_the_same_event_and_keeps_unknown_dates_pending(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    observed_at = "2026-12-01T10:00:00.000000+00:00"
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(Source(key="arknights-cn", name="官网", game="明日方舟", region="CN", url="https://example.com"))
+            db.flush()
+            main, uncertain = [Announcement(source_key="arknights-cn", external_id=key, observed_at=observed_at)
+                               for key in ("maintenance", "newsletter")]
+            db.add_all([main, uncertain])
+            db.flush()
+            main_id = main.id
+            db.add(AnnouncementRevision(
+                announcement_id=uncertain.id, digest="news", title="制作组通讯", url="https://example.com/2",
+                body="限时活动将在上旬开放", observed_at=observed_at, content_kind="official_article",
+            ))
+
+        for day in ("02", "03"):
+            with Session(engine) as db, db.begin():
+                db.add(AnnouncementRevision(
+                    announcement_id=main_id, digest=day, title="版本更新停机维护公告", url="https://example.com/1",
+                    body=f"维护时间：\n2026年12月{day}日06:00 ~ 12:00",
+                    observed_at=observed_at, content_kind="official_article",
+                ))
+            assert run_auto_review(engine) == {"published": 1, "needs_review": 1, "ignored": 0, "duplicates_closed": 0}
+            assert run_auto_review(engine)["published"] == 0
+        with Session(engine) as db:
+            event, = db.scalars(select(Event)).all()
+            assert event.starts_on.isoformat() == "2026-12-03"
+            assert [version.starts_on.day for version in db.scalars(select(EventRevision).order_by(EventRevision.id))] == [2, 3]
+            assert len(db.scalars(select(EventProposalBatch)).all()) == 3
+    finally:
+        engine.dispose()

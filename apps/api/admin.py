@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session
 
 from workers.collection_status import collection_status
-from workers.publishers.review import Kind, ReviewRequest, review_candidate
+from workers.publishers.review import Kind, ReviewedSchedule, ReviewRequest, review_candidate
 from workers.publishers.review_view import batch_details, list_review_batches
 
 bearer = HTTPBearer(auto_error=False)
@@ -39,6 +39,7 @@ class Decision(BaseModel):
     distinct: bool = False
     title: str | None = None
     kind: Kind | None = None
+    schedule: ReviewedSchedule | None = None
 
 
 def review_router(get_engine):
@@ -58,7 +59,7 @@ def review_router(get_engine):
     def batch(batch_id: int):
         try:
             with Session(get_engine()) as db:
-                return batch_details(db, batch_id)
+                return batch_details(db, batch_id, include_body=True)
         except ValueError as error:
             raise HTTPException(404, str(error), headers={"Cache-Control": "no-store"}) from None
 

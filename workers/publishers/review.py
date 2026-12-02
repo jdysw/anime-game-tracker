@@ -9,11 +9,16 @@ from sqlalchemy.orm import Session
 from apps.api.models import (
     Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
 )
-from workers.processors.proposals import Proposals
+from workers.processors.proposals import LocalDateTime, Proposals
 from workers.publishers.event_history import record
 from workers.publishers.event_matching import game_events, possible_duplicates, same_schedule
 
 Kind = Literal["launch", "version", "activity"]
+
+
+class ReviewedSchedule(BaseModel):
+    start: LocalDateTime
+    end: LocalDateTime | None = None
 
 
 class ReviewRequest(BaseModel):
@@ -25,10 +30,11 @@ class ReviewRequest(BaseModel):
     distinct: bool = False
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
     kind: Kind | None = None
+    schedule: ReviewedSchedule | None = None
 
     @model_validator(mode="after")
     def check_review_action(self):
-        publication = self.event_id or self.link_event_id or self.distinct or self.title or self.kind
+        publication = self.event_id or self.link_event_id or self.distinct or self.title or self.kind or self.schedule
         if self.status == "rejected" and (not self.reason or publication):
             raise ValueError("拒绝候选需要说明原因，且不能指定发布参数")
         if self.link_event_id and (self.event_id or self.title or self.distinct):
@@ -59,7 +65,7 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             batch_id=batch_id, candidate_index=candidate_number,
         ))
         if existing is not None:
-            if {"link_event_id": None, "distinct": False, **existing.request} != request:
+            if {"link_event_id": None, "distinct": False, "schedule": None, **existing.request} != request:
                 raise ValueError("此候选已有审核决定")
             return existing.id, existing.event_id
         latest_id = db.scalar(select(AnnouncementRevision.id).filter_by(
@@ -77,6 +83,8 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
                 point = candidate.get(key)
                 if point and re.fullmatch(r"\d{2}:\d{2}:00", point.get("clock") or ""):
                     candidate[key] = {**point, "clock": point["clock"][:5]}
+            if review.schedule is not None:
+                candidate.update(review.schedule.model_dump())
             proposal = Proposals.model_validate(
                 {"events": [candidate]},
                 context={"announcement_body": revision.body, "announcement_title": revision.title},

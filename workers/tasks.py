@@ -6,6 +6,7 @@ from celery.exceptions import Retry
 
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
+from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.snapshot_archive import ObjectArchive, archive_pending
 
@@ -29,6 +30,10 @@ def scheduled_collections(interval):
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
 schedule = scheduled_collections(int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")))
+if schedule:
+    schedule["arknights-auto-review"] = {
+        "task": "workers.tasks.review_arknights", "schedule": 300, "options": {"expires": 300},
+    }
 if os.getenv("TRACKER_R2_BUCKET"):
     schedule["archive-announcement-snapshots"] = {
         "task": "workers.tasks.archive_snapshots",
@@ -40,6 +45,15 @@ app.conf.update(
     timezone="Asia/Shanghai",
     beat_schedule=schedule,
 )
+
+
+@app.task
+def review_arknights():
+    engine = make_engine()
+    try:
+        return run_auto_review(engine)
+    finally:
+        engine.dispose()
 
 
 @app.task
