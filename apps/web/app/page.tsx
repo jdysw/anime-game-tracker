@@ -6,6 +6,9 @@ export const dynamic = "force-dynamic";
 export default function Page() {
   const now = new Date();
   const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(now);
+  const shanghaiTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(now);
   const dateLabel = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "long", day: "numeric",
   }).format(now);
@@ -34,7 +37,7 @@ export default function Page() {
           <time dateTime={shanghaiDay}>{dateLabel}</time>
         </div>
       </header>
-      <Calendar initialDate={shanghaiDay} />
+      <Calendar initialDate={shanghaiDay} initialTime={shanghaiTime} />
     </main>
   </div>;
 }
