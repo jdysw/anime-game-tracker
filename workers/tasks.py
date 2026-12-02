@@ -11,7 +11,9 @@ from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.endfield_review import run_endfield_review
+from workers.extract_cli import extract_uncovered_revisions
 from workers.mihoyo_review import run_mihoyo_review
+from workers.ocr import ocr_pending_revisions
 from workers.snapshot_archive import ObjectArchive, archive_pending
 
 MAX_RETRIES = 3
@@ -61,6 +63,23 @@ if os.getenv("TRACKER_R2_BUCKET"):
         "schedule": 60,
         "options": {"expires": 60},
     }
+if os.getenv("TRACKER_OCR_ENABLED", "").lower() in ("1", "true", "yes"):
+    schedule["ocr-media-revisions"] = {
+        "task": "workers.tasks.ocr_media",
+        "schedule": 300,
+        "options": {"expires": 300},
+    }
+if (
+    os.getenv("TRACKER_LLM_AUTO_EXTRACT", "").lower() in ("1", "true", "yes")
+    and os.getenv("TRACKER_LLM_BASE_URL")
+    and os.getenv("TRACKER_LLM_API_KEY")
+    and os.getenv("TRACKER_LLM_MODEL")
+):
+    schedule["llm-extract-uncovered"] = {
+        "task": "workers.tasks.extract_llm_pending",
+        "schedule": 900,
+        "options": {"expires": 900},
+    }
 app.conf.update(
     accept_content=["json"], task_serializer="json", task_ignore_result=True,
     timezone="Asia/Shanghai",
@@ -91,6 +110,24 @@ def review_mihoyo(game):
     engine = make_engine()
     try:
         return run_mihoyo_review(engine, game)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def ocr_media():
+    engine = make_engine()
+    try:
+        return ocr_pending_revisions(engine, limit=3)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def extract_llm_pending():
+    engine = make_engine()
+    try:
+        return extract_uncovered_revisions(engine, os.getenv("TRACKER_LLM_MODEL"), limit=3)
     finally:
         engine.dispose()
 

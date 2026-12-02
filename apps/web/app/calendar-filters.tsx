@@ -2,7 +2,7 @@
 
 export const labels = { launch: "开服", version: "版本更新", activity: "限时活动" };
 export type Kind = keyof typeof labels;
-type Timing = "" | "upcoming" | "active" | "ended";
+export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {
   query: string; kinds: Kind[]; games: string[]; timing: Timing; from: string; to: string;
 };
@@ -12,6 +12,17 @@ type Filterable = {
 };
 
 export const emptyFilters: Filters = { query: "", kinds: [], games: [], timing: "", from: "", to: "" };
+
+const GAME_META: Record<string, { short: string; tone: string }> = {
+  "明日方舟": { short: "方舟", tone: "game-arknights" },
+  "明日方舟：终末地": { short: "终末地", tone: "game-endfield" },
+  "崩坏：星穹铁道": { short: "星铁", tone: "game-starrail" },
+  "绝区零": { short: "绝区零", tone: "game-zzz" },
+};
+
+export function gameBadge(game: string) {
+  return GAME_META[game] ?? { short: game.slice(0, 4), tone: "game-other" };
+}
 
 export function filtersActive(filters: Filters) {
   return Boolean(filters.query.trim() || filters.kinds.length || filters.games.length ||
@@ -40,7 +51,7 @@ function toggle<T>(values: T[], target: T): T[] {
 export default function CalendarFilters({ filters, games, onChange }: {
   filters: Filters; games: string[]; onChange: (filters: Filters) => void;
 }) {
-  const extraCount = filters.games.length + Number(Boolean(filters.from || filters.to));
+  const rangeActive = Boolean(filters.from || filters.to);
   return <section className="calendar-filter-bar" aria-labelledby="filter-title">
     <div className="calendar-filter-heading">
       <h2 id="filter-title">筛选日程</h2>
@@ -72,20 +83,26 @@ export default function CalendarFilters({ filters, games, onChange }: {
         </select>
       </label>
     </div>
-    <details className="filter-more">
-      <summary>更多条件{extraCount > 0 && <span>（已选 {extraCount}）</span>}</summary>
+    {games.length > 0 && <fieldset className="filter-field filter-games-row">
+      <legend>游戏</legend>
+      <div className="filters">
+        <button type="button" aria-pressed={!filters.games.length}
+          onClick={() => onChange({ ...filters, games: [] })}>全部游戏</button>
+        {games.map(game => {
+          const badge = gameBadge(game);
+          return <button key={game} type="button" className={"game-filter-chip " + badge.tone}
+            aria-pressed={filters.games.includes(game)}
+            onClick={() => onChange({ ...filters, games: toggle(filters.games, game) })}>
+            <i className="game-dot" aria-hidden="true" />{game}
+          </button>;
+        })}
+      </div>
+    </fieldset>}
+    <details className="filter-more" open={rangeActive || undefined}>
+      <summary>日期范围{rangeActive && <span>（已选）</span>}</summary>
       <div className="filter-extra-fields">
-        <fieldset className="filter-field filter-games">
-          <legend>游戏</legend>
-          <div className="filters">
-            <button type="button" aria-pressed={!filters.games.length}
-              onClick={() => onChange({ ...filters, games: [] })}>全部游戏</button>
-            {games.map(game => <button key={game} type="button" aria-pressed={filters.games.includes(game)}
-              onClick={() => onChange({ ...filters, games: toggle(filters.games, game) })}>{game}</button>)}
-          </div>
-        </fieldset>
         <fieldset className="filter-field filter-range">
-          <legend>日期范围</legend>
+          <legend className="sr-only">日期范围</legend>
           <div>
             <label>从 <input type="date" aria-label="筛选开始日期" value={filters.from}
               onChange={event => {

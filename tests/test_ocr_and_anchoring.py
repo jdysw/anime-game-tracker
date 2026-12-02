@@ -1,0 +1,171 @@
+from datetime import date, datetime, timezone
+from hashlib import sha256
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from apps.api.db import make_engine
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, Source
+from workers.endfield_review import run_endfield_review
+from workers.mihoyo_review import run_mihoyo_review
+from workers.ocr import is_allowed_media_url, ocr_pending_revisions
+from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
+
+
+def _make_db(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.upgrade(cfg, "head")
+    return make_engine()
+
+
+def _seed(engine, *, source_key, source_name, game, source_url, items):
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    with Session(engine) as db, db.begin():
+        if db.get(Source, source_key) is None:
+            db.add(Source(key=source_key, name=source_name, game=game, url=source_url, region="CN"))
+            db.flush()
+        for ext_id, title, url, body, kind in items:
+            ann = Announcement(source_key=source_key, external_id=ext_id, observed_at=now)
+            db.add(ann)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=ann.id,
+                digest=sha256(f"{title}\n{body}".encode()).hexdigest(),
+                title=title,
+                url=url,
+                body=body,
+                content_kind=kind,
+                observed_at=now,
+            ))
+
+
+def test_ocr_url_allowlist_and_end_to_end_review(tmp_path, monkeypatch):
+    assert is_allowed_media_url("https://web.hycdn.cn/upload/image/20261128/poster.png")
+    assert not is_allowed_media_url("http://web.hycdn.cn/upload/image/poster.png")
+    assert not is_allowed_media_url("https://evil.example/poster.png")
+    assert not is_allowed_media_url("https://web.hycdn.cn/notice.html")
+
+    engine = _make_db(tmp_path, monkeypatch)
+    try:
+        _seed(
+            engine,
+            source_key="endfield-cn",
+            source_name="明日方舟：终末地国服官网",
+            game="明日方舟：终末地",
+            source_url="https://endfield.hypergryph.com/",
+            items=[(
+                "0312",
+                "2027终末回响 售票现已开启",
+                "https://endfield.hypergryph.com/news/0312",
+                "https://web.hycdn.cn/upload/image/20261128/poster.png",
+                "official_media",
+            )],
+        )
+        counts = ocr_pending_revisions(
+            engine,
+            fetcher=lambda _url: b"fake-png",
+            recognizer=lambda _raw: "完整演出将于北京时间2027年1月10日19:30全球同步播出",
+        )
+        assert counts == {"processed": 1, "done": 1, "empty": 0, "failed": 0}
+        with Session(engine) as db:
+            rev = db.scalar(select(AnnouncementRevision))
+            assert rev.ocr_status == "done"
+            assert "2027年1月10日19:30" in rev.ocr_text
+            batch = db.scalar(select(EventProposalBatch))
+            assert batch.extractor == "media-ocr-v1"
+
+        review_id, event_id = review_candidate(
+            engine,
+            batch.id,
+            1,
+            ReviewRequest(
+                status="approved",
+                reviewer="测试审核员",
+                schedule=ReviewedSchedule(
+                    start={
+                        "day": date(2027, 1, 10),
+                        "clock": "19:30",
+                        "year_inferred": False,
+                        "quote": "完整演出将于北京时间2027年1月10日19:30全球同步播出",
+                    },
+                    end=None,
+                ),
+            ),
+        )
+        assert review_id > 0 and event_id > 0
+    finally:
+        engine.dispose()
+
+
+def test_end_to_end_version_anchored_and_multi_banner_auto_review(tmp_path, monkeypatch):
+    engine = _make_db(tmp_path, monkeypatch)
+    try:
+        _seed(
+            engine,
+            source_key="zzz-cn",
+            source_name="绝区零国服官网",
+            game="绝区零",
+            source_url="https://zzz.mihoyo.com/news",
+            items=[
+                (
+                    "100",
+                    "3.4版本「长日终尽」更新公告",
+                    "https://zzz.mihoyo.com/news/100",
+                    "■更新时间\n2026/12/02 06:00开始，预计5个小时完成。",
+                    "official_article",
+                ),
+                (
+                    "101",
+                    "「点映返礼」活动说明",
+                    "https://zzz.mihoyo.com/news/101",
+                    "【活动时间】\n3.4版本更新后 ~ 2027/01/13 05:59",
+                    "official_article",
+                ),
+                (
+                    "102",
+                    "3.4版本限时频段",
+                    "https://zzz.mihoyo.com/news/102",
+                    "亲爱的绳匠：\n本期代理人与音擎调频活动时间为：3.4版本更新后 ~ 2027/01/12 14:59，包含如下内容：",
+                    "official_article",
+                ),
+            ],
+        )
+        res = run_mihoyo_review(engine, "zzz")
+        assert res == {"published": 3, "needs_review": 0}
+
+        _seed(
+            engine,
+            source_key="endfield-cn",
+            source_name="明日方舟：终末地国服官网",
+            game="明日方舟：终末地",
+            source_url="https://endfield.hypergryph.com/",
+            items=[
+                (
+                    "0010",
+                    "「穿越甚大蘑境与你相逢」版本更新说明",
+                    "https://endfield.hypergryph.com/news/0010",
+                    "■ 更新维护时间\n2026/11/25 06:00 - 2026/11/25 12:00（UTC+8）",
+                    "official_article",
+                ),
+                (
+                    "0011",
+                    "「锻砧、行囊与蜜糖」特许寻访说明",
+                    "https://endfield.hypergryph.com/news/0011",
+                    "· 开放时间：「穿越甚大蘑境与你相逢」版本更新后 - 2026/12/23 11:59（服务器时间）",
+                    "official_article",
+                ),
+            ],
+        )
+        ef_res = run_endfield_review(engine)
+        assert ef_res == {"published": 2, "needs_review": 0}
+
+        with Session(engine) as db:
+            events = list(db.scalars(select(Event).order_by(Event.id)))
+            assert len(events) == 5
+    finally:
+        engine.dispose()

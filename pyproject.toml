@@ -16,6 +16,8 @@ dependencies = [
   "instructor>=1,<2",
   "openai>=2,<3",
   "boto3>=1.40,<2",
+  "pillow>=11,<13",
+  "rapidocr-onnxruntime>=1.4,<2",
 ]
 
 [dependency-groups]

@@ -85,9 +85,24 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
                     candidate[key] = {**point, "clock": point["clock"][:5]}
             if review.schedule is not None:
                 candidate.update(review.schedule.model_dump())
+            anchored_events = {}
+            for key in ("start", "end"):
+                point = candidate.get(key)
+                anchor_id = point.get("anchored_event_id") if isinstance(point, dict) else None
+                if anchor_id is not None:
+                    anchored = db.scalar(game_events(source).where(
+                        Event.id == anchor_id, Event.kind == "version",
+                    ))
+                    if anchored is not None:
+                        anchored_events[anchored.id] = anchored.starts_on
             proposal = Proposals.model_validate(
                 {"events": [candidate]},
-                context={"announcement_body": revision.body, "announcement_title": revision.title},
+                context={
+                    "announcement_body": revision.body,
+                    "announcement_title": revision.title,
+                    "ocr_text": revision.ocr_text or "",
+                    "anchored_events": anchored_events,
+                },
             ).events[0]
             if proposal.start is None:
                 raise ValueError("候选缺少有证据的开始日期，无法发布")

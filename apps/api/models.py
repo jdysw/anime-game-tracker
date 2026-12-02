@@ -41,6 +41,8 @@ class AnnouncementRevision(Base):
     archive_attempts: Mapped[int] = mapped_column(server_default="0")
     archive_available_at: Mapped[str | None] = mapped_column(String(32))
     archive_error: Mapped[str | None] = mapped_column(String(24))
+    ocr_text: Mapped[str | None] = mapped_column(Text)
+    ocr_status: Mapped[str | None] = mapped_column(String(24))
 
     __table_args__ = (
         Index(

@@ -1,3 +1,6 @@
+from datetime import date
+from types import SimpleNamespace
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -63,3 +66,12 @@ def test_endfield_exact_maintenance_and_relative_event_dates():
     relative = "· 开放时间：版本更新后 - 2026/12/23 11:59（服务器时间）"
     pending, = endfield_candidates("样例特许寻访说明", relative)
     assert pending["start"] is None
+    versions = [SimpleNamespace(id=12, title="「穿越甚大蘑境与你相逢」版本更新说明", starts_on=date(2026, 11, 25))]
+    anchored, = endfield_candidates(
+        "「锻砧、行囊与蜜糖」特许寻访说明",
+        "· 开放时间：「穿越甚大蘑境与你相逢」版本更新后 - 2026/12/23 11:59（服务器时间）",
+        versions,
+    )
+    assert anchored["start"]["day"] == "2026-11-25"
+    assert anchored["start"]["anchored_event_id"] == 12
+    assert anchored["end"]["day"] == "2026-12-23"

@@ -6,11 +6,22 @@ from workers.processors.proposals import Proposals, ground_proposals
 
 EXTRACTOR = "endfield-official-v1"
 DAY_TIME = r"(\d{4})/(\d{1,2})/(\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
-WINDOW = re.compile(rf"^{DAY_TIME}\s*(?:-|~|至)\s*{DAY_TIME}\s*[（(]UTC\s*\+\s*8[）)]$")
+ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
+WINDOW = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
+RELATIVE = re.compile(rf"^(?:「([^」]+)」)?版本更新后\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 REVIEWER = "自动审核 · 终末地"
 
 
-def endfield_candidates(title, body):
+def _anchor_version(version_name, versions):
+    if not versions:
+        return None
+    if version_name:
+        matches = [event for event in versions if version_name in event.title]
+        return matches[0] if len(matches) == 1 else None
+    return versions[0] if len(versions) == 1 else None
+
+
+def endfield_candidates(title, body, versions=()):
     lines = body.splitlines()
     if "版本更新说明" in title:
         kind = "version"
@@ -30,7 +41,8 @@ def endfield_candidates(title, body):
         return [entry]
     quote = windows[0]
     match = WINDOW.fullmatch(quote)
-    if not match:
+    relative = RELATIVE.fullmatch(quote) if (not match and kind == "activity") else None
+    if not match and not relative:
         return [entry]
     try:
         def point(fields):
@@ -38,11 +50,25 @@ def endfield_candidates(title, body):
             return {"day": date(int(year), int(month), int(day)), "clock": clock,
                     "year_inferred": False, "quote": quote}
 
-        start, end = point(match.groups()[:4]), point(match.groups()[4:])
+        anchored_events = None
+        if match:
+            start, end = point(match.groups()[:4]), point(match.groups()[4:])
+        else:
+            version = _anchor_version(relative.group(1), versions)
+            if version is None:
+                return [entry]
+            start = {
+                "day": version.starts_on, "clock": None, "year_inferred": False,
+                "quote": quote, "anchored_event_id": version.id,
+            }
+            end = point(relative.groups()[1:])
+            anchored_events = {version.id: version.starts_on}
         if end["day"] - start["day"] > timedelta(days=120):
             return [entry]
         data = {"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}
-        return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+        return ground_proposals(
+            Proposals.model_validate({"events": [data]}), body, title, anchored_events=anchored_events,
+        )
     except ValueError:
         return [entry]
 

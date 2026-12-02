@@ -4,8 +4,8 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useEffect, useMemo, useRef, useState } from "react";
-import CalendarFilters, { emptyFilters, filtersActive, labels, matchesSchedule } from "./calendar-filters";
-import type { Filters, Kind } from "./calendar-filters";
+import CalendarFilters, { emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
+import type { Filters, Kind, Timing } from "./calendar-filters";
 type Evidence = { title: string; url: string; observed_at: string; excerpt: string | null };
 type Schedule = {
   id: number; title: string; kind: Kind; starts_on: string; ends_on: string | null;
@@ -110,8 +110,43 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
+  const hydrated = useRef(false);
   const listFrom = filters.from || (filters.to && filters.to < initialDate ? nextDay(filters.to, -30) : initialDate);
   const listTo = filters.to || nextDay(listFrom, 30);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const validKinds = new Set<Kind>(["launch", "version", "activity"]);
+    const validTimings = new Set<Timing>(["", "upcoming", "active", "ended"]);
+    const nextView = params.get("view");
+    if (nextView === "month" || nextView === "week" || nextView === "list") setView(nextView);
+    const timing = (params.get("timing") ?? "") as Timing;
+    const loaded: Filters = {
+      query: params.get("q") ?? "",
+      kinds: (params.get("kinds")?.split(",").filter((item): item is Kind => validKinds.has(item as Kind)) ?? []),
+      games: (params.get("games")?.split(",").filter(Boolean) ?? []),
+      timing: validTimings.has(timing) ? timing : "",
+      from: params.get("from") ?? "",
+      to: params.get("to") ?? "",
+    };
+    if (filtersActive(loaded)) setFilters(loaded);
+    hydrated.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated.current) return;
+    const params = new URLSearchParams();
+    if (view !== "month") params.set("view", view);
+    if (filters.query.trim()) params.set("q", filters.query.trim());
+    if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
+    if (filters.games.length) params.set("games", filters.games.join(","));
+    if (filters.timing) params.set("timing", filters.timing);
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    const qs = params.toString();
+    const target = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
+    window.history.replaceState(null, "", target);
+  }, [filters, view]);
 
   useEffect(() => {
     const formatter = new Intl.DateTimeFormat("sv-SE", {
@@ -225,8 +260,9 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const events = useMemo(() => (calendarRows ?? []).filter(item => matchesSchedule(item, filters, now))
     .map(item => ({
       id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
-      end: item.ends_on ? nextDay(item.ends_on) : undefined, classNames: ["kind-" + item.kind],
-      url: sourceUrl(item.evidence.url), interactive: true, extendedProps: { schedule: item },
+      end: item.ends_on ? nextDay(item.ends_on) : undefined,
+      classNames: ["kind-" + item.kind, gameBadge(item.game).tone],
+      interactive: true, extendedProps: { schedule: item },
     })), [calendarRows, filters, now]);
   const filteredAgenda = agenda?.filter(item => matchesSchedule(item, filters, now));
   const today = filteredAgenda?.filter(item => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
@@ -245,13 +281,19 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }
 
   function agendaList(items: Schedule[]) {
-    return <ul className="agenda-list">{items.map(item => <li key={item.id}>
-      <button type="button" className="agenda-entry" data-agenda-id={item.id} onClick={() => void selectEvent(item)}>
-        <span className="agenda-meta">{agendaTiming(item, initialDate)}</span>
-        <strong>{displayTitle(item.title)}</strong>
-        <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
-      </button>
-    </li>)}</ul>;
+    return <ul className="agenda-list">{items.map(item => {
+      const badge = gameBadge(item.game);
+      return <li key={item.id}>
+        <button type="button" className="agenda-entry" data-agenda-id={item.id} onClick={() => void selectEvent(item)}>
+          <span className="agenda-meta">{agendaTiming(item, initialDate)}</span>
+          <strong>{displayTitle(item.title)}</strong>
+          <span className="agenda-tags">
+            <span className={"game-chip " + badge.tone}><i className="game-dot" aria-hidden="true" />{badge.short}</span>
+            <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
+          </span>
+        </button>
+      </li>;
+    })}</ul>;
   }
 
   return <div className="calendar-workspace">
@@ -311,15 +353,19 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
             <h3>{monthLabel(month)}</h3>
             <ul>{items.map(item => {
               const href = sourceUrl(item.evidence.url);
-              const content = <>
-                <span className="schedule-list-date">{dateRange(item)}</span>
-                <strong>{displayTitle(item.title)}</strong>
-                <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
-              </>;
-              return <li key={item.id}>{href ?
-                <a className="schedule-list-row" href={href} target="_blank" rel="noopener noreferrer">{content}</a> :
-                <button className="schedule-list-row" type="button" onClick={() => void selectEvent(item)}>{content}</button>
-              }</li>;
+              const badge = gameBadge(item.game);
+              return <li key={item.id} className="schedule-list-item">
+                <button className="schedule-list-row" type="button" onClick={() => void selectEvent(item)}>
+                  <span className="schedule-list-date">{dateRange(item)}</span>
+                  <span className="schedule-list-main">
+                    <span className={"game-chip " + badge.tone}><i className="game-dot" aria-hidden="true" />{badge.short}</span>
+                    <strong>{displayTitle(item.title)}</strong>
+                  </span>
+                  <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
+                </button>
+                {href && <a className="schedule-list-ext" href={href} target="_blank" rel="noopener noreferrer"
+                  title="打开官方公告" aria-label={"打开官方公告：" + item.title}>↗</a>}
+              </li>;
             })}</ul>
           </section>)}</div>}
       </> : <>
@@ -334,19 +380,17 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         customButtons={{ scheduleList: { text: "列表", click: showList } }}
         headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,scheduleList" }}
         views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"} }}
-        eventDidMount={({ el, event }) => {
-          if (!event.url) return;
-          const link = el instanceof HTMLAnchorElement ? el : el.querySelector<HTMLAnchorElement>("a[href]");
-          if (link) {
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            link.title = "打开官方公告";
-          }
+        eventContent={({ event }) => {
+          const schedule = event.extendedProps.schedule as Schedule;
+          const badge = gameBadge(schedule.game);
+          return <span className="fc-event-inner">
+            <span className={"fc-game-tag " + badge.tone}>{badge.short}</span>
+            <span className="fc-event-title">{event.title}</span>
+          </span>;
         }}
         eventClick={({ event, jsEvent }) => {
           jsEvent.preventDefault();
-          if (event.url) window.open(event.url, "_blank", "noopener,noreferrer");
-          else void selectEvent(event.extendedProps.schedule as Schedule);
+          void selectEvent(event.extendedProps.schedule as Schedule);
         }}
         datesSet={({ startStr, endStr, view: calendarView }) => {
           setView(calendarView.type === "dayGridWeek" ? "week" : "month");
@@ -367,13 +411,18 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       onClick={event => { if (event.target === event.currentTarget) closeDetail(); }}>
     {selected && <section className="details">
       <div className="detail-head">
-        <span className={"agenda-kind kind-" + selected.kind}>{labels[selected.kind]}</span>
+        <div className="detail-badges">
+          <span className={"game-chip " + gameBadge(selected.game).tone}>
+            <i className="game-dot" aria-hidden="true" />{selected.game}
+          </span>
+          <span className={"agenda-kind kind-" + selected.kind}>{labels[selected.kind]}</span>
+        </div>
         <button type="button" className="detail-close" onClick={closeDetail} aria-label="关闭日程详情">×</button>
       </div>
       <h2 id="detail-title" ref={detailHeading} tabIndex={-1}>{selected.title}</h2>
       <p className="detail-date">{dateRange(selected)}</p>
-      <p className="detail-game">{selected.game}</p>
-      <a className="detail-source" href={selected.evidence.url} rel="noreferrer">查看来源公告 ↗</a>
+      {selected.evidence.excerpt && <blockquote className="detail-excerpt">{selected.evidence.excerpt}</blockquote>}
+      {sourceUrl(selected.evidence.url) && <a className="detail-source" href={sourceUrl(selected.evidence.url)} target="_blank" rel="noopener noreferrer">查看官方公告 ↗</a>}
       <h3>变更记录</h3>
       {historyStatus && <p role="status">{historyStatus}</p>}
       <ol>{changes.map((change) => <li key={change.id}>

@@ -74,6 +74,13 @@ services:
       TRACKER_R2_ENDPOINT: "${TRACKER_R2_ENDPOINT:-}"
       TRACKER_R2_ACCESS_KEY_ID: "${TRACKER_R2_ACCESS_KEY_ID:-}"
       TRACKER_R2_SECRET_ACCESS_KEY: "${TRACKER_R2_SECRET_ACCESS_KEY:-}"
+      TRACKER_OCR_ENABLED: "${TRACKER_OCR_ENABLED:-1}"
+      TRACKER_LLM_AUTO_EXTRACT: "${TRACKER_LLM_AUTO_EXTRACT:-0}"
+      TRACKER_LLM_BASE_URL: "${TRACKER_LLM_BASE_URL:-}"
+      TRACKER_LLM_API_KEY: "${TRACKER_LLM_API_KEY:-}"
+      TRACKER_LLM_MODEL: "${TRACKER_LLM_MODEL:-}"
+      TRACKER_LLM_OUTPUT_MODE: "${TRACKER_LLM_OUTPUT_MODE:-json_schema}"
+      TRACKER_LLM_REASONING_EFFORT: "${TRACKER_LLM_REASONING_EFFORT:-}"
     command: ["celery", "-A", "workers.tasks:app", "worker", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -86,6 +93,11 @@ services:
     environment:
       <<: *queue
       TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
+      TRACKER_OCR_ENABLED: "${TRACKER_OCR_ENABLED:-1}"
+      TRACKER_LLM_AUTO_EXTRACT: "${TRACKER_LLM_AUTO_EXTRACT:-0}"
+      TRACKER_LLM_BASE_URL: "${TRACKER_LLM_BASE_URL:-}"
+      TRACKER_LLM_API_KEY: "${TRACKER_LLM_API_KEY:-}"
+      TRACKER_LLM_MODEL: "${TRACKER_LLM_MODEL:-}"
     command: ["celery", "-A", "workers.tasks:app", "beat", "--loglevel=INFO", "--schedule", "/app/.data/collection-beat"]
     volumes: [beat-data:/app/.data]
     depends_on:

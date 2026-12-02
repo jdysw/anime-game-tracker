@@ -6,9 +6,20 @@ from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 
 DAY_TIME = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
+DAY_ONLY = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})"
 ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 RANGE = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}[。.]?$")
 START = re.compile(rf"^{DAY_TIME}{ZONE}(?:\s*开始(?:[，,]预计[^。]+)?)?[。.]?$")
+RELATIVE_RANGE = re.compile(
+    rf"^(?:(\d+\.\d+)\s*)?版本更新后\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}[。.]?$"
+)
+INLINE_TIME = re.compile(
+    rf"(?:活动时间|开放时间)为[：:]\s*([^\n，,。]+)"
+)
+WARP_TIME = re.compile(
+    rf"跃迁时间为\s*(?:{DAY_TIME}|({DAY_ONLY}\s+\d+\.\d+版本更新后)){ZONE}\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}"
+)
+FIVE_STAR = re.compile(r"限定5星角色((?:「[^」]+」)+)")
 
 
 def time_quotes(body, headings, *, inline=True):
@@ -20,15 +31,92 @@ def time_quotes(body, headings, *, inline=True):
             quotes.append(lines[index + 1])
         elif inline and label.partition("：")[0] in headings and "：" in label:
             quotes.append(label.partition("：")[2].strip())
+        elif inline and (match := INLINE_TIME.search(line)):
+            quotes.append(match.group(1).strip())
     return list(dict.fromkeys(quotes))
 
 
-def official_candidates(title, body):
+def _anchor_version(version_num, versions):
+    if not versions:
+        return None
+    if version_num:
+        matches = [event for event in versions if f"{version_num}版本" in event.title]
+        return matches[0] if len(matches) == 1 else None
+    return versions[0] if len(versions) == 1 else None
+
+
+def _warp_candidates(title, body):
+    candidates = []
+    seen_titles = set()
+    version_prefix = re.match(r"^(\d+\.\d+版本活动跃迁)", title)
+    base_title = version_prefix.group(1) if version_prefix else title
+    for line in body.splitlines():
+        if line.startswith("▌"):
+            break
+        match = WARP_TIME.search(line)
+        if not match:
+            continue
+        quote = match.group(0)
+        if match.group(1):
+            start = {
+                "day": date(int(match.group(1)), int(match.group(2)), int(match.group(3))),
+                "clock": match.group(4),
+                "quote": quote,
+                "year_inferred": False,
+            }
+        else:
+            start = {
+                "day": date(int(match.group(6)), int(match.group(7)), int(match.group(8))),
+                "clock": None,
+                "quote": quote,
+                "year_inferred": False,
+            }
+        end = {
+            "day": date(int(match.group(9)), int(match.group(10)), int(match.group(11))),
+            "clock": match.group(12),
+            "quote": quote,
+            "year_inferred": False,
+        }
+        if end["day"] - start["day"] > timedelta(days=120):
+            continue
+        chars_match = FIVE_STAR.search(line)
+        if chars_match:
+            names = [
+                re.sub(r"[（(][^）)]*[）)]", "", raw)
+                for raw in re.findall(r"「([^」]+)」", chars_match.group(1))
+            ]
+            lead = names[0] + (" 等" if len(names) > 1 else "")
+            suffix = "返场" if "返场" in line else ""
+            item_title = f"{base_title} · {lead}{suffix}"
+        else:
+            item_title = title
+        if item_title in seen_titles:
+            continue
+        seen_titles.add(item_title)
+        try:
+            data = {
+                "kind": "activity", "title": item_title, "title_quote": line[:400],
+                "start": start, "end": end,
+            }
+            candidates.extend(ground_proposals(Proposals.model_validate({"events": [data]}), body, title))
+        except ValueError:
+            continue
+    return candidates
+
+
+def official_candidates(title, body, versions=()):
     if "版本更新说明" in title or ("版本" in title and title.endswith("更新公告")):
         kind = "version"
         headings = {"更新时间", "更新开始时间", "更新维护时间"}
         quotes = time_quotes(body, headings, inline=False) or time_quotes(body, headings)
-    elif any(marker in title for marker in ("活动说明", "活动：", "活动:", "限时频段", "活动跃迁")):
+    elif "活动跃迁" in title:
+        kind = "activity"
+        if not re.search(r"延期至|时间调整为|取消本次活动", body):
+            warps = _warp_candidates(title, body)
+            if warps:
+                return warps
+        quotes = time_quotes(body, {"活动时间", "开放时间"})
+    elif any(marker in title for marker in ("活动说明", "活动：", "活动:", "限时频段")):
         kind = "activity"
         quotes = time_quotes(body, {"活动时间", "开放时间"})
     else:
@@ -42,7 +130,8 @@ def official_candidates(title, body):
     quote = quotes[0]
     interval = RANGE.fullmatch(quote)
     start_only = START.fullmatch(quote) if kind == "version" else None
-    if not interval and not start_only:
+    relative = RELATIVE_RANGE.fullmatch(quote) if (not interval and kind == "activity") else None
+    if not interval and not start_only and not relative:
         return [entry]
 
     def point(fields):
@@ -51,12 +140,26 @@ def official_candidates(title, body):
                 "quote": quote, "year_inferred": False}
 
     try:
-        start = point((interval or start_only).groups()[:4])
-        end = point(interval.groups()[4:]) if interval else None
+        anchored_events = None
+        if relative:
+            version = _anchor_version(relative.group(1), versions)
+            if version is None:
+                return [entry]
+            start = {
+                "day": version.starts_on, "clock": None, "quote": quote,
+                "year_inferred": False, "anchored_event_id": version.id,
+            }
+            end = point(relative.groups()[1:])
+            anchored_events = {version.id: version.starts_on}
+        else:
+            start = point((interval or start_only).groups()[:4])
+            end = point(interval.groups()[4:]) if interval else None
         if end and end["day"] - start["day"] > timedelta(days=120):
             return [entry]
         data = {"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}
-        return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+        return ground_proposals(
+            Proposals.model_validate({"events": [data]}), body, title, anchored_events=anchored_events,
+        )
     except ValueError:
         return [entry]
 

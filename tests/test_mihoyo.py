@@ -1,3 +1,6 @@
+from datetime import date
+from types import SimpleNamespace
+
 import pytest
 
 from workers.collectors.mihoyo import article_snapshot
@@ -27,3 +30,35 @@ def test_explicit_activity_range_and_relative_time():
     pending, = official_candidates("样例活动说明", "【活动时间】\n3.4版本更新后~2027/01/12 03:59")
     assert pending["start"] is None
     assert set(scheduled_collections(0, 0, 60, 1800)) == {"starrail-cn-archive", "zzz-cn-archive"}
+
+
+def test_version_anchored_relative_activity_and_inline_time():
+    versions = [SimpleNamespace(id=15, title="3.4版本「长日终尽」更新公告", starts_on=date(2026, 12, 2))]
+    anchored, = official_candidates("「点映返礼」活动说明", "【活动时间】\n3.4版本更新后 ~ 2027/01/13 05:59", versions)
+    assert anchored["start"]["day"] == "2026-12-02"
+    assert anchored["start"]["anchored_event_id"] == 15
+    assert anchored["end"]["day"] == "2027-01-13"
+    inline, = official_candidates(
+        "3.4版本限时频段",
+        "亲爱的绳匠：\n本期代理人与音擎调频活动时间为：3.4版本更新后 ~ 2027/01/12 14:59，包含如下内容：",
+        versions,
+    )
+    assert inline["start"]["day"] == "2026-12-02"
+    assert inline["end"]["clock"] == "14:59"
+
+
+def test_starrail_multi_banner_warp_extraction():
+    body = (
+        "亲爱的开拓者：\n"
+        "限定5星角色「星神★阿哈（欢愉•量子）」跃迁成功概率限时提升，跃迁时间为 2026/11/11 4.7版本更新后 - 2026/12/22 15:00。\n"
+        "限定5星角色「黄泉（虚无•雷）」「景元（智识•雷）」将会返场，跃迁时间为 2026/12/02 12:00 - 2026/12/22 15:00。\n"
+        "▌活动跃迁详细规则\n"
+    )
+    items = official_candidates("4.7版本活动跃迁（其二）", body)
+    assert len(items) == 2
+    assert (items[0]["title"], items[0]["start"]["day"], items[0]["end"]["day"]) == (
+        "4.7版本活动跃迁 · 星神★阿哈", "2026-11-11", "2026-12-22",
+    )
+    assert (items[1]["title"], items[1]["start"]["day"], items[1]["start"]["clock"]) == (
+        "4.7版本活动跃迁 · 黄泉 等返场", "2026-12-02", "12:00",
+    )

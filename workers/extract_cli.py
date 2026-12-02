@@ -78,9 +78,14 @@ def extract_revision(engine, revision_id, model):
         existing = db.scalar(query)
         if existing is not None:
             return existing.id
-        title, body, observed_at = revision.title, revision.body, revision.observed_at
+        title, body, ocr_text, observed_at = (
+            revision.title, revision.body, revision.ocr_text or "", revision.observed_at,
+        )
+        source_text = ocr_text if (revision.content_kind == "official_media" and ocr_text) else body
 
-    candidates = ground_proposals(analyze(title, body, observed_at, model), body, title)
+    candidates = ground_proposals(
+        analyze(title, source_text, observed_at, model), body, title, ocr_text=ocr_text,
+    )
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     with Session(engine) as db, db.begin():
         db.execute(insert(EventProposalBatch).values(
@@ -88,6 +93,25 @@ def extract_revision(engine, revision_id, model):
             created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         ).on_conflict_do_nothing(index_elements=list(keys)))
         return db.scalar(query).id
+
+
+def extract_uncovered_revisions(engine, model, *, limit=3) -> dict:
+    if not (os.getenv("TRACKER_LLM_BASE_URL") and os.getenv("TRACKER_LLM_API_KEY") and model):
+        return {"status": "disabled"}
+    with Session(engine) as db:
+        covered = select(EventProposalBatch.announcement_revision_id)
+        revision_ids = list(db.scalars(
+            current_revisions().where(AnnouncementRevision.id.not_in(covered))
+            .order_by(AnnouncementRevision.id.desc()).limit(limit)
+        ))
+    result = {"extracted": 0, "failed": 0}
+    for rev_id in revision_ids:
+        try:
+            extract_revision(engine, rev_id, model)
+            result["extracted"] += 1
+        except Exception:
+            result["failed"] += 1
+    return result
 
 
 def main():

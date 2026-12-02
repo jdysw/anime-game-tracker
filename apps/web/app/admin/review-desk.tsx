@@ -19,9 +19,20 @@ type Candidate = {
 };
 type Batch = {
   batch_id: number; title: string; game: string; source: string; source_url: string;
+  content_kind?: string;
   candidates: Candidate[]; published_events: Existing[];
   body?: string;
+  ocr_text?: string | null;
 };
+
+const SESSION_KEY = "tracker_admin_token";
+
+function mediaUrls(body?: string) {
+  if (!body) return [];
+  return body.split(/\r?\n/).map(line => line.trim()).filter(line =>
+    /^https?:\/\/\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$/i.test(line)
+  );
+}
 type BatchPage = {
   batches: { id: number; title: string; game: string; source: string; current: boolean; remaining: number }[];
   next_before: number | null;
@@ -188,7 +199,19 @@ export default function ReviewDesk() {
   const [view, setView] = useState<"review" | "collection">("review");
   const [collection, setCollection] = useState<CollectionStatus | null>(null);
   const [collectionError, setCollectionError] = useState(false);
+  const [lineCopied, setLineCopied] = useState("");
   const authenticated = page !== null;
+
+  useEffect(() => {
+    const saved = window.sessionStorage.getItem(SESSION_KEY);
+    if (!saved) return;
+    setToken(saved);
+    setBusy(true);
+    adminRequest<BatchPage>(saved, "/batches?pending=true")
+      .then(next => { setPage(next); setPending(true); setCursors([null]); })
+      .catch(() => { window.sessionStorage.removeItem(SESSION_KEY); setToken(""); })
+      .finally(() => setBusy(false));
+  }, []);
 
   const refreshCollection = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -226,6 +249,7 @@ export default function ReviewDesk() {
   function filter(pendingOnly: boolean, nextCursors: (number | null)[] = [null]) {
     void load(async () => {
       const next = await refresh(pendingOnly, nextCursors.at(-1));
+      window.sessionStorage.setItem(SESSION_KEY, token);
       setPage(next);
       setPending(pendingOnly);
       setCursors(nextCursors);
@@ -284,6 +308,7 @@ export default function ReviewDesk() {
           采集运行{collection?.alerts.length ? "（" + collection.alerts.length + " 条告警）" : ""}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => {
+          window.sessionStorage.removeItem(SESSION_KEY);
           setPage(null); setBatch(null); setToken(""); setError(""); setNotice(""); setQueueQuery(""); setCursors([null]);
           setCandidateNumber(null);
           setCollection(null); setCollectionError(false); setView("review");
@@ -334,8 +359,42 @@ export default function ReviewDesk() {
             {shownCandidate && <CandidateReview key={batch.batch_id + "-" + shownCandidate.number}
               candidate={shownCandidate} published={batch.published_events} busy={busy}
               onDecision={decision => decide(shownCandidate, decision)} />}
-            {batch.body && <section className="review-original" aria-label="归档正文">
-              <h3>归档正文</h3><pre tabIndex={0}>{batch.body}</pre>
+            {(batch.body || batch.ocr_text) && <section className="review-original" aria-label="归档正文">
+              <div className="review-original-head">
+                <h3>{batch.content_kind === "official_media" ? "纯图片公告" : "归档正文"}</h3>
+                {lineCopied ? <span className="review-copy-status" role="status">{lineCopied}</span> :
+                  <span className="review-hint">点击任意行可复制引文</span>}
+              </div>
+              {batch.content_kind === "official_media" && mediaUrls(batch.body).length > 0 && (
+                <div className="media-gallery">
+                  {mediaUrls(batch.body).map((url, idx) => (
+                    <a key={url} href={url} target="_blank" rel="noopener noreferrer" title="点击查看原图">
+                      <img src={url} alt={batch.title + " 图片 " + (idx + 1)} loading="lazy" />
+                    </a>
+                  ))}
+                </div>
+              )}
+              {batch.content_kind !== "official_media" && batch.body && (
+                <div className="original-lines" tabIndex={0}>
+                  {batch.body.split(/\r?\n/).filter(Boolean).map((line, index) => (
+                    <button key={index} type="button" className="original-line" onClick={async () => {
+                      try { await navigator.clipboard.writeText(line); setLineCopied("已复制该行"); }
+                      catch { setLineCopied("复制失败，请手动选中"); }
+                    }}>{line}</button>
+                  ))}
+                </div>
+              )}
+              {batch.ocr_text && <>
+                <h4 className="ocr-heading">本地 OCR 识别文本</h4>
+                <div className="original-lines" tabIndex={0}>
+                  {batch.ocr_text.split(/\r?\n/).filter(Boolean).map((line, index) => (
+                    <button key={index} type="button" className="original-line" onClick={async () => {
+                      try { await navigator.clipboard.writeText(line); setLineCopied("已复制 OCR 行"); }
+                      catch { setLineCopied("复制失败，请手动选中"); }
+                    }}>{line}</button>
+                  ))}
+                </div>
+              </>}
             </section>}
           </div>
           {!waitingCount && nextPending && <button type="button" className="secondary next-review"

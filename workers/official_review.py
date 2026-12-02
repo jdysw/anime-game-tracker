@@ -1,34 +1,65 @@
-from datetime import datetime, timezone
+import inspect
+from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch, EventProposalReview
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
+from workers.publishers.event_matching import possible_duplicates
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
 
+def _call_extract(extract, title, body, versions):
+    params = inspect.signature(extract).parameters
+    if len(params) >= 3:
+        return extract(title, body, versions)
+    return extract(title, body)
+
+
+def _same_candidate_schedule(event, candidate):
+    start = candidate["start"]
+    if event.starts_on != date.fromisoformat(start["day"]):
+        return False
+    end = candidate.get("end")
+    fields = [(event.starts_at, start.get("clock"))]
+    if end:
+        fields.extend([(event.ends_on, date.fromisoformat(end["day"])), (event.ends_at, end.get("clock"))])
+    return all(before is None or after is None or before == after for before, after in fields)
+
+
 def review_official_source(engine, source_key, extractor, reviewer, extract):
     with Session(engine) as db:
+        source = db.get(Source, source_key)
         revisions = db.scalars(current_revisions().join(Announcement).where(
             Announcement.source_key == source_key,
         ).order_by(AnnouncementRevision.id)).all()
+        versions = list(db.scalars(select(Event).join(Announcement).where(
+            Announcement.source_key == source_key,
+            Event.kind == "version",
+            Event.active.is_(True),
+        ).order_by(Event.starts_on.desc(), Event.id.desc())))
     result = {"published": 0, "needs_review": 0}
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     for revision in revisions:
         keys = {"announcement_revision_id": revision.id, "extractor": extractor, "model": "official-structure"}
-        candidates = extract(revision.title, revision.body)
+        candidates = _call_extract(extract, revision.title, revision.body, versions)
         if not candidates:
             continue
         with Session(engine) as db, db.begin():
             db.execute(insert(EventProposalBatch).values(
                 **keys, candidates=candidates, created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             ).on_conflict_do_nothing(index_elements=list(keys)))
-            batch_id = db.scalar(select(EventProposalBatch.id).filter_by(**keys))
-            if db.scalar(select(EventProposalReview.id).filter_by(batch_id=batch_id, candidate_index=1)):
-                continue
+            batch = db.scalar(select(EventProposalBatch).filter_by(**keys))
+            batch_id = batch.id
+            reviewed_count = db.scalar(select(func.count()).select_from(EventProposalReview).filter_by(batch_id=batch_id))
+            if reviewed_count == 0 and batch.candidates != candidates:
+                batch.candidates = candidates
+            reviewed_indices = set(db.scalars(
+                select(EventProposalReview.candidate_index).filter_by(batch_id=batch_id),
+            ))
             prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
                 AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
             ).where(
@@ -37,15 +68,45 @@ def review_official_source(engine, source_key, extractor, reviewer, extract):
                 EventProposalReview.status == "approved",
                 EventProposalReview.linked_event_revision_id.is_(None),
             ).order_by(EventProposalReview.id.desc()).limit(1))
-        if not candidates[0]["start"]:
-            result["needs_review"] += 1
-            continue
-        try:
-            review_candidate(engine, batch_id, 1, ReviewRequest(
-                status="approved", reviewer=reviewer, event_id=prior, reason="已核对官网北京时间证据",
-            ))
-        except ValueError:
-            result["needs_review"] += 1
-        else:
-            result["published"] += 1
+        for index, candidate in enumerate(candidates, 1):
+            if index in reviewed_indices:
+                continue
+            if not candidate.get("start"):
+                result["needs_review"] += 1
+                continue
+            request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官网北京时间证据"}
+            if len(candidates) == 1 and prior:
+                request_kwargs["event_id"] = prior
+            elif source is not None:
+                start = candidate["start"]
+                with Session(engine) as db:
+                    matches = possible_duplicates(
+                        db, source, candidate["kind"], date.fromisoformat(start["day"]), start.get("clock"),
+                    )
+                if matches:
+                    same_title = next((
+                        item for item in matches
+                        if item.announcement_id != revision.announcement_id
+                        and item.title == candidate["title"]
+                        and _same_candidate_schedule(item, candidate)
+                    ), None)
+                    if same_title is not None:
+                        request_kwargs["link_event_id"] = same_title.id
+                        request_kwargs["reason"] = "已核对官网北京时间证据，关联已有日程"
+                    elif all(item.title != candidate["title"] for item in matches):
+                        request_kwargs["distinct"] = True
+                        request_kwargs["reason"] = "已核对官网北京时间证据，为独立活动"
+            try:
+                review_candidate(engine, batch_id, index, ReviewRequest(**request_kwargs))
+            except ValueError:
+                result["needs_review"] += 1
+            else:
+                result["published"] += 1
+                if candidate["kind"] == "version":
+                    with Session(engine) as db:
+                        versions = list(db.scalars(select(Event).join(Announcement).where(
+                            Announcement.source_key == source_key,
+                            Event.kind == "version",
+                            Event.active.is_(True),
+                        ).order_by(Event.starts_on.desc(), Event.id.desc())))
     return result

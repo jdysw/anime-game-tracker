@@ -61,8 +61,16 @@
 .schedule-edit fieldset { flex: 1 1 190px; min-width: 0; border: 1px solid var(--line); }
 .schedule-edit textarea { display: block; width: 100%; font: inherit; }
 .review-original { padding: 13px; border: 1px solid var(--line); border-radius: 9px; background: #f7faf6; min-width: 0; }
-.review-original h3 { margin: 0 0 6px; font-size: .95rem; }
-.review-original pre { max-height: 32rem; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .85rem; }
+.review-original-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.review-original h3 { margin: 0; font-size: .95rem; }
+.review-hint { color: #5b6d61; font-size: .74rem; }
+.ocr-heading { margin: 12px 0 6px; font-size: .85rem; color: var(--action); }
+.media-gallery { display: grid; gap: 8px; margin-bottom: 10px; }
+.media-gallery a { display: block; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: white; }
+.media-gallery img { display: block; width: 100%; max-height: 22rem; object-fit: contain; }
+.original-lines { max-height: 32rem; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.review-desk .original-line { width: 100%; text-align: left; background: transparent; color: var(--ink); border: 0; border-radius: 4px; padding: 3px 6px; font-size: .84rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.review-desk .original-line:hover { background: var(--rail); }
 .review-empty { color: #53655b; font-size: .89rem; }
 .review-empty-sheet { padding: 14px 0; }
 .next-review { margin-top: 14px; }
