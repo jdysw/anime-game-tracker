@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch, EventProposalReview
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
@@ -130,6 +130,14 @@ def run_auto_review(engine):
             result["needs_review"] += 1
         else:
             try:
+                primary = candidates[0]
+                if already_published(engine, revision.id, primary):
+                    review_candidate(engine, batch_id, 1, ReviewRequest(
+                        status="rejected", reviewer=OPERATOR, reason="同一公告和时段已发布",
+                    ))
+                    result["duplicates_closed"] += 1
+                    result["duplicates_closed"] += close_duplicate_candidates(engine, revision.id, primary)
+                    continue
                 review_candidate(engine, batch_id, 1, ReviewRequest(
                     status="approved", reviewer=OPERATOR, event_id=prior, reason="已核对官网主日程及起止证据",
                 ))
@@ -139,6 +147,16 @@ def run_auto_review(engine):
                 result["published"] += 1
                 result["duplicates_closed"] += close_duplicate_candidates(engine, revision.id, candidates[0])
     return result
+
+
+def already_published(engine, revision_id, primary):
+    start, end = primary["start"], primary["end"]
+    with Session(engine) as db:
+        return db.scalar(select(Event.id).filter_by(
+            evidence_id=revision_id, active=True, title=primary["title"], kind=primary["kind"],
+            starts_on=date.fromisoformat(start["day"]), starts_at=start["clock"],
+            ends_on=date.fromisoformat(end["day"]), ends_at=end["clock"],
+        ).limit(1)) is not None
 
 
 def close_duplicate_candidates(engine, revision_id, primary):
