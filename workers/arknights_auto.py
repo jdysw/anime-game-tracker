@@ -1,5 +1,7 @@
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -13,11 +15,15 @@ from workers.publishers.review import ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
 POLICY = "arknights-official-v1"
+SECTION_POLICY = "arknights-sections-v1"
 OPERATOR = "自动审核 · 明日方舟"
 DAY = r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日"
 TIME = r"([01]?\d|2[0-3]):([0-5]\d)"
 WINDOW = re.compile(rf"^{DAY}\s*{TIME}\s*(?:~|～|-|—|至)\s*(?:{DAY}\s*)?{TIME}(?:\s*期间)?$")
 FOOTER = re.compile(rf"^{DAY}$")
+SECTION = re.compile(r"^[一二三四五六七八九十]+、")
+SECTION_TIME = re.compile(r"^(?:活动|开放|售卖|◆家具商店售卖)时间[：:]\s*(.+)$")
+CANCEL = re.compile(r"延期至|时间调整为|取消(?:本次|该)活动|(?:本次|该)活动取消")
 
 
 def published_date(lines):
@@ -74,7 +80,7 @@ def official_candidates(title, body):
     entry = {"title": title, "title_quote": title, "kind": kind, "start": None, "end": None,
              "automation_note": "未找到可以直接核实的完整主日程，请对照公告。"}
     try:
-        if len(windows) != 1 or re.search(r"延期至|时间调整为|取消(?:本次|该)活动", body):
+        if len(windows) != 1 or CANCEL.search(body):
             return [entry]
         quote = windows[0]
         match = WINDOW.fullmatch(quote)
@@ -93,6 +99,39 @@ def official_candidates(title, body):
         return ground_proposals(Proposals.model_validate({"events": [candidate]}), body, title)
     except ValueError:
         return [entry]
+
+
+def section_candidates(title, body):
+    if not title.startswith("[活动预告]") or "SideStory" not in title or CANCEL.search(body):
+        return []
+    lines = body.splitlines()
+    reference = published_date(lines)
+    if reference is None:
+        return []
+    candidates = []
+    for index, heading in enumerate(lines):
+        name = SECTION.sub("", heading)
+        if name != heading and any(term in name for term in ("限时寻访", "限时上架", "限时获取")):
+            end = next((i for i in range(index + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
+            times = [match[1] for line in lines[index + 1:end] if (match := SECTION_TIME.fullmatch(line))]
+        elif re.fullmatch(r"【[^】]*(?:集市|夜市|商店)[^】]*】", name) and index + 1 < len(lines):
+            match = SECTION_TIME.fullmatch(lines[index + 1])
+            times = [match[1]] if match else []
+        else:
+            continue
+        if len(times) != 1 or (match := WINDOW.fullmatch(times[0])) is None or match[7] is None:
+            continue
+        try:
+            start = point(*match.groups()[:5], times[0], reference)
+            end = point(*match.groups()[5:], times[0], reference)
+            if end["day"] - start["day"] > timedelta(days=90):
+                continue
+            data = {"title": name, "title_quote": heading, "kind": "activity", "start": start, "end": end}
+            candidates.extend(ground_proposals(Proposals.model_validate({"events": [data]}), body, title))
+        except ValueError:
+            continue
+    counts = Counter(item["title"] for item in candidates)
+    return [item for item in candidates if counts[item["title"]] == 1]
 
 
 def run_auto_review(engine):
@@ -146,7 +185,113 @@ def run_auto_review(engine):
             else:
                 result["published"] += 1
                 result["duplicates_closed"] += close_duplicate_candidates(engine, revision.id, candidates[0])
+    for revision in revisions:
+        for candidate in section_candidates(revision.title, revision.body):
+            process_section(engine, insert, revision, candidate, result)
+    for revision in revisions:
+        result["duplicates_closed"] += close_references(engine, revision)
     return result
+
+
+def process_section(engine, insert, revision, candidate, result):
+    model = "section-" + sha256(candidate["title"].encode()).hexdigest()[:20]
+    keys = {"announcement_revision_id": revision.id, "extractor": SECTION_POLICY, "model": model}
+    with Session(engine) as db, db.begin():
+        db.execute(insert(EventProposalBatch).values(
+            **keys, candidates=[candidate], created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+        ).on_conflict_do_nothing(index_elements=list(keys)))
+        batch_id = db.scalar(select(EventProposalBatch.id).filter_by(**keys))
+        status = db.scalar(select(EventProposalReview.status).filter_by(batch_id=batch_id, candidate_index=1))
+        prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
+            AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
+        ).where(
+            AnnouncementRevision.announcement_id == revision.announcement_id,
+            EventProposalBatch.extractor == SECTION_POLICY, EventProposalBatch.model == model,
+            EventProposalReview.status == "approved",
+            EventProposalReview.linked_event_revision_id.is_(None),
+        ).order_by(EventProposalReview.id.desc()).limit(1))
+        # A same-name event supported by another notice should be reconciled, not emitted again.
+        conflict = db.scalar(select(Event.id).join(Announcement).where(
+            Announcement.source_key == "arknights-cn", Event.title == candidate["title"], Event.active.is_(True),
+            Event.announcement_id != revision.announcement_id,
+            Event.starts_on == date.fromisoformat(candidate["start"]["day"]),
+        ).limit(1))
+    if not status:
+        if conflict:
+            result["needs_review"] += 1
+            return
+        try:
+            if already_published(engine, revision.id, candidate):
+                close_candidate(engine, batch_id, 1, "同一公告的此节日程已发布")
+                result["duplicates_closed"] += 1
+            else:
+                # The exact heading and its own time window distinguish simultaneous official sections.
+                review_candidate(engine, batch_id, 1, ReviewRequest(
+                    status="approved", reviewer=OPERATOR, event_id=prior, distinct=not bool(prior),
+                    reason="已核对官网独立章节及其专属起止时间",
+                ))
+                result["published"] += 1
+        except ValueError:
+            result["needs_review"] += 1
+            return
+    elif status != "approved" and not already_published(engine, revision.id, candidate):
+        return
+    result["duplicates_closed"] += close_historical(engine, revision.id, lambda item: (
+        item.get("title_quote") == candidate["title_quote"] and item.get("title") == candidate["title_quote"]
+    ), "已按该章节的官网证据核实并发布")
+
+
+def close_candidate(engine, batch_id, number, reason):
+    review_candidate(engine, batch_id, number, ReviewRequest(status="rejected", reviewer=OPERATOR, reason=reason))
+
+
+def close_historical(engine, revision_id, matches, reason):
+    with Session(engine) as db:
+        batches = db.scalars(select(EventProposalBatch).where(
+            EventProposalBatch.announcement_revision_id == revision_id,
+            EventProposalBatch.extractor.not_in((POLICY, SECTION_POLICY)),
+        )).all()
+        completed = {(row.batch_id, row.candidate_index) for row in db.scalars(
+            select(EventProposalReview).where(EventProposalReview.announcement_revision_id == revision_id)
+        )}
+    closed = 0
+    for batch in batches:
+        for number, item in enumerate(batch.candidates, 1):
+            if (batch.id, number) in completed or not matches(item):
+                continue
+            try:
+                close_candidate(engine, batch.id, number, reason)
+            except ValueError:
+                continue
+            closed += 1
+    return closed
+
+
+def close_references(engine, revision):
+    lines = revision.body.splitlines()
+    if revision.title.startswith("[活动预告]") and "SideStory" in revision.title:
+        included = {line for line, next_line in zip(lines, lines[1:]) if
+                    SECTION.match(line) and "采购中心" in line and "可兑换内容追加" in line
+                    and next_line.startswith("更新时间：") and WINDOW.fullmatch(next_line.removeprefix("更新时间：")) is None}
+        return close_historical(engine, revision.id, lambda item: (
+            item.get("title_quote") in included and item["title"] == item["title_quote"] and
+            item.get("start") and item.get("end") and item["start"]["day"] == item["end"]["day"]
+            and item["start"].get("clock") == item["end"].get("clock")
+        ), "采购中心内容随版本更新，官网未列独立限时区间")
+    if "维护公告" not in revision.title:
+        return 0
+    with Session(engine) as db:
+        live = list(db.scalars(select(Event.title).join(Announcement).where(
+            Announcement.source_key == "arknights-cn", Event.kind == "activity", Event.active.is_(True),
+            Event.announcement_id != revision.announcement_id,
+        )))
+    references = [line for line in lines if "详情请参照官方相关公告" in line
+                  and (name := re.search(r"SideStory(「[^」]+」)", line))
+                  and any(name[1] in title for title in live)]
+    return close_historical(engine, revision.id, lambda item: (
+        item["kind"] == "activity" and item["start"] is None and bool(item.get("title_quote"))
+        and any(item["title_quote"] in line for line in references)
+    ), "维护公告引用的活动已有独立官网日程")
 
 
 def already_published(engine, revision_id, primary):

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventRevision, Source
-from workers.arknights_auto import official_candidates, run_auto_review
+from workers.arknights_auto import official_candidates, run_auto_review, section_candidates
 
 
 def test_official_activity_year_and_ambiguity():
@@ -16,6 +16,21 @@ def test_official_activity_year_and_ambiguity():
     assert official_candidates(title, body.rsplit("\n", 2)[0])[0]["start"] is None
     assert official_candidates(title, body + "\n该活动取消，本次取消该活动。")[0]["start"] is None
     assert official_candidates("12月02日停机维护结束公告", body) == []
+
+
+def test_distinct_sections_share_times_without_borrowing_a_window():
+    title = "[活动预告]SideStory「冬日例子」限时活动即将开启"
+    body = "\n".join((
+        "一、SideStory「冬日例子」开启", "活动时间：12月02日 12:00 - 12月23日 03:59",
+        "【夜市】", "开放时间：12月02日 12:00 - 12月23日 03:59",
+        "二、寻访限时上架", "活动时间：12月02日 12:00 - 12月16日 03:59",
+        "三、复刻时装限时上架",
+        "四、采购中心可兑换内容追加", "更新时间：12月02日 12:00",
+        "【明日方舟】运营组", "2026年11月27日",
+    ))
+    candidates = section_candidates(title, body)
+    assert [item["title"] for item in candidates] == ["【夜市】", "寻访限时上架"]
+    assert [item["end"]["day"] for item in candidates] == ["2026-12-23", "2026-12-16"]
 
 
 def test_auto_review_updates_the_same_event_and_keeps_unknown_dates_pending(tmp_path, monkeypatch):
