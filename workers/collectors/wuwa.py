@@ -57,7 +57,8 @@ def parse_wuwa_article(payload: dict) -> CollectedAnnouncement | None:
 
 
 async def read_wuwa_news() -> list[CollectedAnnouncement]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    transport = httpx.AsyncHTTPTransport(retries=3)
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
         menu_resp = await client.get(f"{WUWA_JSON_BASE}/MainMenu.json")
         menu_resp.raise_for_status()
         menu = menu_resp.json()

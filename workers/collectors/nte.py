@@ -24,7 +24,8 @@ def parse_nte_index(js_text: str) -> list[dict]:
     match = re.search(r"var\s+newsdataObj\s*=\s*(\{[\s\S]*\})\s*;?\s*$", js_text.strip())
     if not match:
         raise ValueError("异环官网新闻索引格式无效")
-    data = json.loads(match.group(1))
+    cleaned = re.sub(r",(\s*[\]}])", r"\1", match.group(1))
+    data = json.loads(cleaned)
     entries = data.get("pc", {}).get("news", [])
     seen: set[str] = set()
     result: list[dict] = []
