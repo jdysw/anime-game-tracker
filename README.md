@@ -36,7 +36,7 @@ uv run alembic upgrade head
 uv run python -m workers.cli --arknights
 ```
 
-此命令从明日方舟国服官网采集最多 6 篇最新公告。使用 `--endfield` 采集终末地国服首页展示的公告。正文写入归档，纯图片稿件另外保留图片地址。时间明确的终末地维护或寻访窗口可通过自动审核发布。[来源接入记录](docs/来源接入.md)
+此命令从明日方舟国服官网采集最多 6 篇最新公告。使用 `--endfield` 采集终末地国服官网，使用 `--starrail` 和 `--zzz` 采集星穹铁道和绝区零国服官网。正文写入归档，纯图片稿件另外保留图片地址。[来源接入记录](docs/来源接入.md)
 
 ## 提取并复核候选
 
@@ -100,7 +100,7 @@ uv run celery -A workers.tasks:app worker --pool=solo --loglevel=INFO
 uv run celery -A workers.tasks:app beat --loglevel=INFO --schedule .data/collection-beat
 ```
 
-使用自定义数据库地址时，请先创建 `.data` 目录，或将 `--schedule` 指向可写的持久目录。启动 Beat 后，默认每 30 分钟分别归档《明日方舟》和《明日方舟：终末地》的国服官网公告。通过 `TRACKER_ARKNIGHTS_INTERVAL_SECONDS` 或 `TRACKER_ENDFIELD_INTERVAL_SECONDS` 调整对应来源，最短 60 秒，设为 `0` 可停用。归档和审核分别定时执行。
+使用自定义数据库地址时，请先创建 `.data` 目录，或将 `--schedule` 指向可写的持久目录。启动 Beat 后，已接入的国服官网默认各每 30 分钟采集一次。通过 `TRACKER_ARKNIGHTS_INTERVAL_SECONDS`、`TRACKER_ENDFIELD_INTERVAL_SECONDS`、`TRACKER_STARRAIL_INTERVAL_SECONDS` 和 `TRACKER_ZZZ_INTERVAL_SECONDS` 调整对应来源，最短 60 秒，设为 `0` 可停用。归档和审核分别定时执行。
 
 在 `/admin` 的「采集运行」查看运行记录和未恢复的告警。暂时性网络或官网错误最多自动重试 3 次，以 15、30、60 秒间隔退避。缺文件或无效输入直接记录失败。同一来源已有活跃采集时会跳过重叠任务。运行超过 30 分钟，或重试长时间未到达时，后台会提示中断。后续成功清除该来源的活跃告警，历史记录仍可追溯。告警显示在后台，无需配置外部通知渠道。
 
