@@ -2,7 +2,6 @@
 
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
-import listPlugin from "@fullcalendar/list";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import CalendarFilters, { emptyFilters, filtersActive, labels, matchesSchedule } from "./calendar-filters";
@@ -69,6 +68,23 @@ async function getSchedules(start: string, end: string, signal: AbortSignal): Pr
   return response.json();
 }
 
+async function getListSchedules(from: string, to: string, signal: AbortSignal) {
+  const rows = new Map<number, Schedule>();
+  const until = nextDay(to);
+  for (let cursor = from; cursor < until;) {
+    const chunk = nextDay(cursor, 100);
+    const end = chunk < until ? chunk : until;
+    for (const item of await getSchedules(cursor, end, signal)) rows.set(item.id, item);
+    cursor = end;
+  }
+  return [...rows.values()];
+}
+
+function monthLabel(month: string) {
+  const [year, value] = month.split("-");
+  return year + "年" + Number(value) + "月";
+}
+
 export default function Calendar({ initialDate, initialTime }: { initialDate: string; initialTime: string }) {
   const calendar = useRef<FullCalendar>(null);
   const historyRequest = useRef<AbortController | null>(null);
@@ -81,6 +97,10 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
   const [calendarError, setCalendarError] = useState(false);
   const [calendarAttempt, setCalendarAttempt] = useState(0);
+  const [view, setView] = useState<"month" | "week" | "list">("month");
+  const [listRows, setListRows] = useState<Schedule[] | null>(null);
+  const [listError, setListError] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
   const [games, setGames] = useState<string[]>([]);
   const [now, setNow] = useState(initialDate + "T" + initialTime);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
@@ -90,6 +110,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
+  const listFrom = filters.from || (filters.to && filters.to < initialDate ? nextDay(filters.to, -30) : initialDate);
+  const listTo = filters.to || nextDay(listFrom, 30);
 
   useEffect(() => {
     const formatter = new Intl.DateTimeFormat("sv-SE", {
@@ -114,7 +136,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }, [initialDate, agendaAttempt]);
 
   useEffect(() => {
-    if (!visibleRange) return;
+    if (!visibleRange || view === "list") return;
     const request = new AbortController();
     getSchedules(visibleRange.start, visibleRange.end, request.signal)
       .then(data => {
@@ -125,7 +147,20 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       })
       .catch(() => { if (!request.signal.aborted) setCalendarError(true); });
     return () => request.abort();
-  }, [visibleRange, calendarAttempt]);
+  }, [visibleRange, calendarAttempt, view]);
+
+  useEffect(() => {
+    if (view !== "list") return;
+    const request = new AbortController();
+    getListSchedules(listFrom, listTo, request.signal).then(data => {
+      if (!request.signal.aborted) {
+        setListRows(data);
+        setListError(false);
+        setGames(known => [...new Set([...known, ...data.map(item => item.game)])].sort());
+      }
+    }).catch(() => { if (!request.signal.aborted) setListError(true); });
+    return () => request.abort();
+  }, [view, listFrom, listTo, listAttempt]);
 
   useEffect(() => {
     if (!selected) return;
@@ -173,7 +208,17 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       calendar.current?.getApi().gotoDate(requested);
     }
     setAgendaExpanded(false);
+    if (next.from !== filters.from || next.to !== filters.to) {
+      setListRows(null);
+      setListError(false);
+    }
     setFilters(next);
+  }
+
+  function showList() {
+    setListRows(null);
+    setListError(false);
+    setView("list");
   }
 
   const hasFilters = filtersActive(filters);
@@ -189,6 +234,15 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       || (left.starts_at ?? "").localeCompare(right.starts_at ?? ""));
   const upcoming = filteredAgenda?.filter(item => item.starts_on > initialDate);
   const displayed = agendaView === "today" ? today : upcoming;
+  const months = new Map<string, Schedule[]>();
+  const matchedList = listRows?.filter(item => matchesSchedule(item, filters, now))
+    .sort((left, right) => left.starts_on.localeCompare(right.starts_on)
+      || (left.starts_at ?? "").localeCompare(right.starts_at ?? "") || left.id - right.id);
+  for (const item of matchedList ?? []) {
+    const month = (item.starts_on < listFrom ? listFrom : item.starts_on).slice(0, 7);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month)?.push(item);
+  }
 
   function agendaList(items: Schedule[]) {
     return <ul className="agenda-list">{items.map(item => <li key={item.id}>
@@ -226,18 +280,60 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     <section className="calendar-panel" id="calendar" aria-labelledby="calendar-title">
       <div className="calendar-panel-head">
       <h2 id="calendar-title">日程一览</h2>
-      {calendarRows && !calendarError && <span className="calendar-count" role="status">{events.length} 项</span>}
+      {view === "list" && matchedList && !listError && <span className="calendar-count" role="status">{matchedList.length} 项</span>}
+      {view !== "list" && calendarRows && !calendarError && <span className="calendar-count" role="status">{events.length} 项</span>}
       </div>
+      {view === "list" ? <>
+        <div className="schedule-list-toolbar">
+          <div className="schedule-list-range" aria-label="列表显示范围">
+            <label>从 <input type="date" aria-label="列表开始日期" max={listTo} value={listFrom}
+              onChange={event => {
+                const from = event.target.value;
+                if (from && from <= listTo) changeFilters({ ...filters, from, to: listTo });
+              }} /></label>
+            <label>至 <input type="date" aria-label="列表结束日期" min={listFrom} value={listTo}
+              onChange={event => {
+                const to = event.target.value;
+                if (to && to >= listFrom) changeFilters({ ...filters, from: listFrom, to });
+              }} /></label>
+            <button type="button" onClick={() => changeFilters({ ...filters, from: "", to: "" })}>未来 30 天</button>
+          </div>
+          <div className="schedule-list-views" aria-label="日历视图">
+            <button type="button" onClick={() => setView("month")}>月</button>
+            <button type="button" onClick={() => setView("week")}>周</button>
+            <button type="button" aria-pressed="true">列表</button>
+          </div>
+        </div>
+        {listError ? <p className="calendar-message" role="alert">列表暂时无法加载。 <button onClick={() => setListAttempt(value => value + 1)}>重试</button></p> :
+          !matchedList ? <p className="calendar-message" role="status">正在加载日程…</p> :
+          !matchedList.length ? <p className="calendar-message" role="status">所选日期内没有符合条件的日程。</p> :
+          <div className="schedule-months">{[...months].map(([month, items]) => <section key={month} aria-label={monthLabel(month)}>
+            <h3>{monthLabel(month)}</h3>
+            <ul>{items.map(item => {
+              const href = sourceUrl(item.evidence.url);
+              const content = <>
+                <span className="schedule-list-date">{dateRange(item)}</span>
+                <strong>{displayTitle(item.title)}</strong>
+                <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
+              </>;
+              return <li key={item.id}>{href ?
+                <a className="schedule-list-row" href={href} target="_blank" rel="noopener noreferrer">{content}</a> :
+                <button className="schedule-list-row" type="button" onClick={() => void selectEvent(item)}>{content}</button>
+              }</li>;
+            })}</ul>
+          </section>)}</div>}
+      </> : <>
       {calendarError && <p className="calendar-message" role="alert">日程暂时无法加载。 <button onClick={() => setCalendarAttempt(value => value + 1)}>重试</button></p>}
       {!calendarError && calendarRows === null && <p className="calendar-message" role="status">正在加载日历…</p>}
       {!calendarError && calendarRows && !events.length && <p className="calendar-message" role="status">
         {hasFilters ? "当前视图没有符合条件的日程。" : "这一时段暂无日程。"}
       </p>}
-      <FullCalendar ref={calendar} plugins={[dayGridPlugin, listPlugin]} locale={zhCn}
-        initialDate={initialDate} initialView="dayGridMonth" timeZone="Asia/Shanghai" height="auto"
+      <FullCalendar ref={calendar} plugins={[dayGridPlugin]} locale={zhCn}
+        initialDate={filters.from || initialDate} initialView={view === "week" ? "dayGridWeek" : "dayGridMonth"} timeZone="Asia/Shanghai" height="auto"
         dayMaxEvents={3} moreLinkText={count => "+" + count}
-        headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,listMonth" }}
-        views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"}, listMonth: {buttonText: "列表"} }}
+        customButtons={{ scheduleList: { text: "列表", click: showList } }}
+        headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,scheduleList" }}
+        views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"} }}
         eventDidMount={({ el, event }) => {
           if (!event.url) return;
           const link = el instanceof HTMLAnchorElement ? el : el.querySelector<HTMLAnchorElement>("a[href]");
@@ -252,7 +348,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
           if (event.url) window.open(event.url, "_blank", "noopener,noreferrer");
           else void selectEvent(event.extendedProps.schedule as Schedule);
         }}
-        datesSet={({ startStr, endStr }) => {
+        datesSet={({ startStr, endStr, view: calendarView }) => {
+          setView(calendarView.type === "dayGridWeek" ? "week" : "month");
           const start = startStr.slice(0, 10);
           const end = endStr.slice(0, 10);
           if (start !== visibleRange?.start || end !== visibleRange?.end) {
@@ -263,6 +360,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         }}
         events={events}
       />
+      </>}
     </section>
     <dialog className="calendar-dialog" ref={drawer} aria-labelledby="detail-title"
       onCancel={event => { event.preventDefault(); closeDetail(); }}
