@@ -58,6 +58,7 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
   const eventRequest = useRef<AbortController | null>(null);
   const historyRequest = useRef<AbortController | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
   const lastTrigger = useRef<HTMLElement | null>(null);
   const [kind, setKind] = useState<Kind | "">("");
   const [selected, setSelected] = useState<Schedule | null>(null);
@@ -68,6 +69,7 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
   const [agendaError, setAgendaError] = useState(false);
   const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
+  const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
 
   useEffect(() => {
     const request = new AbortController();
@@ -84,10 +86,8 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
 
   useEffect(() => {
     if (!selected) return;
+    if (drawer.current && !drawer.current.open) drawer.current.showModal();
     detailHeading.current?.focus({ preventScroll: true });
-    if (window.matchMedia("(max-width: 860px)").matches) {
-      detailHeading.current?.scrollIntoView({ block: "start" });
-    }
   }, [selected]);
 
   async function selectEvent(item: Schedule) {
@@ -113,6 +113,7 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
 
   function closeDetail() {
     historyRequest.current?.abort();
+    drawer.current?.close();
     setSelected(null);
     const trigger = lastTrigger.current;
     requestAnimationFrame(() => {
@@ -149,18 +150,39 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
     .sort((left, right) => Number(right.starts_on === initialDate) - Number(left.starts_on === initialDate)
       || (left.starts_at ?? "").localeCompare(right.starts_at ?? ""));
   const upcoming = agenda?.filter(item => item.starts_on > initialDate);
+  const displayed = agendaView === "today" ? today : upcoming;
 
   function agendaList(items: Schedule[]) {
     return <ul className="agenda-list">{items.map(item => <li key={item.id}>
       <button type="button" className="agenda-entry" data-agenda-id={item.id} onClick={() => void selectEvent(item)}>
-        <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
+        <span className="agenda-meta">{agendaTiming(item, initialDate)}</span>
         <strong>{displayTitle(item.title)}</strong>
-        <span className="agenda-meta">{agendaTiming(item, initialDate)}<span aria-hidden="true">↗</span></span>
+        <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
       </button>
     </li>)}</ul>;
   }
 
   return <div className="calendar-workspace">
+    <section className="agenda-section" aria-label="近期日程">
+      <div className="agenda-heading">
+        <div className="agenda-tabs" aria-label="日程范围">
+          <button type="button" aria-pressed={agendaView === "today"} onClick={() => {
+            setAgendaView("today"); setAgendaExpanded(false);
+          }}>今日{today && <span>{today.length}</span>}</button>
+          <button type="button" aria-pressed={agendaView === "upcoming"} onClick={() => {
+            setAgendaView("upcoming"); setAgendaExpanded(false);
+          }}>未来 7 天{upcoming && <span>{upcoming.length}</span>}</button>
+        </div>
+        {!agendaError && displayed && displayed.length > 3 && <button className="agenda-expand" type="button"
+          aria-expanded={agendaExpanded} onClick={() => setAgendaExpanded(value => !value)}>
+          {agendaExpanded ? "收起" : "显示全部 " + displayed.length + " 项"}
+        </button>}
+      </div>
+      {agendaError ? <p className="agenda-empty" role="status">近期日程暂时无法加载。 <button onClick={() => setAgendaAttempt(value => value + 1)}>重试</button></p> :
+        !displayed ? <p className="agenda-empty" role="status">正在加载日程…</p> :
+        displayed.length ? agendaList(agendaExpanded ? displayed : displayed.slice(0, 3)) :
+        <p className="agenda-empty">{agendaView === "today" ? "今天暂无日程。" : "未来 7 天暂无已公布的新增日程。"}</p>}
+    </section>
     <section className="calendar-panel" id="calendar" aria-labelledby="calendar-title">
       <div className="calendar-panel-head">
       <h2 id="calendar-title">日程一览</h2>
@@ -183,13 +205,15 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
         events={loadEvents}
       />
     </section>
-    <aside className="calendar-sidebar" aria-label={selected ? "日程详情" : "近期日程"}>
-    {selected ? <section className="details" aria-label="日程详情">
+    <dialog className="calendar-dialog" ref={drawer} aria-labelledby="detail-title"
+      onCancel={event => { event.preventDefault(); closeDetail(); }}
+      onClick={event => { if (event.target === event.currentTarget) closeDetail(); }}>
+    {selected && <section className="details">
       <div className="detail-head">
         <span className={"agenda-kind kind-" + selected.kind}>{labels[selected.kind]}</span>
-        <button type="button" className="detail-close" onClick={closeDetail} aria-label="返回近期日程">×</button>
+        <button type="button" className="detail-close" onClick={closeDetail} aria-label="关闭日程详情">×</button>
       </div>
-      <h2 ref={detailHeading} tabIndex={-1}>{selected.title}</h2>
+      <h2 id="detail-title" ref={detailHeading} tabIndex={-1}>{selected.title}</h2>
       <p className="detail-date">{dateRange(selected)}</p>
       <p className="detail-game">{selected.game}</p>
       <a className="detail-source" href={selected.evidence.url} rel="noreferrer">查看来源公告 ↗</a>
@@ -209,22 +233,7 @@ export default function Calendar({ initialDate }: { initialDate: string }) {
           </li>)}
         </ul>}
       </li>)}</ol>
-    </section> : <>
-      <section className="agenda-section" aria-labelledby="today-agenda">
-        <div className="agenda-heading"><h2 id="today-agenda">今日</h2>{today && <span>{today.length} 项</span>}</div>
-        {agendaError ? <p className="agenda-empty" role="status">近期日程暂时无法加载。 <button onClick={() => setAgendaAttempt(value => value + 1)}>重试</button></p> :
-          !today ? <p className="agenda-empty" role="status">正在加载日程…</p> :
-          today.length ? agendaList(agendaExpanded ? today : today.slice(0, 4)) : <p className="agenda-empty">今天暂无日程。</p>}
-        {!agendaError && today && today.length > 4 && <button className="agenda-expand" type="button"
-          aria-expanded={agendaExpanded} onClick={() => setAgendaExpanded(value => !value)}>
-          {agendaExpanded ? "收起更多日程" : "展开其余 " + (today.length - 4) + " 项"}
-        </button>}
-      </section>
-      {upcoming && <section className="agenda-section" aria-labelledby="upcoming-agenda">
-        <div className="agenda-heading"><h2 id="upcoming-agenda">未来 7 天</h2><span>{upcoming.length} 项</span></div>
-        {upcoming.length ? agendaList(upcoming) : <p className="agenda-empty">暂无已公布的新增日程。</p>}
-      </section>}
-    </>}
-    </aside>
+    </section>}
+    </dialog>
   </div>;
 }

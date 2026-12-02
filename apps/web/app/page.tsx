@@ -1,5 +1,5 @@
 import Calendar from "./calendar";
-import "./public-calendar.css";
+import "./calendar-design.css";
 
 export const dynamic = "force-dynamic";
 
@@ -26,12 +26,12 @@ export default function Page() {
     <main className="site-width site-main">
       <header className="calendar-intro">
         <div>
-          <h1>国服二游日历</h1>
+          <h1>国服二游日历<span aria-hidden="true">.</span></h1>
           <p>查看开服、版本更新与限时活动。</p>
         </div>
         <div className="today-date">
-          <time dateTime={shanghaiDay}>{dateLabel}</time>
           <span>{weekday} · 北京时间</span>
+          <time dateTime={shanghaiDay}>{dateLabel}</time>
         </div>
       </header>
       <Calendar initialDate={shanghaiDay} />
