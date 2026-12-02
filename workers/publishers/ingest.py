@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors.arknights import read_arknights_news
 from workers.collectors.endfield import read_endfield_news
+from workers.collectors.genshin import read_genshin_news
 from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
 from workers.collectors.rss import read_feed
 from workers.processors.extract import extract_candidates
@@ -19,10 +20,14 @@ from workers.publishers.event_history import record
 def ingest(engine, location, *, source_key, source_name, game, source_url,
            publish_structured=False, collector="rss"):
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-    if collector in ("arknights", "endfield") or collector in MIHOYO_SOURCES:
+    if collector in ("arknights", "endfield", "genshin") or collector in MIHOYO_SOURCES:
         if publish_structured:
             raise ValueError("真实公告应先归档")
-        readers = {"arknights": read_arknights_news, "endfield": read_endfield_news}
+        readers = {
+            "arknights": read_arknights_news,
+            "endfield": read_endfield_news,
+            "genshin": read_genshin_news,
+        }
         items = asyncio.run(readers[collector]() if collector in readers else read_mihoyo_news(collector))
     elif collector == "rss":
         items = read_feed(location)

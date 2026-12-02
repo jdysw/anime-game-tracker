@@ -18,6 +18,7 @@ const GAME_META: Record<string, { short: string; tone: string }> = {
   "明日方舟：终末地": { short: "终末地", tone: "game-endfield" },
   "崩坏：星穹铁道": { short: "星铁", tone: "game-starrail" },
   "绝区零": { short: "绝区零", tone: "game-zzz" },
+  "原神": { short: "原神", tone: "game-genshin" },
 };
 
 export function gameBadge(game: string) {

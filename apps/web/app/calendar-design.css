@@ -54,6 +54,7 @@
 .game-endfield { --game-accent: #7a5c14; --game-bg: #f6eed6; }
 .game-starrail { --game-accent: #4c4696; --game-bg: #eae8fa; }
 .game-zzz { --game-accent: #9c3b28; --game-bg: #fae9e4; }
+.game-genshin { --game-accent: #2d6a4f; --game-bg: #dff2e8; }
 .game-other { --game-accent: #35594a; --game-bg: #e8f0ea; }
 .game-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--game-accent); flex: none; }
 .game-filter-chip { display: inline-flex; align-items: center; gap: 5px; }
