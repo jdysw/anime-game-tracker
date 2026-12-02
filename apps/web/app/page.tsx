@@ -1,14 +1,40 @@
 import Calendar from "./calendar";
+import "./public-calendar.css";
 
 export const dynamic = "force-dynamic";
 
 export default function Page() {
-  const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
-  return <main>
-    <header>
-      <h1>国服二游日历</h1>
-      <p>新游开服、版本更新与限时活动</p>
+  const now = new Date();
+  const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(now);
+  const dateLabel = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", month: "long", day: "numeric",
+  }).format(now);
+  const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", weekday: "long" }).format(now);
+  return <div className="public-calendar">
+    <header className="site-bar">
+      <div className="site-width site-bar-inner">
+        <a className="site-brand" href="/" aria-label="国服二游日历首页">
+          <span className="site-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+          <span>二游日历</span>
+        </a>
+        <nav aria-label="站点导航">
+          <a href="#calendar" aria-current="page">日历</a>
+          <a href="/admin">审核后台</a>
+        </nav>
+      </div>
     </header>
-    <Calendar initialDate={shanghaiDay} />
-  </main>;
+    <main className="site-width site-main">
+      <header className="calendar-intro">
+        <div>
+          <h1>国服二游日历</h1>
+          <p>查看开服、版本更新与限时活动。</p>
+        </div>
+        <div className="today-date">
+          <time dateTime={shanghaiDay}>{dateLabel}</time>
+          <span>{weekday} · 北京时间</span>
+        </div>
+      </header>
+      <Calendar initialDate={shanghaiDay} />
+    </main>
+  </div>;
 }
