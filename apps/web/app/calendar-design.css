@@ -75,6 +75,7 @@
 .public-calendar .fc .fc-day-today .fc-daygrid-day-number { border-radius: 6px; margin: 3px; padding: 2px 6px; background: #dce787; color: #243923; font-weight: 750; }
 .public-calendar .fc .fc-day-other .fc-daygrid-day-top { opacity: .44; }
 .public-calendar .fc .fc-daygrid-day-frame { min-height: 76px; }
+.public-calendar .fc-dayGridMonth-view .fc-daygrid-day-frame { min-height: 106px; }
 .public-calendar .fc .fc-daygrid-event { white-space: normal; border-radius: 4px; line-height: 1.22; font-size: .73rem; }
 .public-calendar .fc .fc-event[class*="kind-"] {
   --fc-event-bg-color: var(--event-fill); --fc-event-border-color: var(--event-fill); --fc-event-text-color: var(--event-ink);
@@ -85,6 +86,15 @@
 .public-calendar .fc .fc-daygrid-dot-event .fc-event-title { white-space: normal; font-weight: 600; }
 .public-calendar .fc .fc-daygrid-event-dot { display: none; }
 .public-calendar .fc .fc-daygrid-more-link { color: var(--green); font-size: .73rem; }
+.public-calendar .fc .fc-daygrid-event.calendar-milestone {
+  margin: 3px 4px; background: var(--event-fill); border: 0; padding: 3px 5px;
+}
+.public-calendar .fc .calendar-milestone.milestone-end { --event-fill: #f0eee3; --event-ink: #625337; }
+.milestone-line { display: flex; gap: 5px; align-items: baseline; min-width: 0; max-width: 100%; }
+.milestone-line span { flex-shrink: 0; font-size: .68rem; }
+.milestone-line strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 650; }
+.public-calendar .fc .fc-popover .milestone-line strong { white-space: normal; }
+.calendar-caption { color: var(--muted); font-size: .78rem; margin: 0 0 10px; }
 .public-calendar .fc .fc-list-event a { color: var(--ink); }
 .calendar-message, .agenda-empty { color: var(--muted); font-size: .85rem; }
 .calendar-message button, .agenda-empty button { background: transparent; color: var(--green); border: 0; text-decoration: underline; }
@@ -125,7 +135,13 @@ body:has(.calendar-dialog[open]) { overflow: hidden; }
   .public-calendar .fc .fc-toolbar-title { font-size: 1rem; }
   .public-calendar .fc .fc-button { font-size: .69rem; padding: 4px 5px; }
   .public-calendar .fc .fc-daygrid-day-frame { min-height: 56px; }
+  .public-calendar .fc-dayGridMonth-view .fc-daygrid-day-frame { min-height: 67px; }
+  .public-calendar .fc-dayGridMonth-view .fc-daygrid-more-link { background: #e5eee4; border-radius: 4px; padding: 2px 3px; font-size: .66rem; }
   .public-calendar .fc .fc-daygrid-event { font-size: .61rem; }
+  .public-calendar .fc .fc-daygrid-event.calendar-milestone { margin: 3px 2px; padding: 2px 3px; }
+  .milestone-line { display: grid; gap: 0; }
+  .milestone-line span { font-size: .56rem; }
+  .calendar-caption { font-size: .71rem; }
   .calendar-dialog { inset: auto 0 0; width: 100%; height: auto; max-height: 88vh; border-radius: 15px 15px 0 0; }
   .public-calendar .details { padding: 17px; }
 }
