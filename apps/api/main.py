@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
+from apps.api.calendar_visibility import visible_on_calendar
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 from apps.api.version_context import LOOKBACK, VersionContext
@@ -64,6 +65,11 @@ def active_schedules():
     )
 
 
+def is_public(row):
+    event, source, _, _ = row
+    return visible_on_calendar(source.game, event.kind, event.title)
+
+
 def version_info(row):
     event = row[0]
     return {"id": event.id, "title": event.title, "number": version_number(event.title)}
@@ -92,7 +98,7 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
     if kind:
         query = query.where(Event.kind == kind)
     with Session(engine) as db:
-        rows = list(db.execute(query.order_by(Event.starts_on, Event.id)))
+        rows = [row for row in db.execute(query.order_by(Event.starts_on, Event.id)) if is_public(row)]
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)
@@ -109,7 +115,7 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
 def event_relations(event_id: int):
     with Session(engine) as db:
         row = db.execute(active_schedules().where(Event.id == event_id)).first()
-        if row is None:
+        if row is None or not is_public(row):
             raise HTTPException(404, "事件不存在")
         event, source, _, _ = row
         query = active_schedules().where(Source.game == source.game)
@@ -133,7 +139,8 @@ def event_relations(event_id: int):
         return {
             "version": schedule(parent, context) if parent else None,
             "activities": [schedule(activity, context) for activity in activities
-                           if (match := context.for_activity(activity)) and match[0].id == primary.id],
+                           if is_public(activity) and (match := context.for_activity(activity))
+                           and match[0].id == primary.id],
             "phases": [schedule(phase, context) for phase in context.by_game[source.game]
                        if (match := context.for_phase(phase)) and match[0].id == primary.id],
             "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
@@ -156,6 +163,9 @@ def history(event_id: int):
         if event is None:
             raise HTTPException(404, "事件不存在")
         announcement = db.get(Announcement, event.announcement_id)
+        source = db.get(Source, announcement.source_key)
+        if not visible_on_calendar(source.game, event.kind, event.title):
+            raise HTTPException(404, "事件不存在")
         query = select(EventRevision, AnnouncementRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
         ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
