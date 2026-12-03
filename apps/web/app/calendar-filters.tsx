@@ -1,11 +1,14 @@
 "use client";
 
+import { useState } from "react";
+
 export const labels = { launch: "开服", version: "版本更新", activity: "限时活动" };
 export type Kind = keyof typeof labels;
 export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {
   query: string; kinds: Kind[]; games: string[]; timing: Timing; from: string; to: string;
   hideOtherActivities: boolean;
+  hiddenGames: string[];
 };
 type Filterable = {
   kind: Kind; game: string; title: string; starts_on: string; ends_on: string | null;
@@ -15,6 +18,7 @@ type Filterable = {
 
 export const emptyFilters: Filters = {
   query: "", kinds: [], games: [], timing: "", from: "", to: "", hideOtherActivities: true,
+  hiddenGames: [],
 };
 
 const GAME_META: Record<string, { short: string; tone: string }> = {
@@ -27,7 +31,6 @@ const GAME_META: Record<string, { short: string; tone: string }> = {
   "重返未来：1999": { short: "1999", tone: "game-re1999" },
   "异环": { short: "异环", tone: "game-nte" },
   "白银之城": { short: "白银之城", tone: "game-silverpalace" },
-  "新游开服": { short: "新游", tone: "game-launch" },
 };
 
 export function gameBadge(game: string) {
@@ -41,7 +44,8 @@ export function filtersActive(filters: Filters) {
 
 export function matchesSchedule(item: Filterable, filters: Filters, now: string) {
   const end = item.ends_on || item.starts_on;
-  if ((filters.hideOtherActivities && item.kind === "activity" && item.activity_type === "other") ||
+  if (filters.hiddenGames.includes(item.game) ||
+      (filters.hideOtherActivities && item.kind === "activity" && item.activity_type === "other") ||
       (filters.kinds.length && !filters.kinds.includes(item.kind)) ||
       (filters.games.length && !filters.games.includes(item.game)) ||
       (filters.from && end < filters.from) || (filters.to && item.starts_on > filters.to)) return false;
@@ -62,11 +66,30 @@ function toggle<T>(values: T[], target: T): T[] {
 export default function CalendarFilters({ filters, games, onChange }: {
   filters: Filters; games: string[]; onChange: (filters: Filters) => void;
 }) {
+  const [managing, setManaging] = useState(false);
+  const [gameSearch, setGameSearch] = useState("");
   const rangeActive = Boolean(filters.from || filters.to);
+  const cleanGames = games.filter(game => game && game !== "新游开服");
+  const visibleGames = cleanGames.filter(game => !filters.hiddenGames.includes(game));
+  const hiddenCount = cleanGames.filter(game => filters.hiddenGames.includes(game)).length;
+  const normalizedSearch = gameSearch.normalize("NFKC").toLowerCase().trim();
+  const managedGames = cleanGames.filter(game =>
+    !normalizedSearch || game.normalize("NFKC").toLowerCase().includes(normalizedSearch)
+  );
+
+  function toggleHidden(game: string) {
+    const nextHidden = toggle(filters.hiddenGames, game);
+    const nextSelected = nextHidden.includes(game)
+      ? filters.games.filter(item => item !== game)
+      : filters.games;
+    onChange({ ...filters, hiddenGames: nextHidden, games: nextSelected });
+  }
+
   return <section className="calendar-filter-bar" aria-labelledby="filter-title">
     <div className="calendar-filter-heading">
       <h2 id="filter-title">筛选日程</h2>
-      {filtersActive(filters) && <button className="filter-reset" type="button" onClick={() => onChange(emptyFilters)}>清除筛选</button>}
+      {filtersActive(filters) && <button className="filter-reset" type="button"
+        onClick={() => onChange({ ...emptyFilters, hiddenGames: filters.hiddenGames })}>清除筛选</button>}
     </div>
     <div className="filter-fields">
       <label className="filter-field filter-search">
@@ -99,12 +122,20 @@ export default function CalendarFilters({ filters, games, onChange }: {
         onChange={event => onChange({ ...filters, hideOtherActivities: event.target.checked })} />
       隐藏非卡池、版本更新活动
     </label>
-    {games.length > 0 && <fieldset className="filter-field filter-games-row">
-      <legend>游戏</legend>
+    {cleanGames.length > 0 && <fieldset className="filter-field filter-games-row">
+      <div className="filter-games-head">
+        <legend>游戏</legend>
+        <button type="button" className={"game-manage-trigger" + (hiddenCount > 0 ? " has-hidden" : "")}
+          aria-expanded={managing} onClick={() => setManaging(value => !value)}>
+          {managing ? "收起管理" : hiddenCount > 0 ? `管理显示 · 已隐藏 ${hiddenCount}` : "管理显示"}
+        </button>
+      </div>
       <div className="filters">
         <button type="button" aria-pressed={!filters.games.length}
-          onClick={() => onChange({ ...filters, games: [] })}>全部游戏</button>
-        {games.map(game => {
+          onClick={() => onChange({ ...filters, games: [] })}>
+          {hiddenCount > 0 ? `已显示 (${visibleGames.length})` : "全部游戏"}
+        </button>
+        {visibleGames.map(game => {
           const badge = gameBadge(game);
           return <button key={game} type="button" className={"game-filter-chip " + badge.tone}
             aria-pressed={filters.games.includes(game)}
@@ -112,7 +143,34 @@ export default function CalendarFilters({ filters, games, onChange }: {
             <i className="game-dot" aria-hidden="true" />{game}
           </button>;
         })}
+        {hiddenCount > 0 && !managing && <button type="button" className="game-hidden-pill"
+          onClick={() => setManaging(true)}>+{hiddenCount} 已隐藏 · 恢复</button>}
       </div>
+      {managing && <div className="game-manager" role="region" aria-label="管理游戏显示">
+        <div className="game-manager-bar">
+          <input type="search" value={gameSearch} placeholder="搜索要隐藏或恢复的游戏…"
+            onChange={event => setGameSearch(event.target.value)} />
+          <div className="game-manager-actions">
+            {hiddenCount > 0 && <button type="button"
+              onClick={() => onChange({ ...filters, hiddenGames: [] })}>全部显示</button>}
+            <button type="button" onClick={() => setManaging(false)}>完成</button>
+          </div>
+        </div>
+        <p className="game-manager-tip">取消勾选即可在日历中隐藏该游戏（自动记住偏好）；随时可在此重新勾选恢复。</p>
+        <div className="game-manager-grid">
+          {managedGames.map(game => {
+            const hidden = filters.hiddenGames.includes(game);
+            const badge = gameBadge(game);
+            return <label key={game} className={"game-toggle-item " + badge.tone + (hidden ? " is-hidden" : "")}>
+              <input type="checkbox" checked={!hidden} onChange={() => toggleHidden(game)} />
+              <i className="game-dot" aria-hidden="true" />
+              <span>{game}</span>
+              {hidden && <small>已隐藏</small>}
+            </label>;
+          })}
+          {managedGames.length === 0 && <p className="game-manager-empty">没有匹配的游戏。</p>}
+        </div>
+      </div>}
     </fieldset>}
     <details className="filter-more" open={rangeActive || undefined}>
       <summary>日期范围{rangeActive && <span>（已选）</span>}</summary>

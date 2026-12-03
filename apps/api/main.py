@@ -79,6 +79,7 @@ def version_info(row):
 
 
 ICON_LINE = re.compile(r"^图标：(https://\S+)$", re.MULTILINE)
+GAME_LINE = re.compile(r"^游戏：(.+)$", re.MULTILINE)
 ALLOWED_ICON_SUFFIXES = (
     ".tapimg.com", ".hycdn.cn", ".mihoyo.com", ".kurogame.com", ".bluepoch.com", ".wanmei.com",
 )
@@ -95,12 +96,20 @@ def extract_icon_url(body: str) -> str | None:
     return None
 
 
+def display_game_name(source, revision) -> str:
+    if source.key == "taptap-cn-launches":
+        match = GAME_LINE.search(revision.body or "")
+        if match:
+            return match.group(1).strip()
+    return source.game
+
+
 def schedule(row, context):
     event, source, revision, announcement = row
     parent = (context.for_activity(row) if event.kind == "activity"
               else context.for_phase(row) if event.kind == "version" else None)
     return {
-        "id": event.id, "game": source.game, "source": source.name,
+        "id": event.id, "game": display_game_name(source, revision), "source": source.name,
         "icon_url": extract_icon_url(revision.body),
         "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
         "version": version_info(parent) if parent else None,
@@ -179,7 +188,11 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
 def games() -> list[str]:
     with Session(engine) as db:
         return list(db.scalars(
-            select(Source.game).where(Source.region == "CN").distinct().order_by(Source.game),
+            select(Source.game).where(
+                Source.region == "CN",
+                Source.key != "taptap-cn-launches",
+                Source.game != "",
+            ).distinct().order_by(Source.game),
         ))
 
 

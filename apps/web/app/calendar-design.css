@@ -51,6 +51,43 @@
 .filter-more summary { width: fit-content; color: var(--green); font-size: .79rem; cursor: pointer; }
 .filter-extra-fields { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px 22px; margin-top: 9px; }
 .filter-games-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.filter-games-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.filter-games-head legend { margin: 0; }
+.game-manage-trigger {
+  color: var(--green); background: transparent; border: 1px solid var(--line); border-radius: 999px;
+  padding: 2px 10px; font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer;
+}
+.game-manage-trigger:hover { background: var(--tint); }
+.game-manage-trigger.has-hidden { background: #fbf0dc; border-color: #e6cca0; color: #754416; }
+.public-calendar .filters button.game-hidden-pill {
+  border-style: dashed; border-color: #d8be92; color: #754416; background: #fdf6e9; font-size: .75rem;
+}
+.public-calendar .filters button.game-hidden-pill:hover { background: #faeacd; }
+.game-manager {
+  margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+  background: #f6f9f4;
+}
+.game-manager-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.game-manager-bar input { flex: 1 1 180px; min-height: 32px; padding: 4px 9px; font-size: .8rem; }
+.game-manager-actions { display: flex; gap: 6px; }
+.game-manager-actions button {
+  color: var(--green); background: #fff; border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 10px; font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer;
+}
+.game-manager-actions button:last-child { background: var(--green); border-color: var(--green); color: #fff; }
+.game-manager-tip { margin: 8px 0 10px; color: var(--muted); font-size: .74rem; }
+.game-manager-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 7px; }
+.game-toggle-item {
+  display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 7px;
+  border: 1px solid var(--line); background: #fff; font-size: .8rem; cursor: pointer; user-select: none;
+}
+.game-toggle-item:hover { border-color: #b7c8bc; background: #fafcf9; }
+.game-toggle-item input { width: auto; min-height: 0; margin: 0; accent-color: var(--green); }
+.game-toggle-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-toggle-item.is-hidden { opacity: .64; background: #f2f4f0; border-style: dashed; }
+.game-toggle-item.is-hidden span { text-decoration: line-through; color: var(--muted); }
+.game-toggle-item small { margin-left: auto; font-size: .68rem; color: var(--muted); flex: none; }
+.game-manager-empty { grid-column: 1 / -1; margin: 4px 0; color: var(--muted); font-size: .8rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .game-arknights { --game-accent: #1d6f7a; --game-bg: #e2f2f4; }
 .game-endfield { --game-accent: #7a5c14; --game-bg: #f6eed6; }

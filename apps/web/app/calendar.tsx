@@ -12,7 +12,7 @@ type VersionRef = { id: number; title: string; number: string | null };
 type Schedule = {
   id: number; title: string; kind: Kind; starts_on: string; ends_on: string | null;
   starts_at: string | null; ends_at: string | null;
-  game: string; evidence: Evidence; active: boolean;
+  game: string; source?: string; evidence: Evidence; active: boolean;
   icon_url?: string | null;
   version?: VersionRef | null; version_phase?: string | null;
   activity_type?: "banner" | "other" | null;
@@ -162,6 +162,13 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     const nextView = params.get("view");
     if (nextView === "month" || nextView === "week" || nextView === "list") setView(nextView);
     const timing = (params.get("timing") ?? "") as Timing;
+    let hiddenGames: string[] = [];
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("tracker_hidden_games") || "[]");
+      if (Array.isArray(saved)) hiddenGames = saved.filter((item): item is string => typeof item === "string" && Boolean(item));
+    } catch {
+      // Ignore invalid localStorage state.
+    }
     const loaded: Filters = {
       query: params.get("q") ?? "",
       kinds: (params.get("kinds")?.split(",").filter((item): item is Kind => validKinds.has(item as Kind)) ?? []),
@@ -170,13 +177,23 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       from: params.get("from") ?? "",
       to: params.get("to") ?? "",
       hideOtherActivities: params.get("hide_other_activities") !== "false",
+      hiddenGames,
     };
-    if (filtersActive(loaded)) setFilters(loaded);
+    if (filtersActive(loaded) || hiddenGames.length > 0) setFilters(loaded);
     hydrated.current = true;
   }, []);
 
   useEffect(() => {
     if (!hydrated.current) return;
+    try {
+      if (filters.hiddenGames.length) {
+        window.localStorage.setItem("tracker_hidden_games", JSON.stringify(filters.hiddenGames));
+      } else {
+        window.localStorage.removeItem("tracker_hidden_games");
+      }
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
     const params = new URLSearchParams();
     if (view !== "list") params.set("view", view);
     if (filters.query.trim()) params.set("q", filters.query.trim());
@@ -206,7 +223,9 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       .then(data => {
         if (!request.signal.aborted) {
           setAgenda(data); setAgendaError(false);
-          setGames(known => [...new Set([...known, ...data.map(item => item.game)])].sort());
+          setGames(known => [...new Set([...known, ...data
+            .filter(item => item.source !== "TapTap 国服新游日历" && item.game !== "新游开服")
+            .map(item => item.game)])].sort());
         }
       })
       .catch(() => { if (!request.signal.aborted) setAgendaError(true); });
@@ -220,7 +239,9 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       .then(data => {
         if (!request.signal.aborted) {
           setCalendarRows(data); setCalendarError(false);
-          setGames(known => [...new Set([...known, ...data.map(item => item.game)])].sort());
+          setGames(known => [...new Set([...known, ...data
+            .filter(item => item.source !== "TapTap 国服新游日历" && item.game !== "新游开服")
+            .map(item => item.game)])].sort());
         }
       })
       .catch(() => { if (!request.signal.aborted) setCalendarError(true); });
