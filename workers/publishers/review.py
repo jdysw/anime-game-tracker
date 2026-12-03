@@ -112,6 +112,13 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             excerpts = [proposal.start.quote]
             if proposal.end and proposal.end.quote != proposal.start.quote:
                 excerpts.append(proposal.end.quote)
+            if (
+                proposal.title_quote
+                and proposal.title_quote != revision.title
+                and proposal.title_quote != proposal.title
+                and all(proposal.title_quote not in part for part in excerpts)
+            ):
+                excerpts.append(proposal.title_quote)
             excerpt = "\n".join(excerpts)
             if review.link_event_id:
                 event = db.scalar(game_events(source).where(Event.id == review.link_event_id))

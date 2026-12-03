@@ -10,6 +10,26 @@ ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 WINDOW = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 RELATIVE = re.compile(rf"^(?:「([^」]+)」)?版本更新后\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 REVIEWER = "自动审核 · 终末地"
+ENDFIELD_UP_LINE = re.compile(r"^.*特许寻访.*6星干员【([^】]+)】.*$", re.MULTILINE)
+ENDFIELD_UP_OPERATOR = re.compile(r"6星干员(?:为)?【([^】]+)】")
+
+
+def _endfield_banner_details(title, body):
+    if "特许寻访" not in title:
+        return title, title
+    names = list(dict.fromkeys(
+        part.strip()
+        for raw in ENDFIELD_UP_OPERATOR.findall(body)
+        for part in re.split(r"[/／、，,]", raw)
+        if part.strip()
+    ))
+    if not names:
+        return title, title
+    clean_title = re.sub(r"说明$", "", title).strip() or title
+    merged_title = f"{clean_title} · {' / '.join(names)}"
+    line_match = ENDFIELD_UP_LINE.search(body)
+    title_quote = line_match.group(0).strip() if line_match and len(line_match.group(0).strip()) <= 400 else title
+    return merged_title, title_quote
 
 
 def _anchor_version(version_name, versions):
@@ -65,7 +85,8 @@ def endfield_candidates(title, body, versions=()):
             anchored_events = {version.id: version.starts_on}
         if end["day"] - start["day"] > timedelta(days=120):
             return [entry]
-        data = {"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}
+        event_title, title_quote = _endfield_banner_details(title, body)
+        data = {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
         return ground_proposals(
             Proposals.model_validate({"events": [data]}), body, title, anchored_events=anchored_events,
         )

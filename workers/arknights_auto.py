@@ -101,6 +101,29 @@ def official_candidates(title, body):
         return [entry]
 
 
+SIX_STAR_LINE = re.compile(r"^★{6}[：:]\s*([^\n]+)$")
+FIVE_STAR_LINE = re.compile(r"^★{5}[：:]\s*([^\n]+)$")
+
+
+def _arknights_banner_details(name, heading, section_lines):
+    if "限时寻访" not in name:
+        return name, heading
+    six_line = next((line.strip() for line in section_lines if SIX_STAR_LINE.match(line.strip())), None)
+    if not six_line:
+        return name, heading
+    raw_names = re.sub(r"[（(][^）)]*[）)]", "", SIX_STAR_LINE.match(six_line).group(1))
+    names = list(dict.fromkeys(
+        part.strip() for part in re.split(r"[/／、，,]", raw_names) if part.strip()
+    ))
+    if not names:
+        return name, heading
+    clean_name = re.sub(r"开启$", "", name).strip() or name
+    merged_title = f"{clean_name} · {' / '.join(names)}"
+    five_line = next((line.strip() for line in section_lines if FIVE_STAR_LINE.match(line.strip())), None)
+    quote = f"{six_line}\n{five_line}" if five_line and len(f"{six_line}\n{five_line}") <= 400 else six_line
+    return merged_title, quote
+
+
 def section_candidates(title, body):
     if not title.startswith("[活动预告]") or "SideStory" not in title or CANCEL.search(body):
         return []
@@ -113,8 +136,10 @@ def section_candidates(title, body):
         name = SECTION.sub("", heading)
         if name != heading and any(term in name for term in ("限时寻访", "限时上架", "限时获取")):
             end = next((i for i in range(index + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
-            times = [match[1] for line in lines[index + 1:end] if (match := SECTION_TIME.fullmatch(line))]
+            section_lines = lines[index + 1:end]
+            times = [match[1] for line in section_lines if (match := SECTION_TIME.fullmatch(line))]
         elif re.fullmatch(r"【[^】]*(?:集市|夜市|商店)[^】]*】", name) and index + 1 < len(lines):
+            section_lines = [lines[index + 1]]
             match = SECTION_TIME.fullmatch(lines[index + 1])
             times = [match[1]] if match else []
         else:
@@ -126,7 +151,8 @@ def section_candidates(title, body):
             end = point(*match.groups()[5:], times[0], reference)
             if end["day"] - start["day"] > timedelta(days=90):
                 continue
-            data = {"title": name, "title_quote": heading, "kind": "activity", "start": start, "end": end}
+            item_title, title_quote = _arknights_banner_details(name, heading, section_lines)
+            data = {"title": item_title, "title_quote": title_quote, "kind": "activity", "start": start, "end": end}
             candidates.extend(ground_proposals(Proposals.model_validate({"events": [data]}), body, title))
         except ValueError:
             continue

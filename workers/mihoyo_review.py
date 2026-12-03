@@ -106,12 +106,13 @@ def _warp_candidates(title, body):
             continue
         chars_match = FIVE_STAR.search(line)
         if chars_match:
-            names = [
-                re.sub(r"[（(][^）)]*[）)]", "", raw)
+            names = list(dict.fromkeys(
+                re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
                 for raw in re.findall(r"「([^」]+)」", chars_match.group(1))
-            ]
-            lead = names[0] + (" 等" if len(names) > 1 else "")
-            suffix = "返场" if "返场" in line else ""
+                if raw.strip()
+            ))
+            lead = " / ".join(names)
+            suffix = " 返场" if "返场" in line else ""
             item_title = f"{base_title} · {lead}{suffix}"
         else:
             item_title = title

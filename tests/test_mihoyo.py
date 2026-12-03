@@ -60,7 +60,7 @@ def test_starrail_multi_banner_warp_extraction():
         "4.7版本活动跃迁 · 星神★阿哈", "2026-11-11", "2026-12-22",
     )
     assert (items[1]["title"], items[1]["start"]["day"], items[1]["start"]["clock"]) == (
-        "4.7版本活动跃迁 · 黄泉 等返场", "2026-12-02", "12:00",
+        "4.7版本活动跃迁 · 黄泉 / 景元 返场", "2026-12-02", "12:00",
     )
 
 
