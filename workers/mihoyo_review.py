@@ -21,6 +21,29 @@ WARP_TIME = re.compile(
     rf"跃迁时间为\s*(?:{DAY_TIME}|({DAY_ONLY}\s+\d+\.\d+版本更新后)){ZONE}\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}"
 )
 FIVE_STAR = re.compile(r"限定5星角色((?:「[^」]+」)+)")
+ZZZ_BANNER_AGENTS = re.compile(
+    r"限定S级代理人\s*((?:\[[^\]]+\]\s*[、，,]?\s*)+)"
+)
+ZZZ_BANNER_BLOCK = re.compile(
+    r"活动期间，限定S级代理人[\s\S]{1,220}?限定S级音擎[\s\S]{1,160}?概率将大幅提升[！!。.]"
+    r"|活动期间，限定S级代理人[\s\S]{1,220}?概率将大幅提升[！!。.]"
+)
+ZZZ_BRACKET_NAME = re.compile(r"\[([^\]()（）]+)")
+
+
+def _zzz_banner_details(title, body):
+    if "限时频段" not in title:
+        return title, title
+    agents_match = ZZZ_BANNER_AGENTS.search(body)
+    if not agents_match:
+        return title, title
+    names = [name.strip() for name in ZZZ_BRACKET_NAME.findall(agents_match.group(1)) if name.strip()]
+    if not names:
+        return title, title
+    merged_title = f"{title} · {' / '.join(dict.fromkeys(names))}"
+    block_match = ZZZ_BANNER_BLOCK.search(body)
+    title_quote = block_match.group(0).strip() if block_match and len(block_match.group(0).strip()) <= 400 else title
+    return merged_title, title_quote
 
 
 def time_quotes(body, headings, *, inline=True):
@@ -160,7 +183,8 @@ def official_candidates(title, body, versions=()):
             end = point(interval.groups()[4:]) if interval else None
         if end and end["day"] - start["day"] > timedelta(days=120):
             return [entry]
-        data = {"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}
+        event_title, title_quote = _zzz_banner_details(title, body)
+        data = {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
         return ground_proposals(
             Proposals.model_validate({"events": [data]}), body, title, anchored_events=anchored_events,
         )

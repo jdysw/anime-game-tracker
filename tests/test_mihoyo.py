@@ -62,3 +62,20 @@ def test_starrail_multi_banner_warp_extraction():
     assert (items[1]["title"], items[1]["start"]["day"], items[1]["start"]["clock"]) == (
         "4.7版本活动跃迁 · 黄泉 等返场", "2026-12-02", "12:00",
     )
+
+
+def test_zzz_banner_merges_agents_and_engines_into_title_and_excerpt():
+    from datetime import date
+    from types import SimpleNamespace
+
+    body = (
+        "亲爱的绳匠：\n"
+        "本期代理人与音擎调频活动时间为：3.4版本更新后 ~ 2027/01/12 14:59，包含如下内容：\n"
+        "活动期间，限定S级代理人[挽昼(燎源·锋御)]、[知更鸟(以太·防护)]的调频获取概率将大幅提升！\n"
+        "活动期间，限定S级音擎[蜃炎梦火(锋御))]、[星韵流彩(防护)]的调频获取概率将大幅提升！\n"
+    )
+    versions = [SimpleNamespace(id=15, title="3.4版本「长日终尽」更新公告", starts_on=date(2026, 12, 2))]
+    item, = official_candidates("3.4版本限时频段", body, versions)
+    assert item["title"] == "3.4版本限时频段 · 挽昼 / 知更鸟"
+    assert "限定S级代理人[挽昼(燎源·锋御)]" in item["title_quote"]
+    assert "限定S级音擎[蜃炎梦火(锋御))]" in item["title_quote"]
