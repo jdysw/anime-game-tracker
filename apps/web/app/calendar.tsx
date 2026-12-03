@@ -3,6 +3,7 @@
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
+import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import CalendarFilters, { emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
 import type { Filters, Kind, Timing } from "./calendar-filters";
@@ -85,6 +86,19 @@ function monthLabel(month: string) {
   return year + "年" + Number(value) + "月";
 }
 
+const weekdayLabel = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
+const monthAbbr = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
+
+function timelineTiming(item: Schedule, day: string) {
+  if (item.starts_on < day) return dateRange(item);
+  const start = item.starts_at || "";
+  if (item.ends_on && item.ends_on !== day) {
+    return [start, "至 " + shortDate(item.ends_on), item.ends_at].filter(Boolean).join(" ");
+  }
+  if (item.ends_at) return start ? start + "–" + item.ends_at : item.ends_at + " 截止";
+  return start;
+}
+
 export default function Calendar({ initialDate, initialTime }: { initialDate: string; initialTime: string }) {
   const calendar = useRef<FullCalendar>(null);
   const historyRequest = useRef<AbortController | null>(null);
@@ -97,7 +111,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
   const [calendarError, setCalendarError] = useState(false);
   const [calendarAttempt, setCalendarAttempt] = useState(0);
-  const [view, setView] = useState<"month" | "week" | "list">("month");
+  const [view, setView] = useState<"month" | "week" | "list">("list");
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
@@ -150,7 +164,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   useEffect(() => {
     if (!hydrated.current) return;
     const params = new URLSearchParams();
-    if (view !== "month") params.set("view", view);
+    if (view !== "list") params.set("view", view);
     if (filters.query.trim()) params.set("q", filters.query.trim());
     if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
     if (filters.games.length) params.set("games", filters.games.join(","));
@@ -284,14 +298,18 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       || (left.starts_at ?? "").localeCompare(right.starts_at ?? ""));
   const upcoming = filteredAgenda?.filter(item => item.starts_on > initialDate);
   const displayed = agendaView === "today" ? today : upcoming;
-  const months = new Map<string, Schedule[]>();
+  const months = new Map<string, Map<string, Schedule[]>>();
   const matchedList = listRows?.filter(item => matchesSchedule(item, filters, now))
     .sort((left, right) => left.starts_on.localeCompare(right.starts_on)
       || (left.starts_at ?? "").localeCompare(right.starts_at ?? "") || left.id - right.id);
   for (const item of matchedList ?? []) {
-    const month = (item.starts_on < listFrom ? listFrom : item.starts_on).slice(0, 7);
-    if (!months.has(month)) months.set(month, []);
-    months.get(month)?.push(item);
+    const day = item.starts_on < listFrom ? listFrom : item.starts_on;
+    const month = day.slice(0, 7);
+    const days = months.get(month) ?? new Map<string, Schedule[]>();
+    const items = days.get(day) ?? [];
+    items.push(item);
+    days.set(day, items);
+    months.set(month, days);
   }
 
   function agendaList(items: Schedule[]) {
@@ -333,7 +351,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         <p className="agenda-empty">{hasFilters ? "这一时段没有符合条件的日程。" :
           agendaView === "today" ? "今天暂无日程。" : "未来 7 天暂无已公布的新增日程。"}</p>}
     </section>
-    <section className="calendar-panel" id="calendar" aria-labelledby="calendar-title">
+    <section className={"calendar-panel" + (view === "list" ? " calendar-panel-timeline" : "")}
+      id="calendar" aria-labelledby="calendar-title">
       <div className="calendar-panel-head">
       <h2 id="calendar-title">日程一览</h2>
       {view === "list" && matchedList && !listError && <span className="calendar-count" role="status">{matchedList.length} 项</span>}
@@ -363,24 +382,43 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         {listError ? <p className="calendar-message" role="alert">列表暂时无法加载。 <button onClick={() => setListAttempt(value => value + 1)}>重试</button></p> :
           !matchedList ? <p className="calendar-message" role="status">正在加载日程…</p> :
           !matchedList.length ? <p className="calendar-message" role="status">所选日期内没有符合条件的日程。</p> :
-          <div className="schedule-months">{[...months].map(([month, items]) => <section key={month} aria-label={monthLabel(month)}>
-            <h3>{monthLabel(month)}</h3>
-            <ul>{items.map(item => {
-              const href = sourceUrl(item.evidence.url);
-              const badge = gameBadge(item.game);
-              return <li key={item.id} className="schedule-list-item">
-                <button className="schedule-list-row" type="button" onClick={() => void selectEvent(item)}>
-                  <span className="schedule-list-date">{dateRange(item)}</span>
-                  <span className="schedule-list-main">
-                    <span className={"game-chip " + badge.tone}><i className="game-dot" aria-hidden="true" />{badge.short}</span>
-                    <strong>{displayTitle(item.title)}</strong>
-                  </span>
-                  <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
-                </button>
-                {href && <a className="schedule-list-ext" href={href} target="_blank" rel="noopener noreferrer"
-                  title="打开官方公告" aria-label={"打开官方公告：" + item.title}>↗</a>}
+          <div className="schedule-months">{[...months].map(([month, days]) => <section key={month} aria-label={monthLabel(month)}>
+            <h3 className="timeline-month">
+              <span>{Number(month.slice(5))}月</span>
+              <small>{monthAbbr.format(new Date(month + "-01T00:00:00Z"))} · {month.slice(0, 4)}</small>
+            </h3>
+            <ol className="timeline-days">{[...days].map(([day, items]) => {
+              const weekday = weekdayLabel.format(new Date(day + "T00:00:00Z"));
+              return <li className="timeline-day" key={day}>
+                <time className="timeline-date" dateTime={day} aria-label={shortDate(day) + " " + weekday}>
+                  <strong>{day.slice(-2)}</strong><span>{weekday}</span>
+                </time>
+                <ul className="timeline-cards">{items.map(item => {
+                  const href = sourceUrl(item.evidence.url);
+                  const badge = gameBadge(item.game);
+                  const timing = timelineTiming(item, day);
+                  return <li key={item.id} className={"timeline-card " + badge.tone}>
+                    <button className="timeline-card-main" type="button" onClick={() => void selectEvent(item)}>
+                      <span className="timeline-game-icon" aria-hidden="true">
+                        {badge.short.slice(0, 2)}
+                        {badge.tone !== "game-other" && <Image src={"/game-icons/" + badge.tone.slice(5) + ".webp"}
+                          width={40} height={40} alt="" unoptimized onError={event => { event.currentTarget.hidden = true; }} />}
+                      </span>
+                      <span className="timeline-card-copy">
+                        <span className="timeline-card-meta">
+                          <span>{item.game}</span>
+                          <span className={"timeline-kind " + (item.kind === "launch" ? "timeline-kind-launch" : "")}>{labels[item.kind]}</span>
+                        </span>
+                        <strong>{displayTitle(item.title)}</strong>
+                        {timing && <span className="timeline-event-time">{timing}</span>}
+                      </span>
+                    </button>
+                    {href && <a className="timeline-source" href={href} target="_blank" rel="noopener noreferrer"
+                      title="打开官方公告" aria-label={"打开官方公告：" + item.title}>↗</a>}
+                  </li>;
+                })}</ul>
               </li>;
-            })}</ul>
+            })}</ol>
           </section>)}</div>}
       </> : <>
       {calendarError && <p className="calendar-message" role="alert">日程暂时无法加载。 <button onClick={() => setCalendarAttempt(value => value + 1)}>重试</button></p>}
