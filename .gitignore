@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .env
 .env.*
+.vercel/
 node_modules/
 .next/
 next-env.d.ts
