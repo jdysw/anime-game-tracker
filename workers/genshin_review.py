@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.version_evidence import phase_candidates, version_phase
 
 EXTRACTOR = "genshin-ann-v1"
 REVIEWER = "自动审核 · 原神"
@@ -13,6 +14,7 @@ VERSION_START = re.compile(rf"^{DAY_TIME}(?:\s*开始(?:[，,]预计[^。]+)?)?[
 
 
 def _anchor_version(version_num, versions):
+    versions = [version for version in versions if not version_phase(version.title)]
     if not versions:
         return None
     if version_num:
@@ -22,6 +24,8 @@ def _anchor_version(version_num, versions):
 
 
 def genshin_candidates(title, body, versions=()):
+    if (phase := phase_candidates(title, body)) is not None:
+        return phase
     if "版本更新说明" in title:
         kind = "version"
     elif any(marker in title for marker in ("活动", "祈愿")):
@@ -116,4 +120,6 @@ def genshin_candidates(title, body, versions=()):
 
 
 def run_genshin_review(engine):
-    return review_official_source(engine, "genshin-cn", EXTRACTOR, REVIEWER, genshin_candidates)
+    return review_official_source(
+        engine, "genshin-cn", EXTRACTOR, REVIEWER, genshin_candidates, match_version_number=True,
+    )

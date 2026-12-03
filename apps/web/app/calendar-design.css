@@ -146,6 +146,7 @@
 .timeline-card-meta { display: flex; align-items: center; gap: 5px 8px; flex-wrap: wrap; color: var(--game-accent, var(--green)); font-size: .73rem; font-weight: 700; }
 .timeline-kind { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--muted); background: var(--paper); font-size: .66rem; white-space: nowrap; }
 .timeline-kind-launch { border-color: #d9c4a2; color: #754416; background: #faeacd; }
+.timeline-version { color: var(--muted); font-size: .69rem; font-weight: 550; }
 .timeline-event-time { color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
 .public-calendar .timeline-source {
   display: grid;
@@ -234,6 +235,12 @@ body:has(.calendar-dialog[open]) { overflow: hidden; }
 .public-calendar .details h2 { font-size: 22px; overflow-wrap: anywhere; }
 .detail-date { color: var(--green); font-weight: 650; font-size: .9rem; margin-bottom: 4px; }
 .detail-game { color: var(--muted); font-size: .8rem; margin: 0 0 12px; }
+.detail-relations { margin-top: 18px; }
+.detail-relations h3 { margin: 0 0 8px; font-size: .9rem; }
+.detail-relations ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.detail-related-event { display: grid; gap: 3px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font-size: .8rem; text-align: left; overflow-wrap: anywhere; }
+.detail-related-event:hover { background: var(--tint); }
+.detail-related-event span { color: var(--muted); font-size: .73rem; }
 .public-calendar .details h3 { margin: 19px 0 6px; font-size: .93rem; }
 .public-calendar .details ol { padding-left: 19px; margin-bottom: 0; }
 .public-calendar .details li, .public-calendar .details summary { font-size: .82rem; overflow-wrap: anywhere; }

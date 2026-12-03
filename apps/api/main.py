@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from apps.api.admin import review_router
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
+from apps.api.version_context import LOOKBACK, VersionContext
+from workers.version_evidence import version_number, version_phase
 
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
@@ -52,26 +54,91 @@ def event_fields(item):
     }
 
 
-@app.get("/events")
-def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None):
-    if start >= end or (end - start).days > 100:
-        raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
-    query = select(Event, Source, AnnouncementRevision, Announcement).join(
+def active_schedules():
+    return select(Event, Source, AnnouncementRevision, Announcement).join(
         Announcement, Event.announcement_id == Announcement.id,
     ).join(Source, Announcement.source_key == Source.key).join(
         AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id,
     ).where(
-        Event.active.is_(True), Source.region == "CN", Event.starts_on < end,
-        func.coalesce(Event.ends_on, Event.starts_on) >= start,
+        Event.active.is_(True), Source.region == "CN",
+    )
+
+
+def version_info(row):
+    event = row[0]
+    return {"id": event.id, "title": event.title, "number": version_number(event.title)}
+
+
+def schedule(row, context):
+    event, source, revision, announcement = row
+    parent = (context.for_activity(row) if event.kind == "activity"
+              else context.for_phase(row) if event.kind == "version" else None)
+    return {
+        "id": event.id, "game": source.game, "source": source.name,
+        "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
+        "version": version_info(parent) if parent else None,
+        "version_phase": version_phase(event.title) if event.kind == "version" else None,
+        **event_fields(event),
+    }
+
+
+@app.get("/events")
+def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None):
+    if start >= end or (end - start).days > 100:
+        raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
+    query = active_schedules().where(
+        Event.starts_on < end, func.coalesce(Event.ends_on, Event.starts_on) >= start,
     )
     if kind:
         query = query.where(Event.kind == kind)
     with Session(engine) as db:
+        rows = list(db.execute(query.order_by(Event.starts_on, Event.id)))
+        if not rows:
+            return []
+        earliest = min(row[0].starts_on for row in rows)
+        context = VersionContext(db.execute(active_schedules().where(
+            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK, Event.starts_on < end,
+        )))
         return [
-            {"id": event.id, "game": source.game, "source": source.name,
-             "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement), **event_fields(event)}
-            for event, source, revision, announcement in db.execute(query.order_by(Event.starts_on, Event.id))
+            schedule(row, context) for row in rows
+            if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
+
+
+@app.get("/events/{event_id}/relations")
+def event_relations(event_id: int):
+    with Session(engine) as db:
+        row = db.execute(active_schedules().where(Event.id == event_id)).first()
+        if row is None:
+            raise HTTPException(404, "事件不存在")
+        event, source, _, _ = row
+        query = active_schedules().where(Source.game == source.game)
+        context = VersionContext(db.execute(query.where(
+            Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
+            Event.starts_on <= event.starts_on + LOOKBACK,
+        )))
+        if event.kind == "activity":
+            parent = context.for_activity(row)
+            return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
+        if event.kind != "version":
+            return {"version": None, "activities": [], "phases": [], "sources": []}
+
+        canonical = context.canonical[event.id]
+        primary = canonical[0]
+        parent = context.for_phase(canonical)
+        activities = db.execute(query.where(
+            Event.kind == "activity", Event.starts_on >= primary.starts_on,
+            Event.starts_on <= primary.starts_on + LOOKBACK,
+        ).order_by(Event.starts_on, Event.id))
+        return {
+            "version": schedule(parent, context) if parent else None,
+            "activities": [schedule(activity, context) for activity in activities
+                           if (match := context.for_activity(activity)) and match[0].id == primary.id],
+            "phases": [schedule(phase, context) for phase in context.by_game[source.game]
+                       if (match := context.for_phase(phase)) and match[0].id == primary.id],
+            "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
+                        for other in context.same_version_sources[primary.id]],
+        }
 
 
 @app.get("/games")

@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.version_evidence import phase_candidates, version_phase
 
 DAY_TIME = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
 DAY_ONLY = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})"
@@ -37,6 +38,7 @@ def time_quotes(body, headings, *, inline=True):
 
 
 def _anchor_version(version_num, versions):
+    versions = [version for version in versions if not version_phase(version.title)]
     if not versions:
         return None
     if version_num:
@@ -105,6 +107,8 @@ def _warp_candidates(title, body):
 
 
 def official_candidates(title, body, versions=()):
+    if (phase := phase_candidates(title, body)) is not None:
+        return phase
     if "版本更新说明" in title or ("版本" in title and title.endswith("更新公告")):
         kind = "version"
         headings = {"更新时间", "更新开始时间", "更新维护时间"}
@@ -168,5 +172,5 @@ def run_mihoyo_review(engine, game):
     source = MIHOYO_SOURCES[game]
     return review_official_source(
         engine, source["source_key"], "mihoyo-cn-official-v1",
-        "自动审核 · " + source["game"], official_candidates,
+        "自动审核 · " + source["game"], official_candidates, match_version_number=True,
     )

@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.version_evidence import phase_candidates, version_number, version_phase
 
 FULL_DT = r"(\d{4})[/-年](\d{1,2})[/-月](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
 SHORT_DT = r"(\d{1,2})[月/](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
@@ -53,8 +54,10 @@ def _anchor_version(version_num, versions):
     if not versions:
         return None
     if version_num:
-        matches = [ev for ev in versions if f"{version_num}版本" in ev.title or ev.title.startswith(version_num)]
-        return matches[0] if len(matches) == 1 else None
+        matches = [ev for ev in versions if version_number(ev.title) == version_num and not version_phase(ev.title)]
+        if matches and len({ev.starts_on for ev in matches}) == 1:
+            return min(matches, key=lambda event: event.id)
+        return None
     return versions[0] if len(versions) == 1 else None
 
 
@@ -63,7 +66,7 @@ def _classify(title: str) -> str | None:
         return None
     if any(k in title for k in ("公测开启", "正式开服", "全平台公测")):
         return "launch"
-    if any(k in title for k in ("版本更新", "停服维护", "停机维护", "不停服更新", "版本内容说明", "维护公告")):
+    if version_phase(title) or any(k in title for k in ("版本更新", "停服维护", "停机维护", "不停服更新", "版本内容说明", "维护公告")):
         return "version"
     if any(k in title for k in ("活动", "唤取", "征集", "祈愿", "限定")):
         return "activity"
@@ -71,6 +74,8 @@ def _classify(title: str) -> str | None:
 
 
 def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=None, kind=None):
+    if kind is None and (phase := phase_candidates(title, body)) is not None:
+        return phase
     kind = kind or _classify(title)
     if kind is None:
         return []
@@ -233,7 +238,31 @@ def re1999_weibo_candidates(title: str, body: str):
 def run_cn_game_review(engine, game_key: str):
     source_key, extractor, reviewer = GAME_REVIEW_CONFIG[game_key]
     extract = re1999_weibo_candidates if game_key == "re1999_weibo" else cn_official_candidates
-    return review_official_source(
+    result = review_official_source(
         engine, source_key, extractor, reviewer, extract,
-        match_version_number=game_key in {"re1999", "re1999_weibo"},
+        match_version_number=True,
     )
+    if game_key == "wuwa":
+        sections = review_official_source(engine, source_key, "wuwa-activities-v1", reviewer, wuwa_version_activities)
+        for key, value in sections.items():
+            result[key] += value
+    return result
+
+
+def wuwa_version_activities(title: str, body: str, versions=()):
+    if _classify(title) != "version" or "【版本活动】" not in body or CANCEL.search(body):
+        return []
+    section = body.split("【版本活动】", 1)[1]
+    result = []
+    heading = ""
+    for line in section.splitlines():
+        if line.startswith("✦") and line.endswith("✦"):
+            break
+        if match := re.match(r"^(\[[^]]+\])[^：:]*活动$", line):
+            heading = match[1]
+        elif heading and (match := re.fullmatch(r"✦活动时间[：:]\s*(.+)", line)):
+            result.extend(cn_official_candidates(
+                heading, body, versions, schedule_text=match[1], kind="activity",
+            ))
+            heading = ""
+    return result

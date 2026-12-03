@@ -1,5 +1,4 @@
 import inspect
-import re
 from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, select
@@ -11,6 +10,7 @@ from apps.api.models import Announcement, AnnouncementRevision, Event, EventProp
 from workers.publishers.event_matching import game_events, possible_duplicates
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
+from workers.version_evidence import version_number, version_phase
 
 
 def _call_extract(extract, title, body, versions):
@@ -29,11 +29,6 @@ def _same_candidate_schedule(event, candidate):
     if end:
         fields.extend([(event.ends_on, date.fromisoformat(end["day"])), (event.ends_at, end.get("clock"))])
     return all(before is None or after is None or before == after for before, after in fields)
-
-
-def _version_number(title):
-    match = re.search(r"(?<![\d.])(\d+\.\d+)\s*(?=版本|[「【])", title)
-    return match[1] if match else None
 
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
@@ -116,7 +111,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
             elif source is not None:
                 start = candidate["start"]
                 version = (
-                    _version_number(candidate["title"])
+                    version_number(candidate["title"])
                     if match_version_number and candidate["kind"] == "version" else None
                 )
                 with Session(engine) as db:
@@ -126,13 +121,16 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     same_version = [
                         event for event in db.scalars(game_events(source).where(Event.kind == "version"))
                         if event.announcement_id != revision.announcement_id
-                        and _version_number(event.title) == version
+                        and version_number(event.title) == version
+                        and version_phase(event.title) == version_phase(candidate["title"])
                     ] if version else []
                 if same_version:
-                    if len(same_version) != 1 or not _same_candidate_schedule(same_version[0], candidate):
+                    schedules = {(event.starts_on, event.starts_at, event.ends_on, event.ends_at) for event in same_version}
+                    canonical = min(same_version, key=lambda event: event.id)
+                    if len(schedules) != 1 or not _same_candidate_schedule(canonical, candidate):
                         result["needs_review"] += 1
                         continue
-                    request_kwargs["link_event_id"] = same_version[0].id
+                    request_kwargs["link_event_id"] = canonical.id
                     request_kwargs["reason"] = "已核对版本号和日期，关联同一版本的官方公告"
                 elif matches:
                     same_title = next((

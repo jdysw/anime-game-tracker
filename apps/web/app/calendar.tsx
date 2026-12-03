@@ -8,11 +8,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import CalendarFilters, { emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
 import type { Filters, Kind, Timing } from "./calendar-filters";
 type Evidence = { title: string; url: string; observed_at: string; excerpt: string | null };
+type VersionRef = { id: number; title: string; number: string | null };
 type Schedule = {
   id: number; title: string; kind: Kind; starts_on: string; ends_on: string | null;
   starts_at: string | null; ends_at: string | null;
   game: string; evidence: Evidence; active: boolean;
+  version?: VersionRef | null; version_phase?: string | null;
 };
+type Relations = { version: Schedule | null; activities: Schedule[]; phases: Schedule[]; sources: Evidence[] };
 type ScheduleChange = Omit<Schedule, "game"> & {
   related_sources: (Evidence & { id: number; source: string })[];
 };
@@ -119,6 +122,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [now, setNow] = useState(initialDate + "T" + initialTime);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
+  const [relations, setRelations] = useState<Relations | null>(null);
+  const [relationsError, setRelationsError] = useState(false);
   const [agenda, setAgenda] = useState<Schedule[] | null>(null);
   const [agendaError, setAgendaError] = useState(false);
   const [agendaAttempt, setAgendaAttempt] = useState(0);
@@ -232,13 +237,26 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }, [selected]);
 
   async function selectEvent(item: Schedule) {
-    lastTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!drawer.current?.open) {
+      lastTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     historyRequest.current?.abort();
     const request = new AbortController();
     historyRequest.current = request;
     setSelected(item);
     setChanges([]);
+    setRelations(null);
+    setRelationsError(false);
     setHistoryStatus("正在加载变更记录…");
+    if (item.kind === "version" || item.version) {
+      void fetch("/backend/events/" + item.id + "/relations", { signal: request.signal })
+        .then(response => {
+          if (!response.ok) throw new Error();
+          return response.json() as Promise<Relations>;
+        })
+        .then(data => { if (!request.signal.aborted) setRelations(data); })
+        .catch(() => { if (!request.signal.aborted) setRelationsError(true); });
+    }
     try {
       const response = await fetch("/backend/events/" + item.id + "/history", { signal: request.signal });
       if (!response.ok) throw new Error();
@@ -321,7 +339,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
           <strong>{displayTitle(item.title)}</strong>
           <span className="agenda-tags">
             <span className={"game-chip " + badge.tone}><i className="game-dot" aria-hidden="true" />{badge.short}</span>
-            <span className={"agenda-kind kind-" + item.kind}>{labels[item.kind]}</span>
+          <span className={"agenda-kind kind-" + item.kind}>{item.version_phase || labels[item.kind]}</span>
           </span>
         </button>
       </li>;
@@ -407,7 +425,12 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
                       <span className="timeline-card-copy">
                         <span className="timeline-card-meta">
                           <span>{item.game}</span>
-                          <span className={"timeline-kind " + (item.kind === "launch" ? "timeline-kind-launch" : "")}>{labels[item.kind]}</span>
+                          <span className={"timeline-kind " + (item.kind === "launch" ? "timeline-kind-launch" : "")}>
+                            {item.version_phase || labels[item.kind]}
+                          </span>
+                          {item.kind === "activity" && item.version && <span className="timeline-version" title={item.version.title}>
+                            {item.version.number ? item.version.number + " 版本同期" : "版本同期"}
+                          </span>}
                         </span>
                         <strong>{displayTitle(item.title)}</strong>
                         {timing && <span className="timeline-event-time">{timing}</span>}
@@ -467,7 +490,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
           <span className={"game-chip " + gameBadge(selected.game).tone}>
             <i className="game-dot" aria-hidden="true" />{selected.game}
           </span>
-          <span className={"agenda-kind kind-" + selected.kind}>{labels[selected.kind]}</span>
+          <span className={"agenda-kind kind-" + selected.kind}>{selected.version_phase || labels[selected.kind]}</span>
         </div>
         <button type="button" className="detail-close" onClick={closeDetail} aria-label="关闭日程详情">×</button>
       </div>
@@ -475,6 +498,37 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       <p className="detail-date">{dateRange(selected)}</p>
       {selected.evidence.excerpt && <blockquote className="detail-excerpt">{selected.evidence.excerpt}</blockquote>}
       {sourceUrl(selected.evidence.url) && <a className="detail-source" href={sourceUrl(selected.evidence.url)} target="_blank" rel="noopener noreferrer">查看官方公告 ↗</a>}
+      {relationsError && <p role="status">关联日程暂时无法加载。</p>}
+      {relations?.version && <section className="detail-relations">
+        <h3>所属版本</h3>
+        <button type="button" className="detail-related-event"
+          onClick={() => relations.version && void selectEvent(relations.version)}>
+          <strong>{displayTitle(relations.version.title)}</strong>
+          <span>{dateRange(relations.version)}</span>
+        </button>
+      </section>}
+      {relations && relations.phases.length > 0 && <section className="detail-relations">
+        <h3>版本阶段</h3>
+        <ul>{relations.phases.map(phase => <li key={phase.id}>
+          <button type="button" className="detail-related-event" onClick={() => void selectEvent(phase)}>
+            <strong>{displayTitle(phase.title)}</strong><span>{dateRange(phase)}</span>
+          </button>
+        </li>)}</ul>
+      </section>}
+      {relations && relations.activities.length > 0 && <section className="detail-relations">
+        <h3>同期活动</h3>
+        <ul>{relations.activities.map(activity => <li key={activity.id}>
+          <button type="button" className="detail-related-event" onClick={() => void selectEvent(activity)}>
+            <strong>{displayTitle(activity.title)}</strong><span>{dateRange(activity)}</span>
+          </button>
+        </li>)}</ul>
+      </section>}
+      {relations && relations.sources.length > 0 && <section className="detail-relations">
+        <h3>同版本公告</h3>
+        <ul>{relations.sources.map(source => <li key={source.url}>
+          <a href={sourceUrl(source.url)} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>
+        </li>)}</ul>
+      </section>}
       <h3>变更记录</h3>
       {historyStatus && <p role="status">{historyStatus}</p>}
       <ol>{changes.map((change) => <li key={change.id}>
