@@ -11,15 +11,18 @@ from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
+from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
+from workers.collectors.silverpalace import SILVERPALACE_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.genshin_review import run_genshin_review
 from workers.genshin_links import sync_genshin_links as resolve_genshin_links
+from workers.launch_review import review_launch_source
 from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
 from workers.snapshot_archive import ObjectArchive, archive_pending
@@ -29,7 +32,8 @@ MAX_RETRIES = 3
 
 def scheduled_collections(
     interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
-    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *, re1999_weibo_interval=0,
+    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
+    re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
 ):
     schedule = {}
     for source, seconds in (
@@ -41,6 +45,8 @@ def scheduled_collections(
         (WUWA_SOURCE, wuwa_interval),
         (RE1999_SOURCE, re1999_interval),
         (RE1999_WEIBO_SOURCE, re1999_weibo_interval),
+        (DISCOVERY_SOURCE, launch_discovery_interval),
+        (SILVERPALACE_SOURCE, silverpalace_interval),
         (NTE_SOURCE, nte_interval),
     ):
         if seconds == 0:
@@ -67,7 +73,13 @@ schedule = scheduled_collections(
     int(os.getenv("TRACKER_RE1999_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_NTE_INTERVAL_SECONDS", "1800")),
     re1999_weibo_interval=int(os.getenv("TRACKER_RE1999_WEIBO_INTERVAL_SECONDS", "1800")),
+    launch_discovery_interval=int(os.getenv("TRACKER_LAUNCH_DISCOVERY_INTERVAL_SECONDS", "21600")),
+    silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
 )
+if "silverpalace-cn-launch-archive" in schedule:
+    schedule["silverpalace-auto-review"] = {
+        "task": "workers.tasks.review_silverpalace", "schedule": 300, "options": {"expires": 300},
+    }
 if "arknights-cn-archive" in schedule:
     schedule["arknights-auto-review"] = {
         "task": "workers.tasks.review_arknights", "schedule": 300, "options": {"expires": 300},
@@ -178,6 +190,15 @@ def review_cn_game(game):
     engine = make_engine()
     try:
         return run_cn_game_review(engine, game)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_silverpalace():
+    engine = make_engine()
+    try:
+        return review_launch_source(engine, SILVERPALACE_SOURCE)
     finally:
         engine.dispose()
 

@@ -24,24 +24,24 @@ LEADING_TAGS = re.compile(r"^(?:\s*#[^#\n]+#\s*)+")
 logger = logging.getLogger(__name__)
 
 
-def parse_weibo_links(page: str) -> list[str]:
+def parse_weibo_links(page: str, certification=AUTHOR_CERTIFICATION, *, limit=16) -> list[str]:
     soup = BeautifulSoup(page, "html.parser")
-    if AUTHOR_CERTIFICATION not in soup.get_text(" ", strip=True):
-        raise ArchiveUnavailable("无法确认新浪来源是重返未来：1999官方账号")
+    if certification not in soup.get_text(" ", strip=True):
+        raise ArchiveUnavailable("无法确认新浪来源的官方账号认证")
     paths = dict.fromkeys(
         link["href"] for link in soup.find_all("a", href=True) if ARTICLE_PATH.fullmatch(link["href"])
     )
     if not paths:
         raise ArchiveUnavailable("新浪官方账号列表缺少文章链接")
-    return [SINA + path for path in list(paths)[:16]]
+    return [SINA + path for path in list(paths)[:limit]]
 
 
-def parse_weibo_article(url: str, page: str) -> CollectedAnnouncement:
+def parse_weibo_article(url: str, page: str, certification=AUTHOR_CERTIFICATION) -> CollectedAnnouncement:
     soup = BeautifulSoup(page, "html.parser")
     meta = soup.select_one(".user-meta")
     stamp = meta.select_one(".pub-time") if meta else None
     content = soup.select_one("article.article-content > p")
-    if stamp is None or content is None or AUTHOR_CERTIFICATION not in meta.get_text(" ", strip=True):
+    if stamp is None or content is None or certification not in meta.get_text(" ", strip=True):
         raise ArchiveUnavailable("新浪公告缺少认证、发布时间或正文")
     try:
         published = datetime.strptime(stamp.get_text(strip=True), "%y-%m-%d %H:%M")
@@ -64,18 +64,22 @@ def parse_weibo_article(url: str, page: str) -> CollectedAnnouncement:
     )
 
 
-async def read_re1999_weibo() -> list[CollectedAnnouncement]:
+async def read_official_weibo(author_url: str, certification: str, *, limit=16) -> list[CollectedAnnouncement]:
     async with httpx.AsyncClient(timeout=15) as client:
-        listing = await client.get(AUTHOR_URL)
+        listing = await client.get(author_url)
         listing.raise_for_status()
         items = []
-        for url in parse_weibo_links(listing.text):
+        for url in parse_weibo_links(listing.text, certification, limit=limit):
             article = await client.get(url)
             article.raise_for_status()
             try:
-                items.append(parse_weibo_article(url, article.text))
+                items.append(parse_weibo_article(url, article.text, certification))
             except ArchiveUnavailable as exc:
                 logger.warning("Skipped Sina article %s: %s", url, exc)
         if not items:
             raise ArchiveUnavailable("新浪列表中的公告均无法解析")
     return items
+
+
+async def read_re1999_weibo() -> list[CollectedAnnouncement]:
+    return await read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION)

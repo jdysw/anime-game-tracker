@@ -31,9 +31,13 @@ def collection_status(db):
         latest.c.id, latest.c.source_key, latest.c.task_id, latest.c.trigger, latest.c.attempt,
         latest.c.started_at, latest.c.finished_at, latest.c.status, latest.c.error_code, latest.c.counts,
     ).where(latest.c.position == 1, latest.c.status != "succeeded").order_by(latest.c.id.desc())
+    discovery = db.execute(query.where(
+        run.source_key == "launch-discovery-cn", run.status == "succeeded",
+    ).order_by(run.id.desc()).limit(1)).mappings().first()
     return {
         "runs": [describe(row) for row in db.execute(query.order_by(run.id.desc()).limit(30)).mappings()],
         "alerts": [describe(row) for row in db.execute(alerts).mappings()],
+        "launch_discovery": describe(discovery) if discovery else None,
     }
 
 

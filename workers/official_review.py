@@ -36,7 +36,8 @@ def _version_number(title):
     return match[1] if match else None
 
 
-def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False):
+def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
+                           guard_update=None):
     with Session(engine) as db:
         source = db.get(Source, source_key)
         revisions = db.scalars(current_revisions().join(Announcement).where(
@@ -85,6 +86,11 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 continue
             request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官方公告的北京时间"}
             if len(candidates) == 1 and prior:
+                if guard_update:
+                    with Session(engine) as db:
+                        if not guard_update(db.get(Event, prior), candidate):
+                            result["needs_review"] += 1
+                            continue
                 request_kwargs["event_id"] = prior
             elif source is not None:
                 start = candidate["start"]
