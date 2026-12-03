@@ -2,14 +2,14 @@ import inspect
 import re
 from datetime import date, datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.publishers.event_matching import game_events, possible_duplicates
-from workers.publishers.review import ReviewRequest, review_candidate
+from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
 
@@ -61,12 +61,33 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
             ).on_conflict_do_nothing(index_elements=list(keys)))
             batch = db.scalar(select(EventProposalBatch).filter_by(**keys))
             batch_id = batch.id
-            reviewed_count = db.scalar(select(func.count()).select_from(EventProposalReview).filter_by(batch_id=batch_id))
-            if reviewed_count == 0 and batch.candidates != candidates:
-                batch.candidates = candidates
             reviewed_indices = set(db.scalars(
-                select(EventProposalReview.candidate_index).filter_by(batch_id=batch_id),
+                select(EventProposalReview.candidate_index).filter_by(batch_id=batch_id)
+                .where(EventProposalReview.status != WITHHELD),
             ))
+            if not reviewed_indices and batch.candidates != candidates:
+                # A parse revision can add or reorder candidates. Rebuild only provisional decisions.
+                db.execute(delete(EventProposalReview).filter_by(batch_id=batch_id, status=WITHHELD))
+                batch.candidates = candidates
+            elif reviewed_indices:
+                previous = batch.candidates
+                identity_fields = ("kind", "title", "title_quote")
+                same_order = len(previous) == len(candidates) and all(
+                    all(old.get(key) == new.get(key) for key in identity_fields)
+                    for old, new in zip(previous, candidates)
+                )
+                if same_order:
+                    candidates = [
+                        old if index in reviewed_indices else new
+                        for index, (old, new) in enumerate(zip(previous, candidates), 1)
+                    ]
+                    changed = [index for index, (old, new) in enumerate(zip(previous, candidates), 1) if old != new]
+                    if changed:
+                        db.execute(delete(EventProposalReview).filter_by(batch_id=batch_id, status=WITHHELD)
+                                   .where(EventProposalReview.candidate_index.in_(changed)))
+                        batch.candidates = candidates
+                else:
+                    candidates = previous
             extractors = [extractor]
             if source_key == "re1999-cn-weibo":
                 extractors.append("manual-official-weibo")

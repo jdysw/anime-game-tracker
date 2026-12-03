@@ -57,11 +57,17 @@ def test_genshin_exact_and_version_anchored_candidates():
     versions = [SimpleNamespace(id=30, title="「坏灭肇始之时」7.2版本更新说明", starts_on=date(2026, 11, 4))]
     anchored, = genshin_candidates(
         "「神铸赋形」祈愿",
-        "〓祈愿时间〓\n7.2版本更新后 ~ 2026/11/24 17:59",
+        "〓祈愿时间〓\n7.2版本更新后 ~\n2026/11/24 17:59",
         versions,
     )
     assert anchored["start"]["day"] == "2026-11-04"
     assert anchored["start"]["anchored_event_id"] == 30
+    overall, = genshin_candidates(
+        "「幽境危战」活动：紊乱地脉挑战",
+        "〓活动时间〓\n整体活动时间：\n2026/11/11 10:00 ~ 2026/12/15 03:59\n"
+        "紊乱爆发期：\n2026/11/11 10:00 ~ 2026/11/21 03:59",
+    )
+    assert overall["end"]["day"] == "2026-12-15"
     assert anchored["end"]["day"] == "2026-11-24"
     assert "genshin-cn-archive" in scheduled_collections(0, 0, 0, 0, 1800)
 

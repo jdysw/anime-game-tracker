@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.publishers.review import ReviewRequest, review_candidate
+from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
 POLICY = "arknights-official-v1"
@@ -150,7 +150,7 @@ def run_auto_review(engine):
             ).on_conflict_do_nothing(index_elements=list(keys)))
             batch_id = db.scalar(select(EventProposalBatch.id).filter_by(**keys))
             existing = db.scalar(select(EventProposalReview).filter_by(batch_id=batch_id, candidate_index=1))
-            existing_status = existing.status if existing else None
+            existing_status = existing.status if existing and existing.status != WITHHELD else None
             prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
                 AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
             ).where(
@@ -216,7 +216,7 @@ def process_section(engine, insert, revision, candidate, result):
             Event.announcement_id != revision.announcement_id,
             Event.starts_on == date.fromisoformat(candidate["start"]["day"]),
         ).limit(1))
-    if not status:
+    if not status or status == WITHHELD:
         if conflict:
             result["needs_review"] += 1
             return
@@ -252,7 +252,9 @@ def close_historical(engine, revision_id, matches, reason):
             EventProposalBatch.extractor.not_in((POLICY, SECTION_POLICY)),
         )).all()
         completed = {(row.batch_id, row.candidate_index) for row in db.scalars(
-            select(EventProposalReview).where(EventProposalReview.announcement_revision_id == revision_id)
+            select(EventProposalReview).where(
+                EventProposalReview.announcement_revision_id == revision_id, EventProposalReview.status != WITHHELD,
+            )
         )}
     closed = 0
     for batch in batches:
@@ -310,7 +312,9 @@ def close_duplicate_candidates(engine, revision_id, primary):
             EventProposalBatch.announcement_revision_id == revision_id, EventProposalBatch.extractor != POLICY,
         )).all()
         completed = {(row.batch_id, row.candidate_index) for row in db.scalars(
-            select(EventProposalReview).where(EventProposalReview.announcement_revision_id == revision_id)
+            select(EventProposalReview).where(
+                EventProposalReview.announcement_revision_id == revision_id, EventProposalReview.status != WITHHELD,
+            )
         )}
     name = re.search(r"「[^」]+」", primary["title"])
     closed = 0

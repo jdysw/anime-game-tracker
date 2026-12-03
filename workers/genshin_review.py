@@ -65,8 +65,12 @@ def genshin_candidates(title, body, versions=()):
         except ValueError:
             return [entry]
 
-    exact_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := RANGE.search(line))))
-    rel_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := RELATIVE_RANGE.search(line))))
+    whole_activity = [
+        lines[i + 1] for i, line in enumerate(lines[:-1]) if line.rstrip("：:") == "整体活动时间"
+    ]
+    timing_text = "\n".join(whole_activity) if whole_activity else body
+    exact_matches = list(dict.fromkeys(m.group(0) for m in RANGE.finditer(timing_text)))
+    rel_matches = list(dict.fromkeys(m.group(0) for m in RELATIVE_RANGE.finditer(timing_text)))
 
     try:
         anchored_events = None

@@ -63,6 +63,12 @@ def test_cn_games_auto_review_rules_and_schedule():
 
     sched = scheduled_collections(0, 0, 0, 0, 0, 1800, 1800, 1800)
     assert set(sched) == {"wuwa-cn-archive", "re1999-cn-archive", "nte-cn-archive"}
+    wuwa_c, = cn_official_candidates(
+        "「旧梦凋零的百合」3.8版本内容说明",
+        "✦更新维护时间：\n2026年11月12日04:00 ~ 2026年11月12日11:00（UTC+8）\n"
+        "✦活动时间：2026年12月3日10:00 ~ 2026年12月21日03:59（服务器时间）",
+    )
+    assert wuwa_c["start"]["day"] == "2026-11-12"
 
 
 def test_re1999_weibo_release_and_website_maintenance_link_to_one_version():

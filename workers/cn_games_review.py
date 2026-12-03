@@ -82,6 +82,13 @@ def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=
         return [entry]
 
     lines = (body if schedule_text is None else schedule_text).splitlines()
+    if kind == "version" and schedule_text is None:
+        maintenance = [
+            lines[index + 1] for index, line in enumerate(lines[:-1])
+            if line.strip("✦■▌【】 \t").rstrip("：:") in {"更新维护时间", "停服维护时间", "停机维护时间"}
+        ]
+        if maintenance:
+            lines = maintenance
     # 1. Prefer explicit full-year ranges
     full_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := FULL_RANGE.search(line))))
     if len(full_matches) == 1:

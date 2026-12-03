@@ -11,8 +11,8 @@ export default function AdminPage() {
   return <div className="admin-surface"><main className="review-desk">
     <header className="admin-header">
       <div>
-      <h1>审核工作台</h1>
-      <p>处理待定日程，核对出处与时间。</p>
+      <h1>审核后台</h1>
+      <p>查看自动审核结果、公告证据和采集运行。</p>
       </div>
       <a href="/">国服二游日历</a>
     </header>

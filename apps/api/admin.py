@@ -1,14 +1,12 @@
 import os
 from secrets import compare_digest
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session
 
 from workers.collection_status import collection_status
-from workers.publishers.review import Kind, ReviewedSchedule, ReviewRequest, review_candidate
 from workers.publishers.review_view import batch_details, list_review_batches
 
 bearer = HTTPBearer(auto_error=False)
@@ -29,19 +27,6 @@ def identify_operator(
     return operator
 
 
-class Decision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["approved", "rejected"]
-    reason: str = ""
-    event_id: int | None = None
-    link_event_id: int | None = None
-    distinct: bool = False
-    title: str | None = None
-    kind: Kind | None = None
-    schedule: ReviewedSchedule | None = None
-
-
 def review_router(get_engine):
     router = APIRouter(prefix="/admin", dependencies=[Depends(identify_operator)])
 
@@ -51,9 +36,9 @@ def review_router(get_engine):
             return collection_status(db)
 
     @router.get("/batches")
-    def batches(pending: bool = True, before: Annotated[int | None, Query(gt=0)] = None):
+    def batches(pending: bool = False, before: Annotated[int | None, Query(gt=0)] = None, withheld: bool = False):
         with Session(get_engine()) as db:
-            return list_review_batches(db, pending=pending, before=before)
+            return list_review_batches(db, pending=pending, before=before, withheld=withheld)
 
     @router.get("/batches/{batch_id}")
     def batch(batch_id: int):
@@ -62,20 +47,5 @@ def review_router(get_engine):
                 return batch_details(db, batch_id, include_body=True)
         except ValueError as error:
             raise HTTPException(404, str(error), headers={"Cache-Control": "no-store"}) from None
-
-    @router.post("/batches/{batch_id}/candidates/{candidate_number}/decision")
-    def decide(batch_id: int, candidate_number: int, decision: Decision,
-               operator: Annotated[str, Depends(identify_operator)]):
-        try:
-            review = ReviewRequest(reviewer=operator, **decision.model_dump())
-        except ValidationError as error:
-            raise HTTPException(
-                422, error.errors()[0]["msg"], headers={"Cache-Control": "no-store"},
-            ) from None
-        try:
-            review_id, event_id = review_candidate(get_engine(), batch_id, candidate_number, review)
-        except ValueError as error:
-            raise HTTPException(409, str(error), headers={"Cache-Control": "no-store"}) from None
-        return {"review_id": review_id, "event_id": event_id}
 
     return router

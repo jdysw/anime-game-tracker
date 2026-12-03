@@ -136,7 +136,7 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None) -> 
                     "title_quote": row.title,
                     "start": None,
                     "end": None,
-                    "automation_note": "已通过本地 OCR 识别图片文字，请核对图片与识别文本后校正日期或拒绝。",
+                    "automation_note": "已通过本地 OCR 识别图片文字，日程仍需通过自动证据校验。",
                 }
                 keys = {
                     "announcement_revision_id": row.id,

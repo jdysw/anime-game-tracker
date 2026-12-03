@@ -1,9 +1,10 @@
 from datetime import date
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.publishers.event_matching import possible_duplicates
+from workers.publishers.review import WITHHELD
 
 
 def current_revisions():
@@ -21,19 +22,23 @@ def current_revisions():
     )
 
 
-def list_review_batches(db, *, pending, before, limit=20):
+def list_review_batches(db, *, pending, before, withheld=False, limit=20):
     review_counts = select(
         EventProposalReview.batch_id.label("batch_id"), func.count().label("reviewed"),
+        func.sum(case((EventProposalReview.status == WITHHELD, 1), else_=0)).label("withheld"),
     ).group_by(EventProposalReview.batch_id).subquery()
     remaining = func.json_array_length(EventProposalBatch.candidates) - func.coalesce(review_counts.c.reviewed, 0)
+    withheld_count = func.coalesce(review_counts.c.withheld, 0)
     current = AnnouncementRevision.id.in_(current_revisions().with_only_columns(AnnouncementRevision.id))
     query = select(
         EventProposalBatch.id, AnnouncementRevision.title, Source.game, Source.name.label("source"),
-        current.label("current"), remaining.label("remaining"),
+        current.label("current"), remaining.label("remaining"), withheld_count.label("withheld"),
     ).select_from(EventProposalBatch).join(AnnouncementRevision).join(Announcement).join(Source).outerjoin(
         review_counts, EventProposalBatch.id == review_counts.c.batch_id,
     )
-    if pending:
+    if withheld:
+        query = query.where(current, withheld_count > 0)
+    elif pending:
         query = query.where(current, remaining > 0)
     if before is not None:
         query = query.where(EventProposalBatch.id < before)

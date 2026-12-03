@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.publishers.review import ReviewRequest, review_candidate
 from workers.publishers.review_view import batch_details, current_revisions
 
 EXTRACTOR = "cn-schedule-v3"
@@ -123,33 +122,11 @@ def main():
     run.add_argument("revision_id", type=int)
     review = commands.add_parser("show")
     review.add_argument("batch_id", type=int)
-    for action in ("approve", "reject"):
-        decision = commands.add_parser(action)
-        decision.add_argument("batch_id", type=int)
-        decision.add_argument("candidate_number", type=int)
-        decision.add_argument("--reviewer", required=True)
-        decision.add_argument("--reason", required=action == "reject", default="")
-        if action == "approve":
-            target = decision.add_mutually_exclusive_group()
-            target.add_argument("--event-id", type=int)
-            target.add_argument("--link-event-id", type=int)
-            target.add_argument("--distinct", action="store_true")
-            decision.add_argument("--title")
-            decision.add_argument("--kind", choices=("launch", "version", "activity"))
     args = parser.parse_args()
     engine = make_engine()
     try:
         if args.command == "run":
             result = {"batch_id": extract_revision(engine, args.revision_id, os.getenv("TRACKER_LLM_MODEL"))}
-        elif args.command in ("approve", "reject"):
-            decision_id, event_id = review_candidate(engine, args.batch_id, args.candidate_number, ReviewRequest(
-                status="approved" if args.command == "approve" else "rejected",
-                reviewer=args.reviewer, reason=args.reason,
-                event_id=getattr(args, "event_id", None), title=getattr(args, "title", None),
-                kind=getattr(args, "kind", None),
-                link_event_id=getattr(args, "link_event_id", None), distinct=getattr(args, "distinct", False),
-            ))
-            result = {"review_id": decision_id, "event_id": event_id}
         else:
             with Session(engine) as db:
                 if args.command == "list":

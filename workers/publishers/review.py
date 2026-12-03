@@ -14,6 +14,7 @@ from workers.publishers.event_history import record
 from workers.publishers.event_matching import game_events, possible_duplicates, same_schedule
 
 Kind = Literal["launch", "version", "activity"]
+WITHHELD = "withheld"
 
 
 class ReviewedSchedule(BaseModel):
@@ -22,7 +23,7 @@ class ReviewedSchedule(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    status: Literal["approved", "rejected"]
+    status: Literal["approved", "rejected", "withheld"]
     reviewer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     event_id: int | None = Field(default=None, gt=0)
@@ -35,8 +36,8 @@ class ReviewRequest(BaseModel):
     @model_validator(mode="after")
     def check_review_action(self):
         publication = self.event_id or self.link_event_id or self.distinct or self.title or self.kind or self.schedule
-        if self.status == "rejected" and (not self.reason or publication):
-            raise ValueError("拒绝候选需要说明原因，且不能指定发布参数")
+        if self.status != "approved" and (not self.reason or publication):
+            raise ValueError("不发布候选需要说明原因，且不能指定发布参数")
         if self.link_event_id and (self.event_id or self.title or self.distinct):
             raise ValueError("关联来源不能同时更新现有日程或新建独立事件")
         if self.distinct and (self.event_id or not self.reason):
@@ -65,9 +66,10 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             batch_id=batch_id, candidate_index=candidate_number,
         ))
         if existing is not None:
-            if {"link_event_id": None, "distinct": False, "schedule": None, **existing.request} != request:
+            if {"link_event_id": None, "distinct": False, "schedule": None, **existing.request} == request:
+                return existing.id, existing.event_id
+            if existing.status != WITHHELD or review.status == WITHHELD:
                 raise ValueError("此候选已有审核决定")
-            return existing.id, existing.event_id
         latest_id = db.scalar(select(AnnouncementRevision.id).filter_by(
             announcement_id=announcement.id,
         ).order_by(AnnouncementRevision.id.desc()).limit(1))
@@ -151,12 +153,16 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
                 event.evidence_excerpt = excerpt
                 record(db, event, revision.id, active=True)
 
-        decision = EventProposalReview(
+        decision = existing or EventProposalReview(
             batch_id=batch_id, candidate_index=candidate_number, announcement_revision_id=revision.id,
-            event_id=event.id if event else None, status=review.status, reviewer=review.reviewer,
-            reviewed_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"), request=request,
-            linked_event_revision_id=linked_revision_id, linked_evidence_excerpt=linked_excerpt,
         )
+        decision.event_id = event.id if event else None
+        decision.status = review.status
+        decision.reviewer = review.reviewer
+        decision.reviewed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        decision.request = request
+        decision.linked_event_revision_id = linked_revision_id
+        decision.linked_evidence_excerpt = linked_excerpt
         db.add(decision)
         db.flush()
         return decision.id, decision.event_id

@@ -9,6 +9,7 @@ from apps.api import main
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.publishers.review import ReviewRequest, review_candidate
+from workers.review_completion import complete_unreviewed
 
 
 def store_batch(engine, day, *, source_key="demo", game="样例", region="CN", clock="06:00", title="公开样例"):
@@ -150,7 +151,7 @@ def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monk
         engine.dispose()
 
 
-def test_admin_api_requires_token_and_records_configured_operator(tmp_path, monkeypatch):
+def test_admin_api_is_read_only_and_shows_automatic_decisions(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
     monkeypatch.delenv("TRACKER_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "operator")
@@ -161,6 +162,9 @@ def test_admin_api_requires_token_and_records_configured_operator(tmp_path, monk
     try:
         original = store_batch(engine, "17")
         current = store_batch(engine, "18")
+        assert complete_unreviewed(engine) == {"withheld": 3}
+        assert complete_unreviewed(engine) == {"withheld": 0}
+        review_candidate(engine, current, 1, ReviewRequest(status="approved", reviewer="自动审核"))
         base = f"/admin/batches/{current}"
         decision = base + "/candidates/1/decision"
         with TestClient(main.app) as client:
@@ -169,19 +173,19 @@ def test_admin_api_requires_token_and_records_configured_operator(tmp_path, monk
             monkeypatch.setenv("TRACKER_ADMIN_TOKEN", token)
             assert client.get("/admin/batches").status_code == 401
             assert client.get(base, headers={"Authorization": "Bearer wrong"}).status_code == 401
-            assert client.post(decision, json={"status": "approved"}).status_code == 401
             headers = {"Authorization": f"Bearer {token}"}
             response = client.get("/admin/batches", headers=headers)
             assert response.headers["cache-control"] == "no-store"
-            assert [batch["id"] for batch in response.json()["batches"]] == [current]
+            assert [batch["id"] for batch in response.json()["batches"]] == [current, original]
+            assert client.get("/admin/batches?pending=true", headers=headers).json()["batches"] == []
+            assert client.get("/admin/batches?withheld=true", headers=headers).json()["batches"][0]["withheld"] == 2
             history = client.get("/admin/batches?pending=false", headers=headers).json()["batches"]
             assert [(batch["id"], batch["current"]) for batch in history] == [(current, True), (original, False)]
-            assert client.post(decision, headers=headers,
-                               json={"status": "approved", "reviewer": "spoofed"}).status_code == 422
-            assert client.post(decision, headers=headers, json={"status": "approved"}).status_code == 200
+            assert client.post(decision, headers=headers, json={"status": "approved"}).status_code == 404
             detail = client.get(base, headers=headers).json()
-            assert detail["candidates"][0]["review"]["reviewer"] == "operator"
+            assert detail["candidates"][0]["review"]["reviewer"] == "自动审核"
             assert detail["candidates"][0]["review"]["status"] == "approved"
-            assert client.get("/admin/batches", headers=headers).json()["batches"][0]["remaining"] == 2
+            assert detail["candidates"][1]["review"]["status"] == "withheld"
+            assert response.json()["batches"][0]["remaining"] == 0
     finally:
         engine.dispose()

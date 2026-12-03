@@ -25,6 +25,7 @@ from workers.genshin_links import sync_genshin_links as resolve_genshin_links
 from workers.launch_review import review_launch_source
 from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
+from workers.review_completion import complete_unreviewed
 from workers.snapshot_archive import ObjectArchive, archive_pending
 
 MAX_RETRIES = 3
@@ -116,6 +117,9 @@ if os.getenv("TRACKER_R2_BUCKET"):
         "schedule": 60,
         "options": {"expires": 60},
     }
+schedule["complete-automatic-review"] = {
+    "task": "workers.tasks.complete_review", "schedule": 300, "options": {"expires": 300},
+}
 if os.getenv("TRACKER_OCR_ENABLED", "").lower() in ("1", "true", "yes"):
     schedule["ocr-media-revisions"] = {
         "task": "workers.tasks.ocr_media",
@@ -190,6 +194,15 @@ def review_cn_game(game):
     engine = make_engine()
     try:
         return run_cn_game_review(engine, game)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def complete_review():
+    engine = make_engine()
+    try:
+        return complete_unreviewed(engine)
     finally:
         engine.dispose()
 
