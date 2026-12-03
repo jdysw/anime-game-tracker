@@ -67,24 +67,13 @@ function sourceUrl(value: string) {
   return "";
 }
 
-async function getSchedules(start: string, end: string, hideOtherActivities: boolean, signal: AbortSignal): Promise<Schedule[]> {
-  const query = new URLSearchParams({ start, end });
+async function getSchedules(start: string, end: string | null, hideOtherActivities: boolean, signal: AbortSignal): Promise<Schedule[]> {
+  const query = new URLSearchParams({ start });
+  if (end) query.set("end", end);
   if (!hideOtherActivities) query.set("hide_other_activities", "false");
   const response = await fetch("/backend/events?" + query, { signal });
   if (!response.ok) throw new Error();
   return response.json();
-}
-
-async function getListSchedules(from: string, to: string, hideOtherActivities: boolean, signal: AbortSignal) {
-  const rows = new Map<number, Schedule>();
-  const until = nextDay(to);
-  for (let cursor = from; cursor < until;) {
-    const chunk = nextDay(cursor, 100);
-    const end = chunk < until ? chunk : until;
-    for (const item of await getSchedules(cursor, end, hideOtherActivities, signal)) rows.set(item.id, item);
-    cursor = end;
-  }
-  return [...rows.values()];
 }
 
 function monthLabel(month: string) {
@@ -121,7 +110,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
   const [calendarError, setCalendarError] = useState(false);
   const [calendarAttempt, setCalendarAttempt] = useState(0);
-  const [view, setView] = useState<"month" | "week" | "list">("list");
+  const [view, setView] = useState<"month" | "list">("list");
+  const [onlyNext30Days, setOnlyNext30Days] = useState(false);
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
@@ -145,22 +135,24 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         return response.json() as Promise<string[]>;
       })
       .then(catalog => {
-        if (!request.signal.aborted) setGames(known => [...new Set([...known, ...catalog])].sort());
+        if (!request.signal.aborted) setGames([...new Set(catalog)].sort());
       })
-      .catch(() => { /* Keep options discovered from the visible schedules if the directory is unavailable. */ });
+      .catch(() => { /* Keep empty if the directory is unavailable. */ });
     return () => request.abort();
   }, []);
   const hydrated = useRef(false);
   const { hideOtherActivities } = filters;
-  const listFrom = filters.from || (filters.to && filters.to < initialDate ? nextDay(filters.to, -30) : initialDate);
-  const listTo = filters.to || nextDay(listFrom, 30);
+  const listFrom = initialDate;
+  const listEnd = onlyNext30Days ? nextDay(initialDate, 31) : null;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const validKinds = new Set<Kind>(["launch", "version", "activity", "livestream"]);
     const validTimings = new Set<Timing>(["", "upcoming", "active", "ended"]);
     const nextView = params.get("view");
-    if (nextView === "month" || nextView === "week" || nextView === "list") setView(nextView);
+    if (nextView === "month" || nextView === "week") setView("month");
+    else if (nextView === "list") setView("list");
+    if (params.get("range") === "30d") setOnlyNext30Days(true);
     const timing = (params.get("timing") ?? "") as Timing;
     let hiddenGames: string[] = [];
     try {
@@ -174,8 +166,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       kinds: (params.get("kinds")?.split(",").filter((item): item is Kind => validKinds.has(item as Kind)) ?? []),
       games: (params.get("games")?.split(",").filter(Boolean) ?? []),
       timing: validTimings.has(timing) ? timing : "",
-      from: params.get("from") ?? "",
-      to: params.get("to") ?? "",
+      from: "",
+      to: "",
       hideOtherActivities: params.get("hide_other_activities") !== "false",
       hiddenGames,
     };
@@ -196,17 +188,16 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     }
     const params = new URLSearchParams();
     if (view !== "list") params.set("view", view);
+    if (onlyNext30Days) params.set("range", "30d");
     if (filters.query.trim()) params.set("q", filters.query.trim());
     if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
     if (filters.games.length) params.set("games", filters.games.join(","));
     if (filters.timing) params.set("timing", filters.timing);
-    if (filters.from) params.set("from", filters.from);
-    if (filters.to) params.set("to", filters.to);
     if (!filters.hideOtherActivities) params.set("hide_other_activities", "false");
     const qs = params.toString();
     const target = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
     window.history.replaceState(null, "", target);
-  }, [filters, view]);
+  }, [filters, view, onlyNext30Days]);
 
   useEffect(() => {
     const formatter = new Intl.DateTimeFormat("sv-SE", {
@@ -223,9 +214,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       .then(data => {
         if (!request.signal.aborted) {
           setAgenda(data); setAgendaError(false);
-          setGames(known => [...new Set([...known, ...data
-            .filter(item => item.source !== "TapTap 国服新游日历" && item.game !== "新游开服")
-            .map(item => item.game)])].sort());
         }
       })
       .catch(() => { if (!request.signal.aborted) setAgendaError(true); });
@@ -239,9 +227,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       .then(data => {
         if (!request.signal.aborted) {
           setCalendarRows(data); setCalendarError(false);
-          setGames(known => [...new Set([...known, ...data
-            .filter(item => item.source !== "TapTap 国服新游日历" && item.game !== "新游开服")
-            .map(item => item.game)])].sort());
         }
       })
       .catch(() => { if (!request.signal.aborted) setCalendarError(true); });
@@ -251,15 +236,14 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   useEffect(() => {
     if (view !== "list") return;
     const request = new AbortController();
-    getListSchedules(listFrom, listTo, hideOtherActivities, request.signal).then(data => {
+    getSchedules(listFrom, listEnd, hideOtherActivities, request.signal).then(data => {
       if (!request.signal.aborted) {
         setListRows(data);
         setListError(false);
-        setGames(known => [...new Set([...known, ...data.map(item => item.game)])].sort());
       }
     }).catch(() => { if (!request.signal.aborted) setListError(true); });
     return () => request.abort();
-  }, [view, listFrom, listTo, listAttempt, hideOtherActivities]);
+  }, [view, listFrom, listEnd, listAttempt, hideOtherActivities]);
 
   useEffect(() => {
     if (!selected) return;
@@ -418,22 +402,19 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       {view === "list" ? <>
         <div className="schedule-list-toolbar">
           <div className="schedule-list-range" aria-label="列表显示范围">
-            <label>从 <input type="date" aria-label="列表开始日期" max={listTo} value={listFrom}
-              onChange={event => {
-                const from = event.target.value;
-                if (from && from <= listTo) changeFilters({ ...filters, from, to: listTo });
-              }} /></label>
-            <label>至 <input type="date" aria-label="列表结束日期" min={listFrom} value={listTo}
-              onChange={event => {
-                const to = event.target.value;
-                if (to && to >= listFrom) changeFilters({ ...filters, from: listFrom, to });
-              }} /></label>
-            <button type="button" onClick={() => changeFilters({ ...filters, from: "", to: "" })}>未来 30 天</button>
+            <label className="list-range-toggle">
+              <input type="checkbox" checked={onlyNext30Days} onChange={event => {
+                setListRows(null);
+                setListError(false);
+                setOnlyNext30Days(event.target.checked);
+              }} />
+              仅未来 30 天
+            </label>
+            <span className="list-range-hint">{onlyNext30Days ? "展示今日起 30 天内日程" : "展示今日起全部未来日程"}</span>
           </div>
-          <div className="schedule-list-views" aria-label="日历视图">
-            <button type="button" onClick={() => setView("month")}>月</button>
-            <button type="button" onClick={() => setView("week")}>周</button>
+          <div className="schedule-list-views" aria-label="视图切换">
             <button type="button" aria-pressed="true">列表</button>
+            <button type="button" onClick={() => setView("month")}>日历</button>
           </div>
         </div>
         {listError ? <p className="calendar-message" role="alert">列表暂时无法加载。 <button onClick={() => setListAttempt(value => value + 1)}>重试</button></p> :
@@ -493,11 +474,11 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         {hasFilters ? "当前视图没有符合条件的日程。" : "这一时段暂无日程。"}
       </p>}
       <FullCalendar ref={calendar} plugins={[dayGridPlugin]} locale={zhCn}
-        initialDate={filters.from || initialDate} initialView={view === "week" ? "dayGridWeek" : "dayGridMonth"} timeZone="Asia/Shanghai" height="auto"
+        initialDate={initialDate} initialView="dayGridMonth" timeZone="Asia/Shanghai" height="auto"
         dayMaxEvents={3} moreLinkText={count => "+" + count}
         customButtons={{ scheduleList: { text: "列表", click: showList } }}
-        headerToolbar={{ left: "title", center: "prev,next today", right: "dayGridMonth,dayGridWeek,scheduleList" }}
-        views={{ dayGridMonth: {buttonText: "月"}, dayGridWeek: {buttonText: "周"} }}
+        headerToolbar={{ left: "title", center: "prev,next today", right: "scheduleList,dayGridMonth" }}
+        views={{ dayGridMonth: { buttonText: "日历" } }}
         eventContent={({ event }) => {
           const schedule = event.extendedProps.schedule as Schedule;
           const badge = gameBadge(schedule.game);
@@ -510,8 +491,8 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
           jsEvent.preventDefault();
           void selectEvent(event.extendedProps.schedule as Schedule);
         }}
-        datesSet={({ startStr, endStr, view: calendarView }) => {
-          setView(calendarView.type === "dayGridWeek" ? "week" : "month");
+        datesSet={({ startStr, endStr }) => {
+          setView("month");
           const start = startStr.slice(0, 10);
           const end = endStr.slice(0, 10);
           if (start !== visibleRange?.start || end !== visibleRange?.end) {

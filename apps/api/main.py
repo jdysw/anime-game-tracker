@@ -121,13 +121,14 @@ def schedule(row, context):
 
 
 @app.get("/events")
-def events(start: date, end: date, kind: Literal["launch", "version", "activity", "livestream"] | None = None,
+def events(start: date, end: date | None = None,
+           kind: Literal["launch", "version", "activity", "livestream"] | None = None,
            hide_other_activities: bool = True):
-    if start >= end or (end - start).days > 100:
+    if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
-    query = active_schedules().where(
-        Event.starts_on < end, func.coalesce(Event.ends_on, Event.starts_on) >= start,
-    )
+    query = active_schedules().where(func.coalesce(Event.ends_on, Event.starts_on) >= start)
+    if end is not None:
+        query = query.where(Event.starts_on < end)
     if kind:
         query = query.where(Event.kind == kind)
     with Session(engine) as db:
@@ -138,9 +139,12 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)
-        context = VersionContext(db.execute(active_schedules().where(
-            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK, Event.starts_on < end,
-        )))
+        version_query = active_schedules().where(
+            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK,
+        )
+        if end is not None:
+            version_query = version_query.where(Event.starts_on < end)
+        context = VersionContext(db.execute(version_query))
         return [
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
@@ -187,13 +191,28 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
 @app.get("/games")
 def games() -> list[str]:
     with Session(engine) as db:
-        return list(db.scalars(
+        # Only list games tracked for ongoing versions/activities (exclude launch-only sources).
+        launch_only_keys = ("taptap-cn-launches", "bilibili-cn-livestreams", "silverpalace-cn-official")
+        tracked = list(db.scalars(
             select(Source.game).where(
                 Source.region == "CN",
-                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams")),
+                Source.key.not_in(launch_only_keys),
                 Source.game != "",
             ).distinct().order_by(Source.game),
         ))
+        has_version_or_activity = set(db.scalars(
+            select(Source.game)
+            .join(Announcement, Announcement.source_key == Source.key)
+            .join(Event, Event.announcement_id == Announcement.id)
+            .where(
+                Source.region == "CN",
+                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams")),
+                Event.active.is_(True),
+                Event.kind.in_(("version", "activity")),
+            )
+            .distinct(),
+        ))
+        return sorted(set(tracked) | has_version_or_activity)
 
 
 @app.get("/events/{event_id}/history")

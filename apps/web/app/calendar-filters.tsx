@@ -68,7 +68,6 @@ export default function CalendarFilters({ filters, games, onChange }: {
 }) {
   const [managing, setManaging] = useState(false);
   const [gameSearch, setGameSearch] = useState("");
-  const rangeActive = Boolean(filters.from || filters.to);
   const cleanGames = games.filter(game => game && game !== "新游开服");
   const visibleGames = cleanGames.filter(game => !filters.hiddenGames.includes(game));
   const hiddenCount = cleanGames.filter(game => filters.hiddenGames.includes(game)).length;
@@ -172,22 +171,5 @@ export default function CalendarFilters({ filters, games, onChange }: {
         </div>
       </div>}
     </fieldset>}
-    <details className="filter-more" open={rangeActive || undefined}>
-      <summary>日期范围{rangeActive && <span>（已选）</span>}</summary>
-      <div className="filter-extra-fields">
-        <fieldset className="filter-field filter-range">
-          <legend className="sr-only">日期范围</legend>
-          <div>
-            <label>从 <input type="date" aria-label="筛选开始日期" value={filters.from}
-              onChange={event => {
-                const from = event.target.value;
-                onChange({ ...filters, from, to: filters.to && from > filters.to ? "" : filters.to });
-              }} /></label>
-            <label>至 <input type="date" aria-label="筛选结束日期" value={filters.to} min={filters.from || undefined}
-              onChange={event => onChange({ ...filters, to: event.target.value })} /></label>
-          </div>
-        </fieldset>
-      </div>
-    </details>
   </section>;
 }
