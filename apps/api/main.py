@@ -68,9 +68,11 @@ def active_schedules():
 
 
 def is_public(row, hide_other_activities):
-    event, source, _, _ = row
-    return visible_on_calendar(source.game, event.kind, event.title, event.evidence_excerpt or "",
-                               hide_other_activities=hide_other_activities)
+    event, source, revision, _ = row
+    return visible_on_calendar(
+        display_game_name(source, revision), event.kind, event.title, event.evidence_excerpt or "",
+        hide_other_activities=hide_other_activities,
+    )
 
 
 def version_info(row):
@@ -108,13 +110,14 @@ def schedule(row, context):
     event, source, revision, announcement = row
     parent = (context.for_activity(row) if event.kind == "activity"
               else context.for_phase(row) if event.kind == "version" else None)
+    game_name = display_game_name(source, revision)
     return {
-        "id": event.id, "game": display_game_name(source, revision), "source": source.name,
+        "id": event.id, "game": game_name, "source": source.name,
         "icon_url": extract_icon_url(revision.body),
         "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,
-        "activity_type": activity_type(source.game, event.title, event.evidence_excerpt or "")
+        "activity_type": activity_type(game_name, event.title, event.evidence_excerpt or "")
         if event.kind == "activity" else None,
         **event_fields(event),
     }
