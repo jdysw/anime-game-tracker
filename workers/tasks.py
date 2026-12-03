@@ -14,6 +14,7 @@ from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
+from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
@@ -28,7 +29,7 @@ MAX_RETRIES = 3
 
 def scheduled_collections(
     interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
-    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0,
+    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *, re1999_weibo_interval=0,
 ):
     schedule = {}
     for source, seconds in (
@@ -39,6 +40,7 @@ def scheduled_collections(
         (GENSHIN_SOURCE, genshin_interval),
         (WUWA_SOURCE, wuwa_interval),
         (RE1999_SOURCE, re1999_interval),
+        (RE1999_WEIBO_SOURCE, re1999_weibo_interval),
         (NTE_SOURCE, nte_interval),
     ):
         if seconds == 0:
@@ -64,6 +66,7 @@ schedule = scheduled_collections(
     int(os.getenv("TRACKER_WUWA_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_RE1999_INTERVAL_SECONDS", "1800")),
     int(os.getenv("TRACKER_NTE_INTERVAL_SECONDS", "1800")),
+    re1999_weibo_interval=int(os.getenv("TRACKER_RE1999_WEIBO_INTERVAL_SECONDS", "1800")),
 )
 if "arknights-cn-archive" in schedule:
     schedule["arknights-auto-review"] = {
@@ -80,7 +83,10 @@ if "genshin-cn-archive" in schedule:
     schedule["genshin-link-sync"] = {
         "task": "workers.tasks.sync_genshin_links", "schedule": 1800, "options": {"expires": 1800},
     }
-for cn_game, source in (("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE), ("nte", NTE_SOURCE)):
+for cn_game, source in (
+    ("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE),
+    ("re1999_weibo", RE1999_WEIBO_SOURCE), ("nte", NTE_SOURCE),
+):
     if source["source_key"] + "-archive" in schedule:
         schedule[cn_game + "-auto-review"] = {
             "task": "workers.tasks.review_cn_game", "args": (cn_game,),

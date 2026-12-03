@@ -1,0 +1,81 @@
+import logging
+import re
+from datetime import datetime
+from hashlib import sha256
+
+import httpx
+from bs4 import BeautifulSoup
+
+from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.official_pages import ArchiveUnavailable
+
+SINA = "https://www.sina.cn"
+AUTHOR_URL = SINA + "/media/7600886366"
+AUTHOR_CERTIFICATION = "重返未来：1999官方微博"
+RE1999_WEIBO_SOURCE = {
+    "collector": "re1999_weibo",
+    "source_key": "re1999-cn-weibo",
+    "source_name": AUTHOR_CERTIFICATION,
+    "game": "重返未来：1999",
+    "source_url": AUTHOR_URL,
+}
+ARTICLE_PATH = re.compile(r"/news/detail/[0-9]+\.html")
+LEADING_TAGS = re.compile(r"^(?:\s*#[^#\n]+#\s*)+")
+logger = logging.getLogger(__name__)
+
+
+def parse_weibo_links(page: str) -> list[str]:
+    soup = BeautifulSoup(page, "html.parser")
+    if AUTHOR_CERTIFICATION not in soup.get_text(" ", strip=True):
+        raise ArchiveUnavailable("无法确认新浪来源是重返未来：1999官方账号")
+    paths = dict.fromkeys(
+        link["href"] for link in soup.find_all("a", href=True) if ARTICLE_PATH.fullmatch(link["href"])
+    )
+    if not paths:
+        raise ArchiveUnavailable("新浪官方账号列表缺少文章链接")
+    return [SINA + path for path in list(paths)[:16]]
+
+
+def parse_weibo_article(url: str, page: str) -> CollectedAnnouncement:
+    soup = BeautifulSoup(page, "html.parser")
+    meta = soup.select_one(".user-meta")
+    stamp = meta.select_one(".pub-time") if meta else None
+    content = soup.select_one("article.article-content > p")
+    if stamp is None or content is None or AUTHOR_CERTIFICATION not in meta.get_text(" ", strip=True):
+        raise ArchiveUnavailable("新浪公告缺少认证、发布时间或正文")
+    try:
+        published = datetime.strptime(stamp.get_text(strip=True), "%y-%m-%d %H:%M")
+    except ValueError as exc:
+        raise ArchiveUnavailable("新浪公告发布时间格式已变化") from exc
+    for br in content.find_all("br"):
+        br.replace_with("\n")
+    lines = [line.strip(" \t\r\u200b") for line in content.get_text().splitlines()]
+    lines = [line for line in lines if line]
+    title = next((caption for line in lines if (caption := LEADING_TAGS.sub("", line))), "")
+    if not title:
+        raise ArchiveUnavailable("新浪公告正文为空")
+    return CollectedAnnouncement(
+        # Match the original manual import, which used the URL as the RSS GUID.
+        external_id=sha256(url.encode()).hexdigest(),
+        title=title,
+        url=url,
+        body="\n".join([published.strftime("%Y-%m-%d %H:%M"), *lines]),
+        content_kind="official_article",
+    )
+
+
+async def read_re1999_weibo() -> list[CollectedAnnouncement]:
+    async with httpx.AsyncClient(timeout=15) as client:
+        listing = await client.get(AUTHOR_URL)
+        listing.raise_for_status()
+        items = []
+        for url in parse_weibo_links(listing.text):
+            article = await client.get(url)
+            article.raise_for_status()
+            try:
+                items.append(parse_weibo_article(url, article.text))
+            except ArchiveUnavailable as exc:
+                logger.warning("Skipped Sina article %s: %s", url, exc)
+        if not items:
+            raise ArchiveUnavailable("新浪列表中的公告均无法解析")
+    return items

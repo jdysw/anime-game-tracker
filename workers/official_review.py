@@ -1,4 +1,5 @@
 import inspect
+import re
 from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
@@ -7,7 +8,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
-from workers.publishers.event_matching import possible_duplicates
+from workers.publishers.event_matching import game_events, possible_duplicates
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
@@ -30,7 +31,12 @@ def _same_candidate_schedule(event, candidate):
     return all(before is None or after is None or before == after for before, after in fields)
 
 
-def review_official_source(engine, source_key, extractor, reviewer, extract):
+def _version_number(title):
+    match = re.search(r"(?<![\d.])(\d+\.\d+)\s*(?=版本|[「【])", title)
+    return match[1] if match else None
+
+
+def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False):
     with Session(engine) as db:
         source = db.get(Source, source_key)
         revisions = db.scalars(current_revisions().join(Announcement).where(
@@ -60,10 +66,13 @@ def review_official_source(engine, source_key, extractor, reviewer, extract):
             reviewed_indices = set(db.scalars(
                 select(EventProposalReview.candidate_index).filter_by(batch_id=batch_id),
             ))
+            extractors = [extractor]
+            if source_key == "re1999-cn-weibo":
+                extractors.append("manual-official-weibo")
             prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
                 AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
             ).where(
-                EventProposalBatch.extractor == extractor,
+                EventProposalBatch.extractor.in_(extractors),
                 AnnouncementRevision.announcement_id == revision.announcement_id,
                 EventProposalReview.status == "approved",
                 EventProposalReview.linked_event_revision_id.is_(None),
@@ -74,16 +83,31 @@ def review_official_source(engine, source_key, extractor, reviewer, extract):
             if not candidate.get("start"):
                 result["needs_review"] += 1
                 continue
-            request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官网北京时间证据"}
+            request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官方公告的北京时间"}
             if len(candidates) == 1 and prior:
                 request_kwargs["event_id"] = prior
             elif source is not None:
                 start = candidate["start"]
+                version = (
+                    _version_number(candidate["title"])
+                    if match_version_number and candidate["kind"] == "version" else None
+                )
                 with Session(engine) as db:
                     matches = possible_duplicates(
                         db, source, candidate["kind"], date.fromisoformat(start["day"]), start.get("clock"),
                     )
-                if matches:
+                    same_version = [
+                        event for event in db.scalars(game_events(source).where(Event.kind == "version"))
+                        if event.announcement_id != revision.announcement_id
+                        and _version_number(event.title) == version
+                    ] if version else []
+                if same_version:
+                    if len(same_version) != 1 or not _same_candidate_schedule(same_version[0], candidate):
+                        result["needs_review"] += 1
+                        continue
+                    request_kwargs["link_event_id"] = same_version[0].id
+                    request_kwargs["reason"] = "已核对版本号和日期，关联同一版本的官方公告"
+                elif matches:
                     same_title = next((
                         item for item in matches
                         if item.announcement_id != revision.announcement_id

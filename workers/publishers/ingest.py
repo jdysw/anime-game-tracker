@@ -14,6 +14,7 @@ from workers.collectors.genshin import read_genshin_news
 from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
 from workers.collectors.nte import read_nte_news
 from workers.collectors.re1999 import read_re1999_news
+from workers.collectors.re1999_weibo import read_re1999_weibo
 from workers.collectors.rss import read_feed
 from workers.collectors.wuwa import read_wuwa_news
 from workers.processors.extract import extract_candidates
@@ -23,17 +24,18 @@ from workers.publishers.event_history import record
 def ingest(engine, location, *, source_key, source_name, game, source_url,
            publish_structured=False, collector="rss"):
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-    if collector in ("arknights", "endfield", "genshin", "wuwa", "re1999", "nte") or collector in MIHOYO_SOURCES:
+    readers = {
+        "arknights": read_arknights_news,
+        "endfield": read_endfield_news,
+        "genshin": read_genshin_news,
+        "wuwa": read_wuwa_news,
+        "re1999": read_re1999_news,
+        "re1999_weibo": read_re1999_weibo,
+        "nte": read_nte_news,
+    }
+    if collector in readers or collector in MIHOYO_SOURCES:
         if publish_structured:
             raise ValueError("真实公告应先归档")
-        readers = {
-            "arknights": read_arknights_news,
-            "endfield": read_endfield_news,
-            "genshin": read_genshin_news,
-            "wuwa": read_wuwa_news,
-            "re1999": read_re1999_news,
-            "nte": read_nte_news,
-        }
         items = asyncio.run(readers[collector]() if collector in readers else read_mihoyo_news(collector))
     elif collector == "rss":
         items = read_feed(location)

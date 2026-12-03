@@ -9,6 +9,7 @@ from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
+from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 
 
@@ -26,6 +27,8 @@ def main():
                           help="归档鸣潮国服官网公告")
     official.add_argument("--re1999", dest="official", action="store_const", const="re1999",
                           help="归档重返未来：1999国服官网公告")
+    official.add_argument("--re1999-weibo", dest="official", action="store_const", const="re1999_weibo",
+                          help="归档重返未来：1999官方微博")
     official.add_argument("--nte", dest="official", action="store_const", const="nte",
                           help="归档异环国服官网公告")
     for key, source in MIHOYO_SOURCES.items():
@@ -47,7 +50,8 @@ def main():
             parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,
-            "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "nte": NTE_SOURCE, **MIHOYO_SOURCES,
+            "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
+            "nte": NTE_SOURCE, **MIHOYO_SOURCES,
         }
         args.update(sources[official])
     elif not location or not all(args[key] for key in source_fields):

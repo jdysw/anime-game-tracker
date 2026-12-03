@@ -1,6 +1,15 @@
-from workers.cn_games_review import cn_official_candidates
+from datetime import date
+from hashlib import sha256
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from apps.api.db import Base
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, Source
+from workers.cn_games_review import cn_official_candidates, re1999_weibo_candidates, run_cn_game_review
 from workers.collectors.nte import parse_nte_article, parse_nte_index
 from workers.collectors.re1999 import parse_re1999_payload
+from workers.collectors.re1999_weibo import parse_weibo_article
 from workers.collectors.wuwa import parse_wuwa_article
 from workers.tasks import scheduled_collections
 
@@ -54,3 +63,62 @@ def test_cn_games_auto_review_rules_and_schedule():
 
     sched = scheduled_collections(0, 0, 0, 0, 0, 1800, 1800, 1800)
     assert set(sched) == {"wuwa-cn-archive", "re1999-cn-archive", "nte-cn-archive"}
+
+
+def test_re1999_weibo_release_and_website_maintenance_link_to_one_version():
+    url = "https://www.sina.cn/news/detail/5372009774582623.html"
+    weibo = parse_weibo_article(
+        url,
+        '<div class="user-meta"><span class="pub-time">26-12-03 12:00</span>'
+        '微博认证：重返未来：1999官方微博</div>'
+        '<article class="article-content"><p>#重返未来4.2新主线# '
+        '《重返未来：1999》4.2版本「荒野或仙境」将于12月10日正式开启！</p></article>',
+    )
+    assert weibo.external_id == sha256(url.encode()).hexdigest()
+    assert weibo.title.startswith("《重返未来：1999》")
+    assert not re1999_weibo_candidates(
+        "4.2版本「荒野或仙境」即将登场",
+        "2026-12-02 12:00\n4.2版本「荒野或仙境」PV将于12月3日12:00发布。",
+    )
+    schedule = scheduled_collections(0, re1999_weibo_interval=60)
+    assert schedule["re1999-cn-weibo-archive"]["kwargs"]["collector"] == "re1999_weibo"
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db, db.begin():
+        for key, title, body, evidence_url in (
+            ("re1999-cn-weibo", weibo.title, weibo.body, weibo.url),
+            ("re1999-cn", "4.2「荒野或仙境」版本更新维护公告", "2026/12/10 06:00 - 10:00",
+             "https://re.bluepoch.com/home/detail.html#newsId?106"),
+        ):
+            db.add(Source(key=key, name=key, game="重返未来：1999", region="CN", url=evidence_url))
+            announcement = Announcement(source_key=key, external_id="1", observed_at="2026-12-03T12:00:00")
+            db.add(announcement)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=announcement.id, digest=key, title=title, body=body,
+                url=evidence_url, observed_at=announcement.observed_at, content_kind="official_article",
+            ))
+    assert run_cn_game_review(engine, "re1999_weibo") == {"published": 1, "needs_review": 0}
+    assert run_cn_game_review(engine, "re1999") == {"published": 1, "needs_review": 0}
+    with Session(engine) as db:
+        event, = db.scalars(select(Event)).all()
+        assert event.starts_on == date(2026, 12, 10)
+        assert event.starts_at is None
+        reviews = db.scalars(select(EventProposalReview).order_by(EventProposalReview.id)).all()
+        assert [review.event_id for review in reviews] == [event.id, event.id]
+        assert reviews[1].linked_event_revision_id is not None
+
+
+def test_re1999_weibo_uses_activity_section_and_resolves_named_stages_across_years():
+    title = "「荒野或仙境」签到活动即将开启！"
+    parts = re1999_weibo_candidates(
+        title,
+        "2026-12-03 12:00\n" + title + "\n"
+        "▶▶活动时间◀◀\n【荒野或仙境·上篇】12/10 10:00 - 12/31 4:59\n"
+        "【荒野或仙境·下篇】12/31 5:00 - 1/21 4:59\n"
+        "▶▶另一个安排◀◀\n1/28 5:00 - 1/29 4:59",
+    )
+    assert [(part["start"]["day"], part["end"]["day"]) for part in parts] == [
+        ("2026-12-10", "2026-12-31"), ("2026-12-31", "2027-01-21"),
+    ]

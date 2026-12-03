@@ -5,7 +5,7 @@ from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 
 FULL_DT = r"(\d{4})[/-年](\d{1,2})[/-月](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
-SHORT_DT = r"(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：]([0-5]\d)"
+SHORT_DT = r"(\d{1,2})[月/](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
 CLOCK_ONLY = r"(\d{1,2})[:：]([0-5]\d)"
 ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 
@@ -14,6 +14,11 @@ SHORT_RANGE = re.compile(rf"{SHORT_DT}{ZONE}\s*(?:~|～|-|—|至)\s*(?:{SHORT_D
 REL_RANGE = re.compile(rf"(?:(\d+\.\d+)\s*)?版本更新后\s*(?:~|～|-|—|至)\s*{FULL_DT}{ZONE}")
 PUB_DATE = re.compile(r"(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})日?")
 CANCEL = re.compile(r"延期至|时间调整为|取消(?:本次|该)活动")
+WEIBO_RELEASE = re.compile(
+    r"(?P<title>\d+\.\d+\s*版本\s*[「【][^」】\n]+[」】])\s*(?:将于|于)\s*"
+    r"(?:(?P<year>20\d{2})年)?(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
+    r"(?:\s*(?P<hour>\d{1,2})[:：](?P<minute>[0-5]\d))?\s*(?:正式开启|正式上线|正式开幕)"
+)
 
 
 def _pad_clock(hour: str, minute: str) -> str:
@@ -65,8 +70,8 @@ def _classify(title: str) -> str | None:
     return None
 
 
-def cn_official_candidates(title: str, body: str, versions=()):
-    kind = _classify(title)
+def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=None, kind=None):
+    kind = kind or _classify(title)
     if kind is None:
         return []
     entry = {
@@ -76,7 +81,7 @@ def cn_official_candidates(title: str, body: str, versions=()):
     if CANCEL.search(body):
         return [entry]
 
-    lines = body.splitlines()
+    lines = (body if schedule_text is None else schedule_text).splitlines()
     # 1. Prefer explicit full-year ranges
     full_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := FULL_RANGE.search(line))))
     if len(full_matches) == 1:
@@ -172,10 +177,56 @@ def cn_official_candidates(title: str, body: str, versions=()):
 GAME_REVIEW_CONFIG = {
     "wuwa": ("wuwa-cn", "wuwa-official-v1", "自动审核 · 鸣潮"),
     "re1999": ("re1999-cn", "re1999-official-v1", "自动审核 · 重返未来：1999"),
+    "re1999_weibo": ("re1999-cn-weibo", "re1999-weibo-v1", "自动审核 · 重返未来：1999官方微博"),
     "nte": ("nte-cn", "nte-official-v1", "自动审核 · 异环"),
 }
 
 
+def re1999_weibo_candidates(title: str, body: str):
+    match = WEIBO_RELEASE.search(body)
+    if match:
+        version_title = match["title"]
+        entry = {
+            "kind": "version", "title": version_title, "title_quote": version_title,
+            "start": None, "end": None,
+        }
+        ref = _pub_reference(body)
+        if CANCEL.search(body) or (not match["year"] and ref is None):
+            return [entry]
+        try:
+            month, day = int(match["month"]), int(match["day"])
+            starts_on = date(int(match["year"]), month, day) if match["year"] else _infer_date(month, day, ref)
+            entry["start"] = {
+                "day": starts_on, "clock": _pad_clock(match["hour"], match["minute"]) if match["hour"] else None,
+                "quote": match[0], "year_inferred": match["year"] is None,
+            }
+            return ground_proposals(Proposals.model_validate({"events": [entry]}), body, title)
+        except ValueError:
+            return [{**entry, "start": None}]
+    if "活动" in title and "▶▶活动时间◀◀" in body and len(title) <= 200:
+        section = body.split("▶▶活动时间◀◀", 1)[1].split("▶▶", 1)[0].strip()
+        named = [re.fullmatch(r"(【[^】]+】)\s*(.+)", line) for line in section.splitlines()]
+        if len(named) > 1 and all(named) and not CANCEL.search(body):
+            entries = []
+            for part in named:
+                heading, schedule = part.groups()
+                candidate, = cn_official_candidates(heading, body, schedule_text=schedule, kind="activity")
+                if not candidate["start"]:
+                    break
+                if "签到" in title:
+                    candidate["title"] += "签到活动"
+                entries.append(candidate)
+            if len(entries) == len(named) and len({item["title"] for item in entries}) == len(entries):
+                return entries
+            return cn_official_candidates(title, body, schedule_text="", kind="activity")
+        return cn_official_candidates(title, body, schedule_text=section, kind="activity")
+    return []
+
+
 def run_cn_game_review(engine, game_key: str):
     source_key, extractor, reviewer = GAME_REVIEW_CONFIG[game_key]
-    return review_official_source(engine, source_key, extractor, reviewer, cn_official_candidates)
+    extract = re1999_weibo_candidates if game_key == "re1999_weibo" else cn_official_candidates
+    return review_official_source(
+        engine, source_key, extractor, reviewer, extract,
+        match_version_number=game_key in {"re1999", "re1999_weibo"},
+    )
