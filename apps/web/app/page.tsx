@@ -9,9 +9,9 @@ export default function Page() {
   const shanghaiTime = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(now);
-  const dateLabel = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", month: "long", day: "numeric",
-  }).format(now);
+  const shanghaiYear = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric" }).format(now);
+  const shanghaiMonth = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "short" }).format(now);
+  const shanghaiDateNum = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", day: "numeric" }).format(now);
   const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", weekday: "long" }).format(now);
   return <div className="public-calendar">
     <header className="site-bar">
@@ -28,14 +28,23 @@ export default function Page() {
     </header>
     <main className="site-width site-main">
       <header className="calendar-intro">
-        <div>
-          <h1>国服二游日历<span aria-hidden="true">.</span></h1>
-          <p>查看开服、版本更新与限时活动。</p>
+        <div className="calendar-intro-copy">
+          <div className="calendar-intro-title">
+            <h1>国服二游日历</h1>
+            <span className="calendar-intro-badge">实时同步</span>
+          </div>
+          <p>一站式追踪新游开服、版本更新、前瞻直播与限时活动。</p>
         </div>
-        <div className="today-date">
-          <span>{weekday} · 北京时间</span>
-          <time dateTime={shanghaiDay}>{dateLabel}</time>
-        </div>
+        <time className="today-date" dateTime={shanghaiDay} aria-label={`今天是 ${shanghaiYear}${shanghaiMonth}${shanghaiDateNum}日 ${weekday}`}>
+          <span className="today-cal-leaf" aria-hidden="true">
+            <span className="today-cal-month">{shanghaiMonth}</span>
+            <span className="today-cal-day">{shanghaiDateNum}</span>
+          </span>
+          <span className="today-cal-meta">
+            <strong>{weekday}</strong>
+            <span>{shanghaiYear} · 北京时间</span>
+          </span>
+        </time>
       </header>
       <Calendar initialDate={shanghaiDay} initialTime={shanghaiTime} />
     </main>
