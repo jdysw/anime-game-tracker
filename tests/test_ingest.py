@@ -26,7 +26,7 @@ def test_revision_flows_through_public_api(tmp_path, monkeypatch):
         return ingest(engine, str(FIXTURES / name), **SOURCE, publish_structured=publish)
 
     with TestClient(main.app) as client:
-        dates = {"start": "2026-12-01", "end": "2027-01-01"}
+        dates = {"start": "2026-12-01", "end": "2027-01-01", "hide_other_activities": "false"}
         assert collect("announcement.xml", publish=False) == {
             "announcements": 1, "events": 0, "rejected": 0,
         }
@@ -48,7 +48,9 @@ def test_revision_flows_through_public_api(tmp_path, monkeypatch):
         assert history[0]["evidence"]["id"] != history[1]["evidence"]["id"]
         assert history[0]["evidence"]["url"] == "https://example.com/demo/announcement"
         assert "2026-12-17" in history[1]["evidence"]["excerpt"]
-        assert client.get("/events", params={"start": "2027-01-03", "end": "2027-01-04"}).json()[0]["kind"] == "activity"
+        assert client.get("/events", params={
+            "start": "2027-01-03", "end": "2027-01-04", "hide_other_activities": "false",
+        }).json()[0]["kind"] == "activity"
 
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(Announcement)) == 1

@@ -1,16 +1,29 @@
 import re
 
-ITEMS = ("时装", "新装", "衣装", "服饰", "礼包", "组合包", "家具")
-OFFER_ACTIONS = ("上架", "复刻", "售卖", "贩售", "开售", "购买", "限时获取", "限时领取", "限时兑换", "限时免费")
-QUOTED_NAMES = re.compile(r"「[^」]+」|【[^】]+】|〖[^〗]+〗|《[^》]+》")
+BANNER_TERMS = re.compile(r"卡池|寻访|祈愿|活动跃迁|限时频段|独家频段|调频|唤取|卡牌召唤")
+BANNER_NAMES = {
+    "重返未来：1999": re.compile(r"角色征集|活动征集|轮换征集|限时征集|常驻征集"),
+    "异环": re.compile(r"限定棋盘|弧盘研募|角色研募"),
+}
+NOT_A_BANNER = re.compile(
+    r"预抽卡|创作征集|(?:乐评|作品|意见|攻略|同人|视频)征集|征集(?:测试|问卷)|"
+    r"(?:签到|招募|攻略|福利|统计|记录|问卷|商店|礼包|时装|家具)"
+)
+EXPLICIT_BANNER_TIME = re.compile(r"(?:寻访|祈愿|跃迁|调频|唤取|征集)\s*(?:开放)?时间")
 
 
-def visible_on_calendar(game: str, kind: str, title: str) -> bool:
-    if game != "明日方舟" or kind != "activity":
-        return True
-    label = QUOTED_NAMES.sub("", title)
-    if "SideStory" in label or "活动关卡" in label:
-        return True
-    is_merchandise = any(item in label for item in ITEMS)
-    is_offer = any(action in label for action in OFFER_ACTIONS)
-    return not ("主题家具" in label or (is_merchandise and is_offer))
+def activity_type(game: str, title: str, excerpt: str = "") -> str:
+    if NOT_A_BANNER.search(title):
+        return "other"
+    game_terms = BANNER_NAMES.get(game)
+    if BANNER_TERMS.search(title) or (game_terms and game_terms.search(title)):
+        return "banner"
+    if EXPLICIT_BANNER_TIME.search(excerpt):
+        return "banner"
+    return "other"
+
+
+def visible_on_calendar(
+    game: str, kind: str, title: str, excerpt: str = "", *, hide_other_activities: bool = True,
+) -> bool:
+    return not hide_other_activities or kind != "activity" or activity_type(game, title, excerpt) == "banner"

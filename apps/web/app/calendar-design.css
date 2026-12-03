@@ -37,6 +37,8 @@
 .calendar-filter-heading h2 { font-size: 17px; margin: 0; }
 .filter-reset { color: var(--green); background: transparent; padding: 2px 0; border: 0; font-size: .79rem; text-decoration: underline; }
 .filter-fields { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, auto) minmax(105px, 140px); align-items: end; gap: 12px 20px; }
+.filter-activity-visibility { display: flex; align-items: center; gap: 7px; width: fit-content; margin-top: 10px; font-size: .79rem; cursor: pointer; }
+.filter-activity-visibility input { margin: 0; width: 15px; height: 15px; accent-color: var(--green); }
 .filter-field { min-width: 0; border: 0; margin: 0; padding: 0; }
 .filter-field > span, .filter-field legend { display: block; padding: 0; margin: 0 0 5px; font-size: .76rem; color: var(--muted); }
 .filter-field input, .filter-field select {

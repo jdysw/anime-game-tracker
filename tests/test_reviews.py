@@ -99,7 +99,8 @@ def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monk
     engine = make_engine()
     monkeypatch.setattr(main, "engine", engine)
     review = ReviewRequest(status="approved", reviewer="tester", kind="activity")
-    month = {"start": "2026-12-01", "end": "2027-01-01"}
+    show_all = {"hide_other_activities": "false"}
+    month = {"start": "2026-12-01", "end": "2027-01-01", **show_all}
 
     try:
         primary = store_batch(engine, "17")
@@ -124,19 +125,19 @@ def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monk
         with TestClient(main.app) as client:
             row, = client.get("/events", params=month).json()
             assert row["id"] == event_id
-            history = client.get(f"/events/{event_id}/history").json()
+            history = client.get(f"/events/{event_id}/history", params=show_all).json()
             source, = history[0]["related_sources"]
             assert source["title"] == "另一篇公告"
             assert "12月17日" in source["excerpt"]
 
             support2 = store_batch(engine, "17", source_key="support", title="另一篇公告的新版本")
             review_candidate(engine, support2, 1, link)
-            history = client.get(f"/events/{event_id}/history").json()
+            history = client.get(f"/events/{event_id}/history", params=show_all).json()
             assert [entry["title"] for entry in history[0]["related_sources"]] == ["另一篇公告的新版本"]
 
             revised = store_batch(engine, "18")
             review_candidate(engine, revised, 1, review.model_copy(update={"event_id": event_id}))
-            history = client.get(f"/events/{event_id}/history").json()
+            history = client.get(f"/events/{event_id}/history", params=show_all).json()
             assert [row["starts_on"] for row in history] == ["2026-12-18", "2026-12-17"]
             assert history[0]["related_sources"] == []
             assert history[1]["related_sources"][0]["title"] == "另一篇公告的新版本"

@@ -11,7 +11,7 @@ from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 
 
-def test_arknights_offers_stay_out_of_public_calendar_and_version_details(monkeypatch):
+def test_focus_is_default_in_calendar_and_details_and_can_be_disabled(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     monkeypatch.setattr(main, "engine", engine)
@@ -41,18 +41,30 @@ def test_arknights_offers_stay_out_of_public_calendar_and_version_details(monkey
                          starts_on=date(2026, 12, 2), active=True))
     with TestClient(main.app) as client:
         params = {"start": "2026-12-02", "end": "2026-12-03", "kind": "activity"}
-        assert [item["id"] for item in client.get("/events", params=params).json()] == [2, 3, 4]
-        assert [item["id"] for item in client.get("/events/1/relations").json()["activities"]] == [2, 3, 4]
+        assert [item["id"] for item in client.get("/events", params=params).json()] == [4]
+        assert [item["id"] for item in client.get("/events/1/relations").json()["activities"]] == [4]
+        show_all = {"hide_other_activities": "false"}
+        assert [item["id"] for item in client.get("/events", params={**params, **show_all}).json()] == list(range(2, 9))
+        assert [item["id"] for item in client.get("/events/1/relations", params=show_all).json()["activities"]] == list(range(2, 9))
         assert client.get("/events/8/relations").status_code == 404
         assert client.get("/events/8/history").status_code == 404
+        assert client.get("/events/8/relations", params=show_all).status_code == 200
+        assert client.get("/events/8/history", params=show_all).status_code == 200
     with Session(engine) as db:
         assert db.get(Event, 8).active
     engine.dispose()
 
 
-def test_visibility_is_limited_to_base_arknights_merchandise():
-    assert visible_on_calendar("明日方舟", "activity", "SideStory「雪山降临1101」复刻即将开启")
-    assert visible_on_calendar("明日方舟", "activity", "「家具店奇遇」限时活动开启")
-    assert not visible_on_calendar("明日方舟", "activity", "[活动预告]复刻时装限时上架")
-    assert visible_on_calendar("明日方舟：终末地", "activity", "礼包限时上架")
+def test_focus_recognizes_banner_terms_across_games():
+    for game, title in (
+        ("明日方舟：终末地", "特许寻访说明"), ("原神", "角色活动祈愿"),
+        ("崩坏：星穹铁道", "4.7版本活动跃迁"), ("绝区零", "3.4版本限时频段"),
+        ("鸣潮", "角色活动唤取"), ("重返未来：1999", "轮换征集现已开启"),
+        ("异环", "「离线的算式」限定棋盘"), ("异环", "「追猎特刊」弧盘研募计划"),
+    ):
+        assert visible_on_calendar(game, "activity", title)
+    assert not visible_on_calendar("重返未来：1999", "activity", "乐评征集活动")
+    assert not visible_on_calendar("绝区零", "activity", "调频签到领福利")
+    assert not visible_on_calendar("白银之城", "activity", "公测预抽卡活动")
     assert visible_on_calendar("明日方舟", "version", "礼包上架资源更新维护公告")
+    assert visible_on_calendar("白银之城", "launch", "白银之城公测开服")

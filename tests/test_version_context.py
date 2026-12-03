@@ -56,14 +56,15 @@ def test_version_projection_links_activities_and_keeps_duplicate_announcement_ev
                          kind=kind, title=title, starts_on=date(2026, 11, day), active=True,
                          evidence_excerpt=excerpt))
     with TestClient(main.app) as client:
-        rows = client.get("/events", params={"start": "2026-11-11", "end": "2026-11-30"}).json()
+        show_all = {"hide_other_activities": "false"}
+        rows = client.get("/events", params={"start": "2026-11-11", "end": "2026-11-30", **show_all}).json()
         assert {row["id"] for row in rows} == {1, 3, 4, 5, 6}
         by_id = {row["id"]: row for row in rows}
         assert by_id[3]["version"]["id"] == 1
         assert by_id[4]["version"] is None and by_id[6]["version"] is None
         assert by_id[5]["version"]["id"] == 1 and by_id[5]["version_phase"] == "下半"
-        relations = client.get("/events/1/relations").json()
+        relations = client.get("/events/1/relations", params=show_all).json()
         assert [item["id"] for item in relations["activities"]] == [3]
         assert [item["id"] for item in relations["phases"]] == [5]
         assert [item["url"] for item in relations["sources"]] == ["https://example.test/2"]
-        assert client.get("/events/3/relations").json()["version"]["id"] == 1
+        assert client.get("/events/3/relations", params=show_all).json()["version"]["id"] == 1

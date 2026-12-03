@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
-from apps.api.calendar_visibility import visible_on_calendar
+from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 from apps.api.version_context import LOOKBACK, VersionContext
@@ -65,9 +65,10 @@ def active_schedules():
     )
 
 
-def is_public(row):
+def is_public(row, hide_other_activities):
     event, source, _, _ = row
-    return visible_on_calendar(source.game, event.kind, event.title)
+    return visible_on_calendar(source.game, event.kind, event.title, event.evidence_excerpt or "",
+                               hide_other_activities=hide_other_activities)
 
 
 def version_info(row):
@@ -84,12 +85,15 @@ def schedule(row, context):
         "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,
+        "activity_type": activity_type(source.game, event.title, event.evidence_excerpt or "")
+        if event.kind == "activity" else None,
         **event_fields(event),
     }
 
 
 @app.get("/events")
-def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None):
+def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None,
+           hide_other_activities: bool = True):
     if start >= end or (end - start).days > 100:
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
     query = active_schedules().where(
@@ -98,7 +102,10 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
     if kind:
         query = query.where(Event.kind == kind)
     with Session(engine) as db:
-        rows = [row for row in db.execute(query.order_by(Event.starts_on, Event.id)) if is_public(row)]
+        rows = [
+            row for row in db.execute(query.order_by(Event.starts_on, Event.id))
+            if is_public(row, hide_other_activities)
+        ]
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)
@@ -112,10 +119,10 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
 
 
 @app.get("/events/{event_id}/relations")
-def event_relations(event_id: int):
+def event_relations(event_id: int, hide_other_activities: bool = True):
     with Session(engine) as db:
         row = db.execute(active_schedules().where(Event.id == event_id)).first()
-        if row is None or not is_public(row):
+        if row is None or not is_public(row, hide_other_activities):
             raise HTTPException(404, "事件不存在")
         event, source, _, _ = row
         query = active_schedules().where(Source.game == source.game)
@@ -139,7 +146,7 @@ def event_relations(event_id: int):
         return {
             "version": schedule(parent, context) if parent else None,
             "activities": [schedule(activity, context) for activity in activities
-                           if is_public(activity) and (match := context.for_activity(activity))
+                           if is_public(activity, hide_other_activities) and (match := context.for_activity(activity))
                            and match[0].id == primary.id],
             "phases": [schedule(phase, context) for phase in context.by_game[source.game]
                        if (match := context.for_phase(phase)) and match[0].id == primary.id],
@@ -157,14 +164,15 @@ def games() -> list[str]:
 
 
 @app.get("/events/{event_id}/history")
-def history(event_id: int):
+def history(event_id: int, hide_other_activities: bool = True):
     with Session(engine) as db:
         event = db.get(Event, event_id)
         if event is None:
             raise HTTPException(404, "事件不存在")
         announcement = db.get(Announcement, event.announcement_id)
         source = db.get(Source, announcement.source_key)
-        if not visible_on_calendar(source.game, event.kind, event.title):
+        if not visible_on_calendar(source.game, event.kind, event.title, event.evidence_excerpt or "",
+                                   hide_other_activities=hide_other_activities):
             raise HTTPException(404, "事件不存在")
         query = select(EventRevision, AnnouncementRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,

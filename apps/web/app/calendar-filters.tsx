@@ -5,13 +5,17 @@ export type Kind = keyof typeof labels;
 export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {
   query: string; kinds: Kind[]; games: string[]; timing: Timing; from: string; to: string;
+  hideOtherActivities: boolean;
 };
 type Filterable = {
   kind: Kind; game: string; title: string; starts_on: string; ends_on: string | null;
   starts_at: string | null; ends_at: string | null;
+  activity_type?: "banner" | "other" | null;
 };
 
-export const emptyFilters: Filters = { query: "", kinds: [], games: [], timing: "", from: "", to: "" };
+export const emptyFilters: Filters = {
+  query: "", kinds: [], games: [], timing: "", from: "", to: "", hideOtherActivities: true,
+};
 
 const GAME_META: Record<string, { short: string; tone: string }> = {
   "明日方舟": { short: "方舟", tone: "game-arknights" },
@@ -31,12 +35,13 @@ export function gameBadge(game: string) {
 
 export function filtersActive(filters: Filters) {
   return Boolean(filters.query.trim() || filters.kinds.length || filters.games.length ||
-    filters.timing || filters.from || filters.to);
+    filters.timing || filters.from || filters.to || !filters.hideOtherActivities);
 }
 
 export function matchesSchedule(item: Filterable, filters: Filters, now: string) {
   const end = item.ends_on || item.starts_on;
-  if ((filters.kinds.length && !filters.kinds.includes(item.kind)) ||
+  if ((filters.hideOtherActivities && item.kind === "activity" && item.activity_type === "other") ||
+      (filters.kinds.length && !filters.kinds.includes(item.kind)) ||
       (filters.games.length && !filters.games.includes(item.game)) ||
       (filters.from && end < filters.from) || (filters.to && item.starts_on > filters.to)) return false;
   const searchable = (item.title + " " + item.game).normalize("NFKC").toLowerCase();
@@ -88,6 +93,11 @@ export default function CalendarFilters({ filters, games, onChange }: {
         </select>
       </label>
     </div>
+    <label className="filter-activity-visibility">
+      <input type="checkbox" checked={filters.hideOtherActivities}
+        onChange={event => onChange({ ...filters, hideOtherActivities: event.target.checked })} />
+      隐藏非卡池、版本更新活动
+    </label>
     {games.length > 0 && <fieldset className="filter-field filter-games-row">
       <legend>游戏</legend>
       <div className="filters">
