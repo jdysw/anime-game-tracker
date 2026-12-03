@@ -1,6 +1,8 @@
+import re
 from collections import defaultdict
 from datetime import date
 from typing import Literal
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select
@@ -76,12 +78,30 @@ def version_info(row):
     return {"id": event.id, "title": event.title, "number": version_number(event.title)}
 
 
+ICON_LINE = re.compile(r"^图标：(https://\S+)$", re.MULTILINE)
+ALLOWED_ICON_SUFFIXES = (
+    ".tapimg.com", ".hycdn.cn", ".mihoyo.com", ".kurogame.com", ".bluepoch.com", ".wanmei.com",
+)
+
+
+def extract_icon_url(body: str) -> str | None:
+    match = ICON_LINE.search(body or "")
+    if not match:
+        return None
+    url = match.group(1).strip()
+    host = (urlparse(url).hostname or "").lower()
+    if any(host == suffix.lstrip(".") or host.endswith(suffix) for suffix in ALLOWED_ICON_SUFFIXES):
+        return url
+    return None
+
+
 def schedule(row, context):
     event, source, revision, announcement = row
     parent = (context.for_activity(row) if event.kind == "activity"
               else context.for_phase(row) if event.kind == "version" else None)
     return {
         "id": event.id, "game": source.game, "source": source.name,
+        "icon_url": extract_icon_url(revision.body),
         "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,

@@ -13,6 +13,7 @@ type Schedule = {
   id: number; title: string; kind: Kind; starts_on: string; ends_on: string | null;
   starts_at: string | null; ends_at: string | null;
   game: string; evidence: Evidence; active: boolean;
+  icon_url?: string | null;
   version?: VersionRef | null; version_phase?: string | null;
   activity_type?: "banner" | "other" | null;
 };
@@ -436,8 +437,12 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
                     <button className="timeline-card-main" type="button" onClick={() => void selectEvent(item)}>
                       <span className="timeline-game-icon" aria-hidden="true">
                         {badge.short.slice(0, 2)}
-                        {badge.tone !== "game-other" && <Image src={"/game-icons/" + badge.tone.slice(5) + ".webp"}
-                          width={40} height={40} alt="" unoptimized onError={event => { event.currentTarget.hidden = true; }} />}
+                        {item.icon_url ? <img src={item.icon_url} width={40} height={40} alt="" loading="lazy"
+                          referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> :
+                          badge.tone !== "game-other" && badge.tone !== "game-launch" && <Image
+                            src={"/game-icons/" + badge.tone.slice(5) + ".webp"}
+                            width={40} height={40} alt="" unoptimized
+                            onError={event => { event.currentTarget.hidden = true; }} />}
                       </span>
                       <span className="timeline-card-copy">
                         <span className="timeline-card-meta">

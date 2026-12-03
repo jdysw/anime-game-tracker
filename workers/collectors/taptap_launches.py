@@ -26,9 +26,14 @@ DEDUP_OFFICIAL_TITLES = {"白银之城"}
 
 
 def _deref(nuxt: list, idx, depth: int = 0):
-    if depth > 6 or not isinstance(idx, int) or idx < 0 or idx >= len(nuxt):
+    if depth > 6:
         return idx
-    value = nuxt[idx]
+    if isinstance(idx, int) and 0 <= idx < len(nuxt):
+        value = nuxt[idx]
+    elif isinstance(idx, (list, dict)):
+        value = idx
+    else:
+        return idx
     if isinstance(value, list):
         if len(value) == 2 and value[0] in ("ShallowReactive", "Reactive", "Ref", "ShallowRef"):
             return _deref(nuxt, value[1], depth + 1)
@@ -102,12 +107,23 @@ def parse_taptap_upcoming_html(html_text: str) -> list[CollectedAnnouncement]:
             continue
         seen_keys.add(ext_id)
 
+        icon = app.get("icon") or {}
+        icon_url = ""
+        if isinstance(icon, dict):
+            for field in ("medium_url", "small_url", "url"):
+                val = icon.get(field)
+                if isinstance(val, str) and val.strip().startswith("https://"):
+                    icon_url = val.strip()
+                    break
+
         title = f"《{game_title}》{sub_type}"
         lines = [
             f"游戏：{game_title}",
             f"事件类型：{sub_type}",
             f"开服时间：{time_str}（北京时间）",
         ]
+        if icon_url:
+            lines.append(f"图标：{icon_url}")
         if tags:
             lines.append("标签：" + " / ".join(tags[:6]))
         if description:

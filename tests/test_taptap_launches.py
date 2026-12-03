@@ -1,5 +1,6 @@
 import json
 
+from apps.api.main import extract_icon_url
 from workers.collectors.taptap_launches import parse_taptap_upcoming_html
 from workers.taptap_review import taptap_launch_candidates
 from workers.tasks import scheduled_collections
@@ -11,7 +12,7 @@ def test_taptap_upcoming_parses_anime_and_watchlist_launches():
         9001,
         383874,
         "首发",
-        {"title": 7, "tags": 8},
+        {"title": 7, "tags": 8, "icon": {"medium_url": 20}},
         1799974937,  # 2027-01-15 09:02 Asia/Shanghai
         False,
         "无限大",
@@ -27,6 +28,7 @@ def test_taptap_upcoming_parses_anime_and_watchlist_launches():
         [18],
         {"value": 19},
         "SLG",
+        "https://img-tc.tapimg.com/market/images/ananta.png/_tap_appicon_m.jpg",
     ]
     ld = json.dumps({
         "@type": "Event",
@@ -45,6 +47,7 @@ def test_taptap_upcoming_parses_anime_and_watchlist_launches():
     assert items[0].title == "《无限大》首发"
     assert items[0].external_id == "383874-2027-01-15"
     assert "开服时间：2027-01-15 09:02（北京时间）" in items[0].body
+    assert extract_icon_url(items[0].body) == "https://img-tc.tapimg.com/market/images/ananta.png/_tap_appicon_m.jpg"
 
     cands = taptap_launch_candidates(items[0].title, items[0].body)
     assert len(cands) == 1
