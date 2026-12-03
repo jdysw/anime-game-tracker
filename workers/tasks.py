@@ -18,6 +18,7 @@ from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.genshin_review import run_genshin_review
+from workers.genshin_links import sync_genshin_links as resolve_genshin_links
 from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
 from workers.snapshot_archive import ObjectArchive, archive_pending
@@ -75,6 +76,9 @@ if "endfield-cn-archive" in schedule:
 if "genshin-cn-archive" in schedule:
     schedule["genshin-auto-review"] = {
         "task": "workers.tasks.review_genshin", "schedule": 300, "options": {"expires": 300},
+    }
+    schedule["genshin-link-sync"] = {
+        "task": "workers.tasks.sync_genshin_links", "schedule": 1800, "options": {"expires": 1800},
     }
 for cn_game, source in (("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE), ("nte", NTE_SOURCE)):
     if source["source_key"] + "-archive" in schedule:
@@ -141,6 +145,15 @@ def review_mihoyo(game):
     engine = make_engine()
     try:
         return run_mihoyo_review(engine, game)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def sync_genshin_links():
+    engine = make_engine()
+    try:
+        return resolve_genshin_links(engine)
     finally:
         engine.dispose()
 

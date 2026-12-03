@@ -26,14 +26,15 @@ def ready():
     try:
         with Session(engine) as db:
             db.execute(select(AnnouncementRevision.archive_key).limit(0))
+            db.execute(select(Announcement.official_url).limit(0))
     except SQLAlchemyError:
         raise HTTPException(503, "数据库尚未就绪") from None
     return {"status": "ready"}
 
 
-def evidence(revision, event_key, excerpt):
+def evidence(revision, event_key, excerpt, announcement):
     return {
-        "id": revision.id, "title": revision.title, "url": revision.url,
+        "id": revision.id, "title": revision.title, "url": announcement.public_url(revision.url),
         "observed_at": revision.observed_at,
         "excerpt": excerpt or next(
             (line.strip() for line in revision.body.splitlines()
@@ -55,7 +56,7 @@ def event_fields(item):
 def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None):
     if start >= end or (end - start).days > 100:
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
-    query = select(Event, Source, AnnouncementRevision).join(
+    query = select(Event, Source, AnnouncementRevision, Announcement).join(
         Announcement, Event.announcement_id == Announcement.id,
     ).join(Source, Announcement.source_key == Source.key).join(
         AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id,
@@ -68,8 +69,8 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
     with Session(engine) as db:
         return [
             {"id": event.id, "game": source.game, "source": source.name,
-             "evidence": evidence(revision, event.event_key, event.evidence_excerpt), **event_fields(event)}
-            for event, source, revision in db.execute(query.order_by(Event.starts_on, Event.id))
+             "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement), **event_fields(event)}
+            for event, source, revision, announcement in db.execute(query.order_by(Event.starts_on, Event.id))
         ]
 
 
@@ -79,23 +80,24 @@ def history(event_id: int):
         event = db.get(Event, event_id)
         if event is None:
             raise HTTPException(404, "事件不存在")
+        announcement = db.get(Announcement, event.announcement_id)
         query = select(EventRevision, AnnouncementRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
         ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
         related = defaultdict(dict)
-        sources = select(EventProposalReview, AnnouncementRevision, Source).join(
+        sources = select(EventProposalReview, AnnouncementRevision, Source, Announcement).join(
             AnnouncementRevision, EventProposalReview.announcement_revision_id == AnnouncementRevision.id,
         ).join(Announcement).join(Source).where(
             EventProposalReview.event_id == event_id,
             EventProposalReview.linked_event_revision_id.is_not(None),
         ).order_by(EventProposalReview.id.desc())
-        for review, revision, source in db.execute(sources):
+        for review, revision, source, linked in db.execute(sources):
             related[review.linked_event_revision_id].setdefault(
                 revision.announcement_id,
-                {"source": source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt)},
+                {"source": source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
             )
         return [
-            {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt),
+            {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
              "related_sources": list(related[change.id].values()),
              **event_fields(change)}
             for change, revision in db.execute(query)

@@ -24,6 +24,14 @@ class Announcement(Base):
     source_key: Mapped[str] = mapped_column(ForeignKey("sources.key"))
     external_id: Mapped[str] = mapped_column(String(64))
     observed_at: Mapped[str] = mapped_column(String(32))
+    official_url: Mapped[str | None] = mapped_column(Text)
+
+    def public_url(self, fallback: str) -> str:
+        if self.official_url:
+            return self.official_url
+        if self.source_key == "genshin-cn":
+            return fallback.split("#ann-", 1)[0]
+        return fallback
 
 
 class AnnouncementRevision(Base):

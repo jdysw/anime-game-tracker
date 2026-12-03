@@ -2,6 +2,7 @@ from datetime import date
 from types import SimpleNamespace
 
 from workers.collectors.genshin import normalize_ann_html, parse_genshin_announcements
+from workers.genshin_links import select_official_url
 from workers.genshin_review import genshin_candidates
 from workers.tasks import scheduled_collections
 
@@ -63,3 +64,28 @@ def test_genshin_exact_and_version_anchored_candidates():
     assert anchored["start"]["anchored_event_id"] == 30
     assert anchored["end"]["day"] == "2026-11-24"
     assert "genshin-cn-archive" in scheduled_collections(0, 0, 0, 0, 1800)
+
+
+def test_genshin_official_links_require_matching_title_and_time():
+    title = "「华黍由仪」祈愿：「驹隙隐泉·兹白(岩)」概率UP！"
+    body = "〓祈愿时间〓\n2026/11/24 18:00 ~ 2026/12/15 14:59"
+    headline = "《原神》「华黍由仪」活动祈愿现已开启"
+    entries = [{"iInfoId": 100, "sTitle": headline}, {"iInfoId": 200, "sTitle": headline}]
+    articles = {
+        100: {"iInfoId": 100, "sTitle": headline, "sContent": "", "dtStartTime": "2026-09-24 18:00:00"},
+        200: {"iInfoId": 200, "sTitle": headline, "sContent": "", "dtStartTime": "2026-11-24 18:00:00"},
+    }
+    assert select_official_url(title, body, entries, articles.__getitem__) == "https://ys.mihoyo.com/main/news/detail/200"
+    articles[100]["dtStartTime"] = articles[200]["dtStartTime"]
+    assert select_official_url(title, body, entries, articles.__getitem__) is None
+
+
+def test_genshin_article_can_be_published_before_activity_begins():
+    title = "「厉影定格录」活动：留影挑战"
+    article = {
+        "iInfoId": 300, "sTitle": title, "dtStartTime": "2026-11-25 12:00:00",
+        "sContent": "<p>2026/11/27 10:00 ~ 2026/12/07 03:59</p>",
+    }
+    assert select_official_url(title, "2026/11/27 10:00开始", [article], lambda _: article) == (
+        "https://ys.mihoyo.com/main/news/detail/300"
+    )

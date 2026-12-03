@@ -56,7 +56,7 @@ def batch_details(db, batch_id, *, include_body=False):
         select(EventProposalReview).filter_by(batch_id=batch.id),
     )}
     return {
-        "batch_id": batch.id, "revision_id": revision.id, "source_url": revision.url,
+        "batch_id": batch.id, "revision_id": revision.id, "source_url": announcement.public_url(revision.url),
         "title": revision.title, "source": source.name, "game": source.game,
         "current": current, "model": batch.model, "content_kind": revision.content_kind,
         **({"body": revision.body, "ocr_text": revision.ocr_text} if include_body else {}),
