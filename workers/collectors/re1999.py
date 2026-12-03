@@ -1,4 +1,7 @@
 import html
+import json
+import re
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from bs4 import BeautifulSoup
@@ -6,6 +9,8 @@ from bs4 import BeautifulSoup
 from workers.collectors.items import CollectedAnnouncement
 
 RE1999_API = "https://re.bluepoch.com/activity/official/websites/information/query"
+XIAOMI_RE1999_URL = "https://game.xiaomi.com/game/62346241"
+TZ_SHANGHAI = timezone(timedelta(hours=8))
 RE1999_SOURCE = {
     "collector": "re1999",
     "source_key": "re1999-cn",
@@ -48,11 +53,71 @@ def parse_re1999_payload(payload: dict) -> list[CollectedAnnouncement]:
     return items
 
 
+def _decode_json_str(raw: str) -> str:
+    try:
+        return json.loads(f'"{raw}"')
+    except json.JSONDecodeError:
+        return raw.replace("\\n", "\n")
+
+
+def parse_xiaomi_re1999_html(raw_html: str) -> list[CollectedAnnouncement]:
+    marker = '"official":{"viewpoints":{"infos":['
+    start = raw_html.find(marker)
+    if start < 0:
+        return []
+    raw = raw_html[start:]
+    marks = [m.start() for m in re.finditer(r'\{"viewpointId":"', raw)]
+    items: list[CollectedAnnouncement] = []
+    for idx, pos in enumerate(marks):
+        seg = raw[pos:marks[idx + 1] if idx + 1 < len(marks) else pos + 12000]
+        vid_m = re.search(r'"viewpointId":"([^"]+)"', seg)
+        title_m = re.search(r'"title":"((?:\\.|[^"\\])*)"', seg)
+        if not vid_m or not title_m:
+            continue
+        vid = vid_m.group(1).strip()
+        title = _decode_json_str(title_m.group(1)).strip()
+        if not title or not any(k in title for k in ("征集", "活动", "版本")):
+            continue
+        parts = re.findall(r'"contentType":1,"positionIndex":\d+,"content":"((?:\\.|[^"\\])*)"', seg)
+        if not parts:
+            continue
+        lines = []
+        pub_m = re.search(r'"createTime":(\d{13})', seg)
+        if pub_m:
+            pub_day = datetime.fromtimestamp(int(pub_m.group(1)) / 1000, TZ_SHANGHAI).strftime("%Y-%m-%d")
+            lines.append(f"发布日期：{pub_day}")
+        for part in parts:
+            decoded = _decode_json_str(part).strip()
+            if decoded:
+                lines.append(decoded)
+        body = "\n".join(lines).strip()
+        if not body:
+            continue
+        items.append(CollectedAnnouncement(
+            external_id=f"xiaomi-{vid}",
+            title=title,
+            url=XIAOMI_RE1999_URL,
+            body=body,
+            content_kind="official_article",
+        ))
+    return items
+
+
 async def read_re1999_news() -> list[CollectedAnnouncement]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
         resp = await client.post(
             RE1999_API,
             json={"current": 1, "pageSize": MAX_ITEMS, "gameId": 50001},
         )
         resp.raise_for_status()
-    return parse_re1999_payload(resp.json())
+        items = parse_re1999_payload(resp.json())
+        try:
+            xm_resp = await client.get(
+                XIAOMI_RE1999_URL,
+                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://game.xiaomi.com/"},
+            )
+            if xm_resp.status_code == 200:
+                items.extend(parse_xiaomi_re1999_html(xm_resp.text))
+        except Exception:
+            pass
+    return items

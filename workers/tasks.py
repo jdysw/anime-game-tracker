@@ -17,6 +17,7 @@ from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.collectors.nte import NTE_SOURCE
+from workers.collectors.promilia import PROMILIA_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
@@ -31,6 +32,7 @@ from workers.launch_review import review_launch_source
 from workers.livestream_review import run_bilibili_livestream_review
 from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
+from workers.promilia_review import run_promilia_review
 from workers.review_completion import complete_unreviewed
 from workers.snapshot_archive import ObjectArchive, archive_pending
 from workers.sra_review import run_sra_review
@@ -44,7 +46,7 @@ def scheduled_collections(
     genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
     taptap_launches_interval=0, bilibili_livestreams_interval=0,
-    sra_interval=0, bilibili_dynamics_interval=0,
+    sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0,
 ):
     schedule = {}
     entries = [
@@ -61,6 +63,7 @@ def scheduled_collections(
         (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
         (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
         (NTE_SOURCE, nte_interval),
+        (PROMILIA_SOURCE, promilia_interval),
     ]
     for source in SRA_SOURCES.values():
         entries.append((source, sra_interval))
@@ -97,6 +100,7 @@ schedule = scheduled_collections(
     bilibili_livestreams_interval=int(os.getenv("TRACKER_BILIBILI_LIVESTREAMS_INTERVAL_SECONDS", "1800")),
     sra_interval=int(os.getenv("TRACKER_SRA_INTERVAL_SECONDS", "3600")),
     bilibili_dynamics_interval=int(os.getenv("TRACKER_BILIBILI_DYNAMICS_INTERVAL_SECONDS", "7200")),
+    promilia_interval=int(os.getenv("TRACKER_PROMILIA_INTERVAL_SECONDS", "1800")),
 )
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {
@@ -105,6 +109,10 @@ if "taptap-cn-launches-archive" in schedule:
 if "bilibili-cn-livestreams-archive" in schedule:
     schedule["bilibili-livestreams-auto-review"] = {
         "task": "workers.tasks.review_bilibili_livestreams", "schedule": 300, "options": {"expires": 300},
+    }
+if "promilia-cn-archive" in schedule:
+    schedule["promilia-auto-review"] = {
+        "task": "workers.tasks.review_promilia", "schedule": 300, "options": {"expires": 300},
     }
 if "silverpalace-cn-launch-archive" in schedule:
     schedule["silverpalace-auto-review"] = {
@@ -304,6 +312,15 @@ def archive_snapshots():
     finally:
         engine.dispose()
         storage.client.close()
+
+
+@app.task
+def review_promilia():
+    engine = make_engine()
+    try:
+        return run_promilia_review(engine)
+    finally:
+        engine.dispose()
 
 
 @app.task

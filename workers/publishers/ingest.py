@@ -16,6 +16,7 @@ from workers.collectors.genshin import read_genshin_news
 from workers.collectors.launch_calendar import discover_launches
 from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
 from workers.collectors.nte import read_nte_news
+from workers.collectors.promilia import read_promilia_news
 from workers.collectors.re1999 import read_re1999_news
 from workers.collectors.re1999_weibo import read_re1999_weibo
 from workers.collectors.rss import read_feed
@@ -42,6 +43,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "silverpalace_launch": read_silverpalace_launch,
         "taptap_launches": read_taptap_launches,
         "bilibili_livestreams": read_bilibili_livestreams,
+        "promilia": read_promilia_news,
         "nte": read_nte_news,
     }
     sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}

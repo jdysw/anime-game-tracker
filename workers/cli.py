@@ -11,6 +11,7 @@ from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
 from workers.collectors.nte import NTE_SOURCE
+from workers.collectors.promilia import PROMILIA_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
@@ -41,6 +42,8 @@ def main():
                           help="归档白银之城官方开服公告")
     official.add_argument("--nte", dest="official", action="store_const", const="nte",
                           help="归档异环国服官网公告")
+    official.add_argument("--promilia", dest="official", action="store_const", const="promilia",
+                          help="归档蓝色星原：旅谣国服官网公告")
     official.add_argument("--taptap-launches", dest="official", action="store_const", const="taptap_launches",
                           help="归档 TapTap 国服二游新游开服日历")
     official.add_argument("--bilibili-livestreams", dest="official", action="store_const", const="bilibili_livestreams",
@@ -73,7 +76,7 @@ def main():
             "taptap_launches": TAPTAP_LAUNCH_SOURCE, "bilibili_livestreams": BILIBILI_LIVESTREAM_SOURCE,
             "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
             "launch_discovery": DISCOVERY_SOURCE, "silverpalace_launch": SILVERPALACE_SOURCE,
-            "nte": NTE_SOURCE, **MIHOYO_SOURCES,
+            "nte": NTE_SOURCE, "promilia": PROMILIA_SOURCE, **MIHOYO_SOURCES,
             **{"sra_" + k: v for k, v in SRA_SOURCES.items()},
             **{"bili_dyn_" + k: v for k, v in BILIBILI_DYNAMIC_SOURCES.items()},
         }
