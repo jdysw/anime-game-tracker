@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, EventRevision
+from apps.api.models import Announcement, AnnouncementRevision, EventRevision, Source
 from workers.publishers.ingest import ingest
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -57,3 +57,27 @@ def test_revision_flows_through_public_api(tmp_path, monkeypatch):
         assert "2026-12-18" in revisions[1].body
         assert db.scalar(select(func.count()).select_from(EventRevision)) == 4
     engine.dispose()
+
+
+def test_game_options_include_cn_sources_without_events(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    monkeypatch.setattr(main, "engine", engine)
+
+    try:
+        with Session(engine) as db, db.begin():
+            db.add_all([
+                Source(key=key, name=key, game=game, region=region, url="https://example.com")
+                for key, game, region in (
+                    ("source-first", "鸣潮", "CN"),
+                    ("source-duplicate", "鸣潮", "CN"),
+                    ("source-no-events", "异环", "CN"),
+                    ("foreign-source", "海外样例", "JP"),
+                )
+            ])
+        with TestClient(main.app) as client:
+            assert client.get("/events", params={"start": "2026-12-01", "end": "2027-01-01"}).json() == []
+            assert set(client.get("/games").json()) == {"鸣潮", "异环"}
+    finally:
+        engine.dispose()

@@ -74,6 +74,14 @@ def events(start: date, end: date, kind: Literal["launch", "version", "activity"
         ]
 
 
+@app.get("/games")
+def games() -> list[str]:
+    with Session(engine) as db:
+        return list(db.scalars(
+            select(Source.game).where(Source.region == "CN").distinct().order_by(Source.game),
+        ))
+
+
 @app.get("/events/{event_id}/history")
 def history(event_id: int):
     with Session(engine) as db:

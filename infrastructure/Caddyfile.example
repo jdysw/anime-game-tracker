@@ -1,5 +1,5 @@
 api.example.com {
-	@tracker path /health /ready /events /events/* /admin/*
+	@tracker path /health /ready /games /events /events/* /admin/*
 	handle @tracker {
 		reverse_proxy 127.0.0.1:18080
 	}

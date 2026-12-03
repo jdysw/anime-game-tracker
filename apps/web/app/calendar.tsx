@@ -110,6 +110,20 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
+
+  useEffect(() => {
+    const request = new AbortController();
+    fetch("/backend/games", { signal: request.signal })
+      .then(response => {
+        if (!response.ok) throw new Error();
+        return response.json() as Promise<string[]>;
+      })
+      .then(catalog => {
+        if (!request.signal.aborted) setGames(known => [...new Set([...known, ...catalog])].sort());
+      })
+      .catch(() => { /* Keep options discovered from the visible schedules if the directory is unavailable. */ });
+    return () => request.abort();
+  }, []);
   const hydrated = useRef(false);
   const listFrom = filters.from || (filters.to && filters.to < initialDate ? nextDay(filters.to, -30) : initialDate);
   const listTo = filters.to || nextDay(listFrom, 30);
