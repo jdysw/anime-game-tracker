@@ -96,6 +96,12 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
             continue
         game_name = GAME_NAME_MAP.get(game_id) or (info.get("name") or game_id).strip()
         gacha_list = info.get("gacha") if isinstance(info.get("gacha"), list) else []
+        # Skip empty-role hover sub-entries when a primary entry already covers the same time window.
+        primary_windows_with_roles = {
+            (_fmt_ts(e.get("startTs")), _fmt_ts(e.get("endTs")))
+            for e in gacha_list
+            if isinstance(e, dict) and e.get("source") == "primary" and (e.get("roles") or [])
+        }
         emitted_gacha = False
         for entry in gacha_list:
             if not isinstance(entry, dict):
@@ -103,6 +109,9 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
             start_s = _fmt_ts(entry.get("startTs"))
             end_s = _fmt_ts(entry.get("endTs"))
             if not start_s or not end_s:
+                continue
+            raw_roles_list = entry.get("roles") or []
+            if entry.get("source") == "hover" and not raw_roles_list and (start_s, end_s) in primary_windows_with_roles:
                 continue
             raw_title = (entry.get("title") or info.get("banner") or "限定卡池").strip()
             roles = [

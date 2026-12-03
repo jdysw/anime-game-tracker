@@ -16,7 +16,16 @@ def test_gacha_core_parser_and_reviewer():
                         "roles": ["Exe", "卡厄斯"],
                         "startTs": 1795662000000,
                         "endTs": 1797458340000,
-                    }
+                        "source": "primary",
+                    },
+                    {
+                        "key": "nte:gacha:1",
+                        "title": "限定棋盘",
+                        "roles": [],
+                        "startTs": 1795662000000,
+                        "endTs": 1797458340000,
+                        "source": "hover",
+                    },
                 ],
                 "events": [
                     {
