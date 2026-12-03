@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export const labels = { launch: "开服", version: "版本更新", activity: "限时活动" };
+export const labels = { launch: "开服", version: "版本更新", livestream: "前瞻直播", activity: "限时活动" };
 export type Kind = keyof typeof labels;
 export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {

@@ -225,7 +225,9 @@
 .agenda-meta { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
 .public-calendar .kind-launch { --event-ink: #754416; --event-fill: #faeacd; }
 .public-calendar .kind-version { --event-ink: #4a477d; --event-fill: #ebe8fa; }
+.public-calendar .kind-livestream { --event-ink: #9b2247; --event-fill: #fce4ec; }
 .public-calendar .kind-activity { --event-ink: #235d46; --event-fill: #dcefe1; }
+.timeline-kind-livestream { background: #fce4ec !important; color: #9b2247 !important; font-weight: 700; }
 .agenda-kind { color: var(--event-ink); background: var(--event-fill); border-radius: 4px; padding: 1px 5px; font-size: .68rem; font-weight: 650; white-space: nowrap; }
 .calendar-panel-head { margin-bottom: 15px; }
 .calendar-panel-head h2 { margin: 0; font-size: 18px; letter-spacing: -.03em; }

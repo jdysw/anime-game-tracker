@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import CollectionMonitor from "./collection-monitor";
 import type { CollectionStatus } from "./collection-monitor";
 
-const kinds = { launch: "开服", version: "版本", activity: "活动" };
+const kinds = { launch: "开服", version: "版本", livestream: "前瞻直播", activity: "活动" };
 const states = {
   pending: "自动处理中", withheld: "暂不发布", approved: "已通过", rejected: "已排除", outdated: "公告已更新",
 };

@@ -4,6 +4,7 @@ from uuid import uuid4
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
@@ -40,6 +41,8 @@ def main():
                           help="归档异环国服官网公告")
     official.add_argument("--taptap-launches", dest="official", action="store_const", const="taptap_launches",
                           help="归档 TapTap 国服二游新游开服日历")
+    official.add_argument("--bilibili-livestreams", dest="official", action="store_const", const="bilibili_livestreams",
+                          help="归档 B 站官方号前瞻直播预约")
     for key, source in MIHOYO_SOURCES.items():
         official.add_argument("--" + key, dest="official", action="store_const", const=key,
                               help="归档" + source["source_name"] + "公告")
@@ -59,7 +62,7 @@ def main():
             parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,
-            "taptap_launches": TAPTAP_LAUNCH_SOURCE,
+            "taptap_launches": TAPTAP_LAUNCH_SOURCE, "bilibili_livestreams": BILIBILI_LIVESTREAM_SOURCE,
             "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
             "launch_discovery": DISCOVERY_SOURCE, "silverpalace_launch": SILVERPALACE_SOURCE,
             "nte": NTE_SOURCE, **MIHOYO_SOURCES,

@@ -9,6 +9,7 @@ from workers.cn_games_review import run_cn_game_review
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
 from workers.arknights_auto import run_auto_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
@@ -24,6 +25,7 @@ from workers.extract_cli import extract_uncovered_revisions
 from workers.genshin_review import run_genshin_review
 from workers.genshin_links import sync_genshin_links as resolve_genshin_links
 from workers.launch_review import review_launch_source
+from workers.livestream_review import run_bilibili_livestream_review
 from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
 from workers.review_completion import complete_unreviewed
@@ -37,7 +39,7 @@ def scheduled_collections(
     interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
     genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
-    taptap_launches_interval=0,
+    taptap_launches_interval=0, bilibili_livestreams_interval=0,
 ):
     schedule = {}
     for source, seconds in (
@@ -52,6 +54,7 @@ def scheduled_collections(
         (DISCOVERY_SOURCE, launch_discovery_interval),
         (SILVERPALACE_SOURCE, silverpalace_interval),
         (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
+        (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
         (NTE_SOURCE, nte_interval),
     ):
         if seconds == 0:
@@ -81,10 +84,15 @@ schedule = scheduled_collections(
     launch_discovery_interval=int(os.getenv("TRACKER_LAUNCH_DISCOVERY_INTERVAL_SECONDS", "21600")),
     silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
     taptap_launches_interval=int(os.getenv("TRACKER_TAPTAP_LAUNCHES_INTERVAL_SECONDS", "3600")),
+    bilibili_livestreams_interval=int(os.getenv("TRACKER_BILIBILI_LIVESTREAMS_INTERVAL_SECONDS", "1800")),
 )
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {
         "task": "workers.tasks.review_taptap_launches", "schedule": 300, "options": {"expires": 300},
+    }
+if "bilibili-cn-livestreams-archive" in schedule:
+    schedule["bilibili-livestreams-auto-review"] = {
+        "task": "workers.tasks.review_bilibili_livestreams", "schedule": 300, "options": {"expires": 300},
     }
 if "silverpalace-cn-launch-archive" in schedule:
     schedule["silverpalace-auto-review"] = {
@@ -212,6 +220,15 @@ def review_taptap_launches():
     engine = make_engine()
     try:
         return run_taptap_launch_review(engine)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_bilibili_livestreams():
+    engine = make_engine()
+    try:
+        return run_bilibili_livestream_review(engine)
     finally:
         engine.dispose()
 

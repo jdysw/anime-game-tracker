@@ -97,7 +97,7 @@ def extract_icon_url(body: str) -> str | None:
 
 
 def display_game_name(source, revision) -> str:
-    if source.key == "taptap-cn-launches":
+    if source.key in ("taptap-cn-launches", "bilibili-cn-livestreams"):
         match = GAME_LINE.search(revision.body or "")
         if match:
             return match.group(1).strip()
@@ -121,7 +121,7 @@ def schedule(row, context):
 
 
 @app.get("/events")
-def events(start: date, end: date, kind: Literal["launch", "version", "activity"] | None = None,
+def events(start: date, end: date, kind: Literal["launch", "version", "activity", "livestream"] | None = None,
            hide_other_activities: bool = True):
     if start >= end or (end - start).days > 100:
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
@@ -190,7 +190,7 @@ def games() -> list[str]:
         return list(db.scalars(
             select(Source.game).where(
                 Source.region == "CN",
-                Source.key != "taptap-cn-launches",
+                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams")),
                 Source.game != "",
             ).distinct().order_by(Source.game),
         ))

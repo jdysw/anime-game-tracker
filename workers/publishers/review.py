@@ -13,7 +13,7 @@ from workers.processors.proposals import LocalDateTime, Proposals
 from workers.publishers.event_history import record
 from workers.publishers.event_matching import game_events, possible_duplicates, same_schedule
 
-Kind = Literal["launch", "version", "activity"]
+Kind = Literal["launch", "version", "activity", "livestream"]
 WITHHELD = "withheld"
 
 

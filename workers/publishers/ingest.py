@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors.arknights import read_arknights_news
+from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
 from workers.collectors.endfield import read_endfield_news
 from workers.collectors.genshin import read_genshin_news
 from workers.collectors.launch_calendar import discover_launches
@@ -38,6 +39,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "re1999_weibo": read_re1999_weibo,
         "silverpalace_launch": read_silverpalace_launch,
         "taptap_launches": read_taptap_launches,
+        "bilibili_livestreams": read_bilibili_livestreams,
         "nte": read_nte_news,
     }
     if collector in readers or collector in MIHOYO_SOURCES:

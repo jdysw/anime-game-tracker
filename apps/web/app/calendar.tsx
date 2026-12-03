@@ -157,7 +157,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const validKinds = new Set<Kind>(["launch", "version", "activity"]);
+    const validKinds = new Set<Kind>(["launch", "version", "activity", "livestream"]);
     const validTimings = new Set<Timing>(["", "upcoming", "active", "ended"]);
     const nextView = params.get("view");
     if (nextView === "month" || nextView === "week" || nextView === "list") setView(nextView);
@@ -468,7 +468,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
                       <span className="timeline-card-copy">
                         <span className="timeline-card-meta">
                           <span>{item.game}</span>
-                          <span className={"timeline-kind " + (item.kind === "launch" ? "timeline-kind-launch" : "")}>
+                          <span className={"timeline-kind" + (item.kind === "launch" ? " timeline-kind-launch" : item.kind === "livestream" ? " timeline-kind-livestream" : "")}>
                             {scheduleLabel(item)}
                           </span>
                           {item.kind === "activity" && item.version && <span className="timeline-version" title={item.version.title}>

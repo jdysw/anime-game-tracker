@@ -13,7 +13,7 @@ class LocalDateTime(BaseModel):
     anchored_event_id: int | None = Field(default=None, gt=0)
 
 class Proposal(BaseModel):
-    kind: Literal["launch", "version", "activity"]
+    kind: Literal["launch", "version", "activity", "livestream"]
     title: str = Field(min_length=1, max_length=200)
     title_quote: str = Field(min_length=1, max_length=400)
     start: LocalDateTime | None
