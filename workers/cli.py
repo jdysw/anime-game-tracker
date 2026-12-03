@@ -4,6 +4,7 @@ from uuid import uuid4
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
@@ -13,6 +14,7 @@ from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
+from workers.collectors.sra import SRA_SOURCES
 from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 
@@ -46,6 +48,12 @@ def main():
     for key, source in MIHOYO_SOURCES.items():
         official.add_argument("--" + key, dest="official", action="store_const", const=key,
                               help="归档" + source["source_name"] + "公告")
+    for key, source in SRA_SOURCES.items():
+        official.add_argument("--sra-" + key, dest="official", action="store_const", const="sra_" + key,
+                              help="归档" + source["source_name"])
+    for key, source in BILIBILI_DYNAMIC_SOURCES.items():
+        official.add_argument("--bili-dyn-" + key, dest="official", action="store_const", const="bili_dyn_" + key,
+                              help="归档" + source["source_name"])
     parser.add_argument("--source-key")
     parser.add_argument("--source-name")
     parser.add_argument("--game")
@@ -66,6 +74,8 @@ def main():
             "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
             "launch_discovery": DISCOVERY_SOURCE, "silverpalace_launch": SILVERPALACE_SOURCE,
             "nte": NTE_SOURCE, **MIHOYO_SOURCES,
+            **{"sra_" + k: v for k, v in SRA_SOURCES.items()},
+            **{"bili_dyn_" + k: v for k, v in BILIBILI_DYNAMIC_SOURCES.items()},
         }
         args.update(sources[official])
     elif not location or not all(args[key] for key in source_fields):

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors.arknights import read_arknights_news
+from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES, read_bilibili_dynamics
 from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
 from workers.collectors.endfield import read_endfield_news
 from workers.collectors.genshin import read_genshin_news
@@ -19,6 +20,7 @@ from workers.collectors.re1999 import read_re1999_news
 from workers.collectors.re1999_weibo import read_re1999_weibo
 from workers.collectors.rss import read_feed
 from workers.collectors.silverpalace import read_silverpalace_launch
+from workers.collectors.sra import SRA_SOURCES, read_sra_activities
 from workers.collectors.taptap_launches import read_taptap_launches
 from workers.collectors.wuwa import read_wuwa_news
 from workers.processors.extract import extract_candidates
@@ -42,10 +44,19 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "bilibili_livestreams": read_bilibili_livestreams,
         "nte": read_nte_news,
     }
-    if collector in readers or collector in MIHOYO_SOURCES:
+    sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}
+    bili_dyn_by_collector = {src["collector"]: gkey for gkey, src in BILIBILI_DYNAMIC_SOURCES.items()}
+    if collector in readers or collector in MIHOYO_SOURCES or collector in sra_by_collector or collector in bili_dyn_by_collector:
         if publish_structured:
             raise ValueError("真实公告应先归档")
-        items = asyncio.run(readers[collector]() if collector in readers else read_mihoyo_news(collector))
+        if collector in readers:
+            items = asyncio.run(readers[collector]())
+        elif collector in sra_by_collector:
+            items = asyncio.run(read_sra_activities(sra_by_collector[collector]))
+        elif collector in bili_dyn_by_collector:
+            items = asyncio.run(read_bilibili_dynamics(bili_dyn_by_collector[collector]))
+        else:
+            items = asyncio.run(read_mihoyo_news(collector))
     elif collector == "rss":
         items = read_feed(location)
     else:

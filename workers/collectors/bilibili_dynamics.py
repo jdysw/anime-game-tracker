@@ -1,0 +1,153 @@
+import asyncio
+import hashlib
+import re
+import time
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+from workers.collectors.items import CollectedAnnouncement
+
+BILIBILI_SPI_API = "https://api.bilibili.com/x/frontend/finger/spi"
+BILIBILI_NAV_API = "https://api.bilibili.com/x/web-interface/nav"
+BILIBILI_DYNAMIC_API = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space"
+TZ_SHANGHAI = timezone(timedelta(hours=8))
+
+MIXIN_KEY_ENC_TAB = (
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+)
+
+BILIBILI_DYNAMIC_UIDS: dict[str, int] = {
+    "re1999": 1197454103,
+    "nte": 3546636978489848,
+}
+
+BILIBILI_DYNAMIC_SOURCES: dict[str, dict] = {
+    "re1999": {
+        "collector": "bili_dyn_re1999",
+        "source_key": "re1999-cn-bili",
+        "source_name": "B站官方动态 · 重返未来：1999",
+        "game": "重返未来：1999",
+        "source_url": "https://space.bilibili.com/1197454103/dynamic",
+    },
+    "nte": {
+        "collector": "bili_dyn_nte",
+        "source_key": "nte-cn-bili",
+        "source_name": "B站官方动态 · 异环",
+        "game": "异环",
+        "source_url": "https://space.bilibili.com/3546636978489848/dynamic",
+    },
+}
+
+INCLUDE_RE = re.compile(r"征集|活动|版本|研募|棋盘|概率提升|概率UP|限时|卡池|更新|维护")
+EXCLUDE_RE = re.compile(r"转发抽奖|抽送|周边|壁纸|表情包|音乐会|同人|创作征集|作品征集|攻略征集|封禁公示")
+DATE_HINT_RE = re.compile(r"(?:\d{4}[/-年])?\d{1,2}[月/]\d{1,2}日?")
+HASHTAG_RE = re.compile(r"#[^#\n]+#")
+
+
+def sign_wbi(params: dict, img_key: str, sub_key: str, *, now: int | None = None) -> dict:
+    mixin_key = "".join((img_key + sub_key)[i] for i in MIXIN_KEY_ENC_TAB)[:32]
+    signed = {**params, "wts": int(time.time()) if now is None else now}
+    cleaned = {
+        k: "".join(ch for ch in str(v) if ch not in "!'()*")
+        for k, v in sorted(signed.items())
+    }
+    query = urllib.parse.urlencode(cleaned)
+    cleaned["w_rid"] = hashlib.md5((query + mixin_key).encode()).hexdigest()
+    return cleaned
+
+
+def _extract_title(opus_title: str, text: str) -> str:
+    if opus_title and opus_title.strip():
+        return opus_title.strip()[:120]
+    for line in text.splitlines():
+        cleaned = HASHTAG_RE.sub("", line).strip(" \t|｜·【】")
+        if len(cleaned) >= 4:
+            return cleaned[:120]
+    return text.splitlines()[0].strip()[:120] if text.strip() else ""
+
+
+def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
+    if payload.get("code") != 0:
+        return []
+    raw_items = (payload.get("data") or {}).get("items") or []
+    results: list[CollectedAnnouncement] = []
+    for item in raw_items:
+        if not isinstance(item, dict) or item.get("type") == "DYNAMIC_TYPE_FORWARD":
+            continue
+        dyn_id = str(item.get("id_str") or "").strip()
+        if not dyn_id:
+            continue
+        modules = item.get("modules") or {}
+        author = modules.get("module_author") or {}
+        pub_ts = author.get("pub_ts")
+        mod_dyn = modules.get("module_dynamic") or {}
+        major = mod_dyn.get("major") or {}
+        opus = major.get("opus") or {}
+        opus_title = (opus.get("title") or "").strip()
+        text = ((opus.get("summary") or {}).get("text") or (mod_dyn.get("desc") or {}).get("text") or "").strip()
+        pics = [
+            p.get("url").strip()
+            for p in (opus.get("pics") or [])
+            if isinstance(p, dict) and isinstance(p.get("url"), str) and p.get("url").startswith("https://")
+        ]
+        combined = f"{opus_title}\n{text}".strip()
+        if not combined or not INCLUDE_RE.search(combined) or EXCLUDE_RE.search(combined):
+            continue
+        title = _extract_title(opus_title, text)
+        if not title:
+            continue
+        pub_line = ""
+        if isinstance(pub_ts, int) and pub_ts > 1_700_000_000:
+            pub_day = datetime.fromtimestamp(pub_ts, TZ_SHANGHAI).strftime("%Y-%m-%d")
+            pub_line = f"发布日期：{pub_day}"
+        has_date_in_text = bool(DATE_HINT_RE.search(text))
+        body_parts = [part for part in (pub_line, text) if part]
+        content_kind = "official_article"
+        if pics and not has_date_in_text:
+            body_parts.extend(pics[:3])
+            content_kind = "official_media"
+        results.append(CollectedAnnouncement(
+            external_id=f"bili-dyn-{dyn_id}",
+            title=title,
+            url=f"https://t.bilibili.com/{dyn_id}",
+            body="\n".join(body_parts),
+            content_kind=content_kind,
+        ))
+    return results
+
+
+async def read_bilibili_dynamics(game_key: str) -> list[CollectedAnnouncement]:
+    uid = BILIBILI_DYNAMIC_UIDS[game_key]
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Referer": f"https://space.bilibili.com/{uid}/dynamic",
+    }
+    transport = httpx.AsyncHTTPTransport(retries=2)
+    async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport, follow_redirects=True) as client:
+        spi_resp = await client.get(BILIBILI_SPI_API)
+        spi_resp.raise_for_status()
+        spi = (spi_resp.json().get("data") or {})
+        if spi.get("b_3"):
+            client.cookies.set("buvid3", spi["b_3"], domain=".bilibili.com")
+        if spi.get("b_4"):
+            client.cookies.set("buvid4", spi["b_4"], domain=".bilibili.com")
+        await asyncio.sleep(0.3)
+        nav_resp = await client.get(BILIBILI_NAV_API)
+        nav_resp.raise_for_status()
+        wbi = (nav_resp.json().get("data") or {}).get("wbi_img") or {}
+        img_url = wbi.get("img_url") or ""
+        sub_url = wbi.get("sub_url") or ""
+        if not img_url or not sub_url:
+            return []
+        img_key = img_url.rsplit("/", 1)[-1].split(".")[0]
+        sub_key = sub_url.rsplit("/", 1)[-1].split(".")[0]
+        params = sign_wbi({"host_mid": uid, "features": "itemOpusStyle"}, img_key, sub_key)
+        await asyncio.sleep(0.3)
+        feed_resp = await client.get(BILIBILI_DYNAMIC_API, params=params)
+        feed_resp.raise_for_status()
+        return parse_bilibili_dynamics(feed_resp.json())

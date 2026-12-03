@@ -8,7 +8,9 @@ from apps.api.db import make_engine
 from workers.cn_games_review import run_cn_game_review
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
 from workers.arknights_auto import run_auto_review
+from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
+from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
@@ -18,6 +20,7 @@ from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
+from workers.collectors.sra import SRA_SOURCES
 from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
@@ -30,6 +33,7 @@ from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
 from workers.review_completion import complete_unreviewed
 from workers.snapshot_archive import ObjectArchive, archive_pending
+from workers.sra_review import run_sra_review
 from workers.taptap_review import run_taptap_launch_review
 
 MAX_RETRIES = 3
@@ -40,9 +44,10 @@ def scheduled_collections(
     genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
     taptap_launches_interval=0, bilibili_livestreams_interval=0,
+    sra_interval=0, bilibili_dynamics_interval=0,
 ):
     schedule = {}
-    for source, seconds in (
+    entries = [
         (ARKNIGHTS_SOURCE, interval),
         (ENDFIELD_SOURCE, endfield_interval),
         (MIHOYO_SOURCES["starrail"], starrail_interval),
@@ -56,7 +61,12 @@ def scheduled_collections(
         (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
         (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
         (NTE_SOURCE, nte_interval),
-    ):
+    ]
+    for source in SRA_SOURCES.values():
+        entries.append((source, sra_interval))
+    for source in BILIBILI_DYNAMIC_SOURCES.values():
+        entries.append((source, bilibili_dynamics_interval))
+    for source, seconds in entries:
         if seconds == 0:
             continue
         if seconds < 60:
@@ -85,6 +95,8 @@ schedule = scheduled_collections(
     silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
     taptap_launches_interval=int(os.getenv("TRACKER_TAPTAP_LAUNCHES_INTERVAL_SECONDS", "3600")),
     bilibili_livestreams_interval=int(os.getenv("TRACKER_BILIBILI_LIVESTREAMS_INTERVAL_SECONDS", "1800")),
+    sra_interval=int(os.getenv("TRACKER_SRA_INTERVAL_SECONDS", "3600")),
+    bilibili_dynamics_interval=int(os.getenv("TRACKER_BILIBILI_DYNAMICS_INTERVAL_SECONDS", "7200")),
 )
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {
@@ -126,6 +138,18 @@ for game, source in MIHOYO_SOURCES.items():
     if source["source_key"] + "-archive" in schedule:
         schedule[game + "-auto-review"] = {
             "task": "workers.tasks.review_mihoyo", "args": (game,),
+            "schedule": 300, "options": {"expires": 300},
+        }
+for game_id, source in SRA_SOURCES.items():
+    if source["source_key"] + "-archive" in schedule:
+        schedule["sra-" + game_id + "-auto-review"] = {
+            "task": "workers.tasks.review_sra", "args": (game_id,),
+            "schedule": 300, "options": {"expires": 300},
+        }
+for game_key, source in BILIBILI_DYNAMIC_SOURCES.items():
+    if source["source_key"] + "-archive" in schedule:
+        schedule["bili-dyn-" + game_key + "-auto-review"] = {
+            "task": "workers.tasks.review_bilibili_dynamics", "args": (game_key,),
             "schedule": 300, "options": {"expires": 300},
         }
 if os.getenv("TRACKER_R2_BUCKET"):
@@ -280,6 +304,24 @@ def archive_snapshots():
     finally:
         engine.dispose()
         storage.client.close()
+
+
+@app.task
+def review_sra(game_id):
+    engine = make_engine()
+    try:
+        return run_sra_review(engine, game_id)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_bilibili_dynamics(game_key):
+    engine = make_engine()
+    try:
+        return run_bilibili_dynamics_review(engine, game_key)
+    finally:
+        engine.dispose()
 
 
 @app.task(bind=True, max_retries=MAX_RETRIES)
