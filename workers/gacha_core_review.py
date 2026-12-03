@@ -5,7 +5,7 @@ from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 
 GC_RANGE = re.compile(
-    r"^卡池时间：(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) ~ (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$",
+    r"^(?:卡池时间|活动时间)：(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) ~ (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$",
     re.MULTILINE,
 )
 

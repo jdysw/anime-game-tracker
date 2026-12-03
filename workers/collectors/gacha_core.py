@@ -162,6 +162,59 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
                     body="\n".join(lines),
                     content_kind="official_article",
                 ))
+
+        # Non-banner limited-time activities (visibility controlled by frontend toggle)
+        events_list = info.get("events") if isinstance(info.get("events"), list) else []
+        emitted_events = False
+        seen_event_keys: set[str] = set()
+        for entry in events_list:
+            if not isinstance(entry, dict):
+                continue
+            start_s = _fmt_ts(entry.get("startTs"))
+            end_s = _fmt_ts(entry.get("endTs"))
+            raw_title = (entry.get("title") or entry.get("show") or "").strip()
+            if not raw_title or not start_s or not end_s:
+                continue
+            dedupe = f"{raw_title}|{start_s[:10]}|{end_s[:10]}"
+            if dedupe in seen_event_keys:
+                continue
+            seen_event_keys.add(dedupe)
+            category = (entry.get("category") or "").strip()
+            lines = [
+                f"游戏：{game_name}",
+                f"活动时间：{start_s} ~ {end_s}",
+                f"活动名称：{raw_title}",
+            ]
+            if category:
+                lines.append(f"活动分类：{category}")
+            key_src = f"{game_id}|event|{dedupe}"
+            items.append(CollectedAnnouncement(
+                external_id=f"gc-{game_id}-ev-{sha256(key_src.encode()).hexdigest()[:12]}",
+                title=raw_title[:180],
+                url=GACHA_CORE_SOURCE["source_url"],
+                body="\n".join(lines),
+                content_kind="official_article",
+            ))
+            emitted_events = True
+
+        if not emitted_events and info.get("event") and info.get("eventDates"):
+            parsed_range = _parse_mmdd_range(str(info.get("eventDates")), ref_dt)
+            if parsed_range:
+                start_s, end_s = parsed_range
+                raw_title = str(info["event"]).strip()
+                lines = [
+                    f"游戏：{game_name}",
+                    f"活动时间：{start_s} ~ {end_s}",
+                    f"活动名称：{raw_title}",
+                ]
+                key_src = f"{game_id}|event|{raw_title}|{start_s[:10]}|{end_s[:10]}"
+                items.append(CollectedAnnouncement(
+                    external_id=f"gc-{game_id}-ev-{sha256(key_src.encode()).hexdigest()[:12]}",
+                    title=raw_title[:180],
+                    url=GACHA_CORE_SOURCE["source_url"],
+                    body="\n".join(lines),
+                    content_kind="official_article",
+                ))
     return items
 
 
