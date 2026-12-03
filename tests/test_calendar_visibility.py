@@ -40,11 +40,12 @@ def test_focus_is_default_in_calendar_and_details_and_can_be_disabled(monkeypatc
                          kind="version" if i == 1 else "activity", title=title,
                          starts_on=date(2026, 12, 2), active=True))
     with TestClient(main.app) as client:
-        params = {"start": "2026-12-02", "end": "2026-12-03", "kind": "activity"}
-        assert [item["id"] for item in client.get("/events", params=params).json()] == [4]
+        banner_params = {"start": "2026-12-02", "end": "2026-12-03", "kind": "banner"}
+        assert [item["id"] for item in client.get("/events", params=banner_params).json()] == [4]
+        activity_params = {"start": "2026-12-02", "end": "2026-12-03", "kind": "activity"}
+        assert [item["id"] for item in client.get("/events", params=activity_params).json()] == [2, 3, 5, 6, 7, 8]
         assert [item["id"] for item in client.get("/events/1/relations").json()["activities"]] == [4]
         show_all = {"hide_other_activities": "false"}
-        assert [item["id"] for item in client.get("/events", params={**params, **show_all}).json()] == list(range(2, 9))
         assert [item["id"] for item in client.get("/events/1/relations", params=show_all).json()["activities"]] == list(range(2, 9))
         assert client.get("/events/8/relations").status_code == 404
         assert client.get("/events/8/history").status_code == 404

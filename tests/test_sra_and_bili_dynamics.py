@@ -32,7 +32,8 @@ def test_sra_payload_parses_version_pools_and_activities():
     assert len(items) == 3
     ver_cands = sra_candidates(items[0].title, items[0].body)
     assert ver_cands[0]["kind"] == "version"
-    assert (ver_cands[0]["start"]["day"], ver_cands[0]["end"]["day"]) == ("2026-11-05", "2026-12-17")
+    assert ver_cands[0]["start"]["day"] == "2026-11-05"
+    assert ver_cands[0]["end"] is None
 
     pool_cands = sra_candidates(items[1].title, items[1].body)
     assert pool_cands[0]["kind"] == "activity"

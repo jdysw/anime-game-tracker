@@ -49,11 +49,12 @@ def evidence(revision, event_key, excerpt, announcement):
     }
 
 
-def event_fields(item):
+def event_fields(item, *, public_kind: str | None = None):
+    spans_days = item.kind == "version" and item.ends_on is not None and item.ends_on > item.starts_on
     return {
-        "title": item.title, "kind": item.kind, "starts_on": item.starts_on,
-        "ends_on": item.ends_on, "active": item.active,
-        "starts_at": item.starts_at, "ends_at": item.ends_at,
+        "title": item.title, "kind": public_kind or item.kind, "starts_on": item.starts_on,
+        "ends_on": None if spans_days else item.ends_on, "active": item.active,
+        "starts_at": item.starts_at, "ends_at": None if spans_days else item.ends_at,
     }
 
 
@@ -106,39 +107,55 @@ def display_game_name(source, revision) -> str:
     return source.game
 
 
+def public_kind_for(event, game_name: str) -> str:
+    if event.kind == "activity" and activity_type(game_name, event.title, event.evidence_excerpt or "") == "banner":
+        return "banner"
+    return event.kind
+
+
 def schedule(row, context):
     event, source, revision, announcement = row
     parent = (context.for_activity(row) if event.kind == "activity"
               else context.for_phase(row) if event.kind == "version" else None)
     game_name = display_game_name(source, revision)
+    act_type = activity_type(game_name, event.title, event.evidence_excerpt or "") if event.kind == "activity" else None
+    p_kind = "banner" if act_type == "banner" else event.kind
     return {
         "id": event.id, "game": game_name, "source": source.name,
         "icon_url": extract_icon_url(revision.body),
         "evidence": evidence(revision, event.event_key, event.evidence_excerpt, announcement),
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,
-        "activity_type": activity_type(game_name, event.title, event.evidence_excerpt or "")
-        if event.kind == "activity" else None,
-        **event_fields(event),
+        "activity_type": act_type,
+        **event_fields(event, public_kind=p_kind),
     }
 
 
 @app.get("/events")
 def events(start: date, end: date | None = None,
-           kind: Literal["launch", "version", "activity", "livestream"] | None = None,
-           hide_other_activities: bool = True):
+           kind: Literal["launch", "version", "livestream", "banner", "activity"] | None = None,
+           hide_other_activities: bool = False):
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
     query = active_schedules().where(func.coalesce(Event.ends_on, Event.starts_on) >= start)
     if end is not None:
         query = query.where(Event.starts_on < end)
-    if kind:
+    if kind in ("launch", "version", "livestream"):
         query = query.where(Event.kind == kind)
+    elif kind in ("banner", "activity"):
+        query = query.where(Event.kind == "activity")
     with Session(engine) as db:
-        rows = [
-            row for row in db.execute(query.order_by(Event.starts_on, Event.id))
-            if is_public(row, hide_other_activities)
-        ]
+        rows = []
+        for row in db.execute(query.order_by(Event.starts_on, Event.id)):
+            ev, src, rev, _ = row
+            # Version updates only count on their release day.
+            if ev.kind == "version" and ev.starts_on < start:
+                continue
+            if not is_public(row, hide_other_activities):
+                continue
+            if kind in ("banner", "activity") and public_kind_for(ev, display_game_name(src, rev)) != kind:
+                continue
+            rows.append(row)
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)

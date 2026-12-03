@@ -5,7 +5,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
-import CalendarFilters, { emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
+import CalendarFilters, { KIND_PRIORITY, emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
 import type { Filters, Kind, Timing } from "./calendar-filters";
 type Evidence = { title: string; url: string; observed_at: string; excerpt: string | null };
 type VersionRef = { id: number; title: string; number: string | null };
@@ -67,10 +67,9 @@ function sourceUrl(value: string) {
   return "";
 }
 
-async function getSchedules(start: string, end: string | null, hideOtherActivities: boolean, signal: AbortSignal): Promise<Schedule[]> {
-  const query = new URLSearchParams({ start });
+async function getSchedules(start: string, end: string | null, signal: AbortSignal): Promise<Schedule[]> {
+  const query = new URLSearchParams({ start, hide_other_activities: "false" });
   if (end) query.set("end", end);
-  if (!hideOtherActivities) query.set("hide_other_activities", "false");
   const response = await fetch("/backend/events?" + query, { signal });
   if (!response.ok) throw new Error();
   return response.json();
@@ -82,7 +81,13 @@ function monthLabel(month: string) {
 }
 
 function scheduleLabel(item: Schedule) {
-  return item.version_phase || (item.activity_type === "banner" ? "卡池" : labels[item.kind]);
+  return item.version_phase || labels[item.kind];
+}
+
+function compareSchedulePriority(left: Schedule, right: Schedule) {
+  return (KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind])
+    || (left.starts_at ?? "").localeCompare(right.starts_at ?? "")
+    || left.id - right.id;
 }
 
 const weekdayLabel = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
@@ -141,13 +146,12 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     return () => request.abort();
   }, []);
   const hydrated = useRef(false);
-  const { hideOtherActivities } = filters;
   const listFrom = initialDate;
   const listEnd = onlyNext30Days ? nextDay(initialDate, 31) : null;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const validKinds = new Set<Kind>(["launch", "version", "activity", "livestream"]);
+    const validKinds = new Set<Kind>(["launch", "version", "livestream", "banner", "activity"]);
     const validTimings = new Set<Timing>(["", "upcoming", "active", "ended"]);
     const nextView = params.get("view");
     if (nextView === "month" || nextView === "week") setView("month");
@@ -168,7 +172,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       timing: validTimings.has(timing) ? timing : "",
       from: "",
       to: "",
-      hideOtherActivities: params.get("hide_other_activities") !== "false",
       hiddenGames,
     };
     if (filtersActive(loaded) || hiddenGames.length > 0) setFilters(loaded);
@@ -193,7 +196,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
     if (filters.games.length) params.set("games", filters.games.join(","));
     if (filters.timing) params.set("timing", filters.timing);
-    if (!filters.hideOtherActivities) params.set("hide_other_activities", "false");
     const qs = params.toString();
     const target = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
     window.history.replaceState(null, "", target);
@@ -210,7 +212,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
 
   useEffect(() => {
     const request = new AbortController();
-    getSchedules(initialDate, nextDay(initialDate, 8), hideOtherActivities, request.signal)
+    getSchedules(initialDate, nextDay(initialDate, 8), request.signal)
       .then(data => {
         if (!request.signal.aborted) {
           setAgenda(data); setAgendaError(false);
@@ -218,12 +220,12 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       })
       .catch(() => { if (!request.signal.aborted) setAgendaError(true); });
     return () => request.abort();
-  }, [initialDate, agendaAttempt, hideOtherActivities]);
+  }, [initialDate, agendaAttempt]);
 
   useEffect(() => {
     if (!visibleRange || view === "list") return;
     const request = new AbortController();
-    getSchedules(visibleRange.start, visibleRange.end, hideOtherActivities, request.signal)
+    getSchedules(visibleRange.start, visibleRange.end, request.signal)
       .then(data => {
         if (!request.signal.aborted) {
           setCalendarRows(data); setCalendarError(false);
@@ -231,19 +233,19 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       })
       .catch(() => { if (!request.signal.aborted) setCalendarError(true); });
     return () => request.abort();
-  }, [visibleRange, calendarAttempt, view, hideOtherActivities]);
+  }, [visibleRange, calendarAttempt, view]);
 
   useEffect(() => {
     if (view !== "list") return;
     const request = new AbortController();
-    getSchedules(listFrom, listEnd, hideOtherActivities, request.signal).then(data => {
+    getSchedules(listFrom, listEnd, request.signal).then(data => {
       if (!request.signal.aborted) {
         setListRows(data);
         setListError(false);
       }
     }).catch(() => { if (!request.signal.aborted) setListError(true); });
     return () => request.abort();
-  }, [view, listFrom, listEnd, listAttempt, hideOtherActivities]);
+  }, [view, listFrom, listEnd, listAttempt]);
 
   useEffect(() => {
     if (!selected) return;
@@ -263,7 +265,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     setRelations(null);
     setRelationsError(false);
     setHistoryStatus("正在加载变更记录…");
-    const visibilityQuery = hideOtherActivities ? "" : "?hide_other_activities=false";
+    const visibilityQuery = "?hide_other_activities=false";
     if (item.kind === "version" || item.version) {
       void fetch("/backend/events/" + item.id + "/relations" + visibilityQuery, { signal: request.signal })
         .then(response => {
@@ -300,22 +302,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }
 
   function changeFilters(next: Filters) {
-    const requested = next.from !== filters.from ? next.from : next.to !== filters.to ? next.to : "";
-    if (requested && visibleRange && (requested < visibleRange.start || requested >= visibleRange.end)) {
-      calendar.current?.getApi().gotoDate(requested);
-    }
     setAgendaExpanded(false);
-    const visibilityChanged = next.hideOtherActivities !== hideOtherActivities;
-    if (next.from !== filters.from || next.to !== filters.to || visibilityChanged) {
-      setListRows(null);
-      setListError(false);
-    }
-    if (visibilityChanged) {
-      setAgenda(null);
-      setAgendaError(false);
-      setCalendarRows(null);
-      setCalendarError(false);
-    }
     setFilters(next);
   }
 
@@ -331,18 +318,22 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
       end: item.ends_on ? nextDay(item.ends_on) : undefined,
       classNames: ["kind-" + item.kind, gameBadge(item.game).tone],
-      interactive: true, extendedProps: { schedule: item },
+      interactive: true, extendedProps: { schedule: item, kindOrder: KIND_PRIORITY[item.kind] },
     })), [calendarRows, filters, now]);
   const filteredAgenda = agenda?.filter(item => matchesSchedule(item, filters, now));
   const today = filteredAgenda?.filter(item => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
-    .sort((left, right) => Number(right.starts_on === initialDate) - Number(left.starts_on === initialDate)
-      || (left.starts_at ?? "").localeCompare(right.starts_at ?? ""));
-  const upcoming = filteredAgenda?.filter(item => item.starts_on > initialDate);
+    .sort((left, right) => compareSchedulePriority(left, right)
+      || Number(right.starts_on === initialDate) - Number(left.starts_on === initialDate));
+  const upcoming = filteredAgenda?.filter(item => item.starts_on > initialDate)
+    .sort((left, right) => left.starts_on.localeCompare(right.starts_on) || compareSchedulePriority(left, right));
   const displayed = agendaView === "today" ? today : upcoming;
   const months = new Map<string, Map<string, Schedule[]>>();
   const matchedList = listRows?.filter(item => matchesSchedule(item, filters, now))
-    .sort((left, right) => left.starts_on.localeCompare(right.starts_on)
-      || (left.starts_at ?? "").localeCompare(right.starts_at ?? "") || left.id - right.id);
+    .sort((left, right) => {
+      const leftDay = left.starts_on < listFrom ? listFrom : left.starts_on;
+      const rightDay = right.starts_on < listFrom ? listFrom : right.starts_on;
+      return leftDay.localeCompare(rightDay) || compareSchedulePriority(left, right);
+    });
   for (const item of matchedList ?? []) {
     const day = item.starts_on < listFrom ? listFrom : item.starts_on;
     const month = day.slice(0, 7);
@@ -449,10 +440,14 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
                       <span className="timeline-card-copy">
                         <span className="timeline-card-meta">
                           <span>{item.game}</span>
-                          <span className={"timeline-kind" + (item.kind === "launch" ? " timeline-kind-launch" : item.kind === "livestream" ? " timeline-kind-livestream" : "")}>
+                          <span className={"timeline-kind" + (
+                            item.kind === "launch" ? " timeline-kind-launch"
+                              : item.kind === "livestream" ? " timeline-kind-livestream"
+                                : item.kind === "banner" ? " timeline-kind-banner" : ""
+                          )}>
                             {scheduleLabel(item)}
                           </span>
-                          {item.kind === "activity" && item.version && <span className="timeline-version" title={item.version.title}>
+                          {(item.kind === "activity" || item.kind === "banner") && item.version && <span className="timeline-version" title={item.version.title}>
                             {item.version.number ? item.version.number + " 版本同期" : "版本同期"}
                           </span>}
                         </span>
@@ -476,6 +471,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       <FullCalendar ref={calendar} plugins={[dayGridPlugin]} locale={zhCn}
         initialDate={initialDate} initialView="dayGridMonth" timeZone="Asia/Shanghai" height="auto"
         dayMaxEvents={3} moreLinkText={count => "+" + count}
+        eventOrder="kindOrder,start,title"
         customButtons={{ scheduleList: { text: "列表", click: showList } }}
         headerToolbar={{ left: "title", center: "prev,next today", right: "scheduleList,dayGridMonth" }}
         views={{ dayGridMonth: { buttonText: "日历" } }}
@@ -540,7 +536,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         </li>)}</ul>
       </section>}
       {relations && relations.activities.length > 0 && <section className="detail-relations">
-        <h3>{hideOtherActivities ? "同期卡池" : "同期活动"}</h3>
+        <h3>同期活动与卡池</h3>
         <ul>{relations.activities.map(activity => <li key={activity.id}>
           <button type="button" className="detail-related-event" onClick={() => void selectEvent(activity)}>
             <strong>{displayTitle(activity.title)}</strong><span>{dateRange(activity)}</span>

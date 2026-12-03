@@ -33,7 +33,7 @@ def sra_candidates(title: str, body: str):
         "title": title,
         "title_quote": title_quote,
         "start": {"day": start_day, "clock": f"{h1}:{mi1}", "quote": line, "year_inferred": False},
-        "end": {"day": end_day, "clock": f"{h2}:{mi2}", "quote": line, "year_inferred": False},
+        "end": None if kind == "version" else {"day": end_day, "clock": f"{h2}:{mi2}", "quote": line, "year_inferred": False},
     }
     try:
         return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)

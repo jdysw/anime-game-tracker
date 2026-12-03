@@ -2,12 +2,24 @@
 
 import { useState } from "react";
 
-export const labels = { launch: "开服", version: "版本更新", livestream: "前瞻直播", activity: "限时活动" };
+export const labels = {
+  launch: "开服",
+  version: "版本更新",
+  livestream: "前瞻直播",
+  banner: "卡池",
+  activity: "限时活动",
+};
 export type Kind = keyof typeof labels;
+export const KIND_PRIORITY: Record<Kind, number> = {
+  launch: 0,
+  version: 1,
+  livestream: 2,
+  banner: 3,
+  activity: 4,
+};
 export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {
   query: string; kinds: Kind[]; games: string[]; timing: Timing; from: string; to: string;
-  hideOtherActivities: boolean;
   hiddenGames: string[];
 };
 type Filterable = {
@@ -17,7 +29,7 @@ type Filterable = {
 };
 
 export const emptyFilters: Filters = {
-  query: "", kinds: [], games: [], timing: "", from: "", to: "", hideOtherActivities: true,
+  query: "", kinds: [], games: [], timing: "", from: "", to: "",
   hiddenGames: [],
 };
 
@@ -40,13 +52,12 @@ export function gameBadge(game: string) {
 
 export function filtersActive(filters: Filters) {
   return Boolean(filters.query.trim() || filters.kinds.length || filters.games.length ||
-    filters.timing || filters.from || filters.to || !filters.hideOtherActivities);
+    filters.timing || filters.from || filters.to);
 }
 
 export function matchesSchedule(item: Filterable, filters: Filters, now: string) {
   const end = item.ends_on || item.starts_on;
   if (filters.hiddenGames.includes(item.game) ||
-      (filters.hideOtherActivities && item.kind === "activity" && item.activity_type === "other") ||
       (filters.kinds.length && !filters.kinds.includes(item.kind)) ||
       (filters.games.length && !filters.games.includes(item.game)) ||
       (filters.from && end < filters.from) || (filters.to && item.starts_on > filters.to)) return false;
@@ -117,11 +128,6 @@ export default function CalendarFilters({ filters, games, onChange }: {
         </select>
       </label>
     </div>
-    <label className="filter-activity-visibility">
-      <input type="checkbox" checked={filters.hideOtherActivities}
-        onChange={event => onChange({ ...filters, hideOtherActivities: event.target.checked })} />
-      隐藏非卡池、版本更新活动
-    </label>
     {cleanGames.length > 0 && <fieldset className="filter-field filter-games-row">
       <div className="filter-games-head">
         <legend>游戏</legend>
