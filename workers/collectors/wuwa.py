@@ -6,6 +6,9 @@ from bs4 import BeautifulSoup
 from workers.collectors.items import CollectedAnnouncement
 
 WUWA_JSON_BASE = "https://media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/zh"
+KUROBBS_WIKI_HOME_API = "https://api.kurobbs.com/wiki/core/homepage/getPage"
+KUROBBS_WIKI_ENTRY_API = "https://api.kurobbs.com/wiki/core/catalogue/item/getEntryDetail"
+KUROBBS_WIKI_HEADERS = {"User-Agent": "Mozilla/5.0", "source": "h5", "wiki_type": "9"}
 WUWA_SOURCE = {
     "collector": "wuwa",
     "source_key": "wuwa-cn",
@@ -56,6 +59,93 @@ def parse_wuwa_article(payload: dict) -> CollectedAnnouncement | None:
     )
 
 
+def parse_kurobbs_wuwa_banners(payload: dict, entry_names: dict[str, str]) -> list[CollectedAnnouncement]:
+    side_modules = payload.get("data", {}).get("contentJson", {}).get("sideModules") or []
+    role_groups: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+    weapon_groups: dict[str, list[str]] = {}
+    for mod in side_modules:
+        title = (mod.get("title") or "").strip()
+        tabs = (mod.get("content") or {}).get("tabs") if isinstance(mod.get("content"), dict) else None
+        if not isinstance(tabs, list):
+            continue
+        if title == "角色活动唤取":
+            for tab in tabs:
+                pool_name = (tab.get("name") or "").strip()
+                dr = (tab.get("countDown") or {}).get("dateRange") or []
+                if not pool_name or len(dr) != 2 or not dr[0] or not dr[1]:
+                    continue
+                imgs = tab.get("imgs") or []
+                first_link = imgs[0].get("linkConfig") if imgs and isinstance(imgs[0], dict) else {}
+                entry_id = str((first_link or {}).get("entryId") or "")
+                post_url = (first_link or {}).get("linkUrl") or ""
+                char_name = entry_names.get(entry_id, "")
+                role_groups.setdefault((dr[0].strip(), dr[1].strip()), []).append((pool_name, char_name, post_url))
+        elif title == "武器活动唤取":
+            for tab in tabs:
+                pool_name = (tab.get("name") or "").strip()
+                dr = (tab.get("countDown") or {}).get("dateRange") or []
+                if not pool_name or len(dr) != 2 or not dr[0]:
+                    continue
+                start_day = dr[0].strip()[:10]
+                weapon_groups.setdefault(start_day, []).append(pool_name)
+
+    items: list[CollectedAnnouncement] = []
+    for (start_str, end_str), pools in role_groups.items():
+        start_day = start_str[:10]
+        end_day = end_str[:10]
+        chars = list(dict.fromkeys(char for _, char, _ in pools if char))
+        pool_desc = "、".join(f"{name}（{char}）" if char else name for name, char, _ in pools)
+        weapons = list(dict.fromkeys(weapon_groups.get(start_day, [])))
+        title = f"角色活动唤取 · {' / '.join(chars)}" if chars else f"角色活动唤取 · {' / '.join(p[0] for p in pools)}"
+        url = next((u for _, _, u in pools if u.startswith("https://")), "https://wiki.kurobbs.com/mc/home")
+        body_lines = [
+            f"唤取时间：{start_str} ~ {end_str}",
+            f"角色活动唤取：{pool_desc}",
+        ]
+        if weapons:
+            body_lines.append(f"武器活动唤取：{'、'.join(weapons)}")
+        items.append(CollectedAnnouncement(
+            external_id=f"kurobbs-banner-{start_day}-{end_day}",
+            title=title,
+            url=url,
+            body="\n".join(body_lines),
+            content_kind="official_article",
+        ))
+    return items
+
+
+async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[CollectedAnnouncement]:
+    try:
+        resp = await client.post(KUROBBS_WIKI_HOME_API, headers=KUROBBS_WIKI_HEADERS)
+        resp.raise_for_status()
+        payload = resp.json()
+        side_modules = payload.get("data", {}).get("contentJson", {}).get("sideModules") or []
+        entry_ids: list[str] = []
+        for mod in side_modules:
+            if (mod.get("title") or "").strip() != "角色活动唤取":
+                continue
+            tabs = (mod.get("content") or {}).get("tabs") if isinstance(mod.get("content"), dict) else []
+            for tab in tabs or []:
+                imgs = tab.get("imgs") or []
+                first_link = imgs[0].get("linkConfig") if imgs and isinstance(imgs[0], dict) else {}
+                eid = str((first_link or {}).get("entryId") or "")
+                if eid and eid not in entry_ids:
+                    entry_ids.append(eid)
+        entry_names: dict[str, str] = {}
+        for eid in entry_ids:
+            try:
+                er = await client.post(KUROBBS_WIKI_ENTRY_API, headers=KUROBBS_WIKI_HEADERS, data={"id": eid})
+                er.raise_for_status()
+                name = (er.json().get("data") or {}).get("name") or ""
+                if name:
+                    entry_names[eid] = name.strip()
+            except Exception:
+                continue
+        return parse_kurobbs_wuwa_banners(payload, entry_names)
+    except Exception:
+        return []
+
+
 async def read_wuwa_news() -> list[CollectedAnnouncement]:
     transport = httpx.AsyncHTTPTransport(retries=3)
     async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
@@ -79,4 +169,5 @@ async def read_wuwa_news() -> list[CollectedAnnouncement]:
             parsed = parse_wuwa_article(art_resp.json())
             if parsed is not None:
                 items.append(parsed)
+        items.extend(await _read_kurobbs_wuwa_banners(client))
     return items

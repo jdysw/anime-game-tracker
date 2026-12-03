@@ -5,7 +5,7 @@ from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.version_evidence import phase_candidates, version_number, version_phase
 
-FULL_DT = r"(\d{4})[/-年](\d{1,2})[/-月](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
+FULL_DT = r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
 SHORT_DT = r"(\d{1,2})[月/](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
 CLOCK_ONLY = r"(\d{1,2})[:：]([0-5]\d)"
 ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
@@ -119,7 +119,12 @@ def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=
                     "quote": quote, "year_inferred": False,
                 }
             if end["day"] - start["day"] <= timedelta(days=120):
-                data = {"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}
+                banner_summary = "\n".join(
+                    line.strip() for line in body.splitlines()
+                    if line.strip().startswith(("角色活动唤取：", "武器活动唤取："))
+                )
+                title_quote = banner_summary if banner_summary and len(banner_summary) <= 400 else title
+                data = {"kind": kind, "title": title, "title_quote": title_quote, "start": start, "end": end}
                 return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
         except ValueError:
             pass
