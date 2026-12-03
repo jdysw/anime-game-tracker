@@ -17,6 +17,7 @@ from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
+from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
@@ -27,6 +28,7 @@ from workers.mihoyo_review import run_mihoyo_review
 from workers.ocr import ocr_pending_revisions
 from workers.review_completion import complete_unreviewed
 from workers.snapshot_archive import ObjectArchive, archive_pending
+from workers.taptap_review import run_taptap_launch_review
 
 MAX_RETRIES = 3
 
@@ -35,6 +37,7 @@ def scheduled_collections(
     interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
     genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
+    taptap_launches_interval=0,
 ):
     schedule = {}
     for source, seconds in (
@@ -48,6 +51,7 @@ def scheduled_collections(
         (RE1999_WEIBO_SOURCE, re1999_weibo_interval),
         (DISCOVERY_SOURCE, launch_discovery_interval),
         (SILVERPALACE_SOURCE, silverpalace_interval),
+        (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
         (NTE_SOURCE, nte_interval),
     ):
         if seconds == 0:
@@ -76,7 +80,12 @@ schedule = scheduled_collections(
     re1999_weibo_interval=int(os.getenv("TRACKER_RE1999_WEIBO_INTERVAL_SECONDS", "1800")),
     launch_discovery_interval=int(os.getenv("TRACKER_LAUNCH_DISCOVERY_INTERVAL_SECONDS", "21600")),
     silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
+    taptap_launches_interval=int(os.getenv("TRACKER_TAPTAP_LAUNCHES_INTERVAL_SECONDS", "3600")),
 )
+if "taptap-cn-launches-archive" in schedule:
+    schedule["taptap-launches-auto-review"] = {
+        "task": "workers.tasks.review_taptap_launches", "schedule": 300, "options": {"expires": 300},
+    }
 if "silverpalace-cn-launch-archive" in schedule:
     schedule["silverpalace-auto-review"] = {
         "task": "workers.tasks.review_silverpalace", "schedule": 300, "options": {"expires": 300},
@@ -194,6 +203,15 @@ def review_cn_game(game):
     engine = make_engine()
     try:
         return run_cn_game_review(engine, game)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def review_taptap_launches():
+    engine = make_engine()
+    try:
+        return run_taptap_launch_review(engine)
     finally:
         engine.dispose()
 

@@ -12,6 +12,7 @@ from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
+from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 
 
@@ -37,6 +38,8 @@ def main():
                           help="归档白银之城官方开服公告")
     official.add_argument("--nte", dest="official", action="store_const", const="nte",
                           help="归档异环国服官网公告")
+    official.add_argument("--taptap-launches", dest="official", action="store_const", const="taptap_launches",
+                          help="归档 TapTap 国服二游新游开服日历")
     for key, source in MIHOYO_SOURCES.items():
         official.add_argument("--" + key, dest="official", action="store_const", const=key,
                               help="归档" + source["source_name"] + "公告")
@@ -56,6 +59,7 @@ def main():
             parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,
+            "taptap_launches": TAPTAP_LAUNCH_SOURCE,
             "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
             "launch_discovery": DISCOVERY_SOURCE, "silverpalace_launch": SILVERPALACE_SOURCE,
             "nte": NTE_SOURCE, **MIHOYO_SOURCES,

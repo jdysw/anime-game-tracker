@@ -27,6 +27,7 @@ const GAME_META: Record<string, { short: string; tone: string }> = {
   "重返未来：1999": { short: "1999", tone: "game-re1999" },
   "异环": { short: "异环", tone: "game-nte" },
   "白银之城": { short: "白银之城", tone: "game-silverpalace" },
+  "新游开服": { short: "新游", tone: "game-launch" },
 };
 
 export function gameBadge(game: string) {

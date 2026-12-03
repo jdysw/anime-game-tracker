@@ -60,6 +60,7 @@
 .game-wuwa { --game-accent: #205b8a; --game-bg: #e1eef9; }
 .game-re1999 { --game-accent: #7f4320; --game-bg: #f6e7dc; }
 .game-nte { --game-accent: #8a2c64; --game-bg: #f8e3f0; }
+.game-launch { --game-accent: #9a5112; --game-bg: #fcedd6; }
 .game-silverpalace { --game-accent: #8b434a; --game-bg: #f9e9e9; }
 .game-other { --game-accent: #35594a; --game-bg: #e8f0ea; }
 .game-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--game-accent); flex: none; }

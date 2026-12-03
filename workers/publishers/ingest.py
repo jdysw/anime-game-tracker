@@ -18,6 +18,7 @@ from workers.collectors.re1999 import read_re1999_news
 from workers.collectors.re1999_weibo import read_re1999_weibo
 from workers.collectors.rss import read_feed
 from workers.collectors.silverpalace import read_silverpalace_launch
+from workers.collectors.taptap_launches import read_taptap_launches
 from workers.collectors.wuwa import read_wuwa_news
 from workers.processors.extract import extract_candidates
 from workers.publishers.event_history import record
@@ -36,6 +37,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "re1999": read_re1999_news,
         "re1999_weibo": read_re1999_weibo,
         "silverpalace_launch": read_silverpalace_launch,
+        "taptap_launches": read_taptap_launches,
         "nte": read_nte_news,
     }
     if collector in readers or collector in MIHOYO_SOURCES:
