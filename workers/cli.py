@@ -7,6 +7,7 @@ from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
+from workers.collectors.gacha_core import GACHA_CORE_SOURCE
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
@@ -48,6 +49,8 @@ def main():
                           help="归档 TapTap 国服二游新游开服日历")
     official.add_argument("--bilibili-livestreams", dest="official", action="store_const", const="bilibili_livestreams",
                           help="归档 B 站官方号前瞻直播预约")
+    official.add_argument("--gacha-core", dest="official", action="store_const", const="gacha_core",
+                          help="通过 gacha-calendar-core 引擎同步卡池并记录健康状态")
     for key, source in MIHOYO_SOURCES.items():
         official.add_argument("--" + key, dest="official", action="store_const", const=key,
                               help="归档" + source["source_name"] + "公告")
@@ -74,6 +77,7 @@ def main():
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,
             "taptap_launches": TAPTAP_LAUNCH_SOURCE, "bilibili_livestreams": BILIBILI_LIVESTREAM_SOURCE,
+            "gacha_core": GACHA_CORE_SOURCE,
             "wuwa": WUWA_SOURCE, "re1999": RE1999_SOURCE, "re1999_weibo": RE1999_WEIBO_SOURCE,
             "launch_discovery": DISCOVERY_SOURCE, "silverpalace_launch": SILVERPALACE_SOURCE,
             "nte": NTE_SOURCE, "promilia": PROMILIA_SOURCE, **MIHOYO_SOURCES,

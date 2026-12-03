@@ -12,6 +12,7 @@ from workers.collectors.arknights import read_arknights_news
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES, read_bilibili_dynamics
 from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
 from workers.collectors.endfield import read_endfield_news
+from workers.collectors.gacha_core import read_gacha_core
 from workers.collectors.genshin import read_genshin_news
 from workers.collectors.launch_calendar import discover_launches
 from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
@@ -43,6 +44,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "silverpalace_launch": read_silverpalace_launch,
         "taptap_launches": read_taptap_launches,
         "bilibili_livestreams": read_bilibili_livestreams,
+        "gacha_core": read_gacha_core,
         "promilia": read_promilia_news,
         "nte": read_nte_news,
     }

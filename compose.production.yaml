@@ -68,6 +68,7 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:${TRACKER_VPS_API_PORT:-18080}:8000"]
+    volumes: [gacha-core-data:/app/.data]
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
       interval: 15s
@@ -84,6 +85,7 @@ services:
       TRACKER_R2_ACCESS_KEY_ID: "${TRACKER_R2_ACCESS_KEY_ID:-}"
       TRACKER_R2_SECRET_ACCESS_KEY: "${TRACKER_R2_SECRET_ACCESS_KEY:-}"
       TRACKER_OCR_ENABLED: "${TRACKER_OCR_ENABLED:-1}"
+      TRACKER_GACHA_CORE_GAMES: "${TRACKER_GACHA_CORE_GAMES:-r1999,nte}"
       TRACKER_LLM_AUTO_EXTRACT: "${TRACKER_LLM_AUTO_EXTRACT:-0}"
       TRACKER_LLM_BASE_URL: "${TRACKER_LLM_BASE_URL:-}"
       TRACKER_LLM_API_KEY: "${TRACKER_LLM_API_KEY:-}"
@@ -91,6 +93,7 @@ services:
       TRACKER_LLM_OUTPUT_MODE: "${TRACKER_LLM_OUTPUT_MODE:-json_schema}"
       TRACKER_LLM_REASONING_EFFORT: "${TRACKER_LLM_REASONING_EFFORT:-}"
     command: ["celery", "-A", "workers.tasks:app", "worker", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
+    volumes: [gacha-core-data:/app/.data]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -103,6 +106,7 @@ services:
       <<: *queue
       TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
       TRACKER_OCR_ENABLED: "${TRACKER_OCR_ENABLED:-1}"
+      TRACKER_GACHA_CORE_GAMES: "${TRACKER_GACHA_CORE_GAMES:-r1999,nte}"
       TRACKER_LLM_AUTO_EXTRACT: "${TRACKER_LLM_AUTO_EXTRACT:-0}"
       TRACKER_LLM_BASE_URL: "${TRACKER_LLM_BASE_URL:-}"
       TRACKER_LLM_API_KEY: "${TRACKER_LLM_API_KEY:-}"
@@ -119,3 +123,4 @@ volumes:
   postgres-data:
   redis-data:
   beat-data:
+  gacha-core-data:

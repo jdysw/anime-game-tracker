@@ -1,0 +1,213 @@
+import json
+import os
+import re
+import subprocess
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from pathlib import Path
+
+from workers.collectors.items import CollectedAnnouncement
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+BRIDGE_SCRIPT = REPO_ROOT / "workers" / "gacha_core_bridge.mjs"
+DATA_DIR = REPO_ROOT / ".data"
+CACHE_FILE = DATA_DIR / "gacha_core_cache.json"
+HEALTH_FILE = DATA_DIR / "gacha_core_health.json"
+SELFCHECK_FILE = DATA_DIR / "gacha_core_selfcheck.json"
+TZ_SHANGHAI = timezone(timedelta(hours=8))
+
+GACHA_CORE_SOURCE = {
+    "collector": "gacha_core",
+    "source_key": "gacha-core-cn",
+    "source_name": "gacha-calendar-core 聚合引擎",
+    "game": "聚合卡池",
+    "source_url": "https://github.com/EastMG/dsh-gacha-calendar",
+}
+
+# Map upstream gacha-calendar-core IDs to our canonical CN game names.
+GAME_NAME_MAP: dict[str, str] = {
+    "genshin": "原神",
+    "hsr": "崩坏：星穹铁道",
+    "zzz": "绝区零",
+    "wuwa": "鸣潮",
+    "arknights": "明日方舟",
+    "endfield": "明日方舟：终末地",
+    "r1999": "重返未来：1999",
+    "nte": "异环",
+    "promilia": "蓝色星原：旅谣",
+    "ba-cn": "蔚蓝档案",
+    "wxnn": "无限暖暖",
+    "gf2": "少女前线2：追放",
+    "zspms": "战双帕弥什",
+    "bh3": "崩坏3",
+    "p5x": "女神异闻录：夜幕魅影",
+    "wqmt": "无期迷途",
+    "wuhuamixin": "物华弥新",
+    "fgo": "Fate/Grand Order",
+    "hl": "碧蓝航线",
+}
+
+# Default games enabled for gacha-core banner/event supplementation.
+# Override via TRACKER_GACHA_CORE_GAMES="r1999,nte,ba-cn,wxnn,..." to onboard more games.
+DEFAULT_ENABLED_GAMES = ("r1999", "nte")
+
+
+def enabled_gacha_core_games() -> list[str]:
+    raw = os.getenv("TRACKER_GACHA_CORE_GAMES", "").strip()
+    if raw:
+        return [item.strip() for item in raw.split(",") if item.strip()]
+    return list(DEFAULT_ENABLED_GAMES)
+
+
+def _fmt_ts(ts_ms: int | float | None) -> str | None:
+    if not isinstance(ts_ms, (int, float)) or ts_ms < 1_700_000_000_000:
+        return None
+    return datetime.fromtimestamp(ts_ms / 1000, TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M")
+
+
+def _clean_role(raw: str) -> str:
+    return re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
+
+
+def _parse_mmdd_range(text: str, ref_dt: datetime) -> tuple[str, str] | None:
+    m = re.search(
+        r"(?:(\d{4})-)?(\d{2})-(\d{2})\s+(\d{2}:\d{2})\s*~\s*(?:(\d{4})-)?(\d{2})-(\d{2})\s+(\d{2}:\d{2})",
+        text or "",
+    )
+    if not m:
+        return None
+    y1, mo1, d1, t1, y2, mo2, d2, t2 = m.groups()
+    year1 = int(y1) if y1 else ref_dt.year
+    year2 = int(y2) if y2 else year1
+    if not y1 and int(mo1) - ref_dt.month > 6:
+        year1 -= 1
+        year2 = year1
+    if not y2 and (int(mo2), int(d2)) < (int(mo1), int(d1)):
+        year2 = year1 + 1
+    return f"{year1:04d}-{int(mo1):02d}-{int(d1):02d} {t1}", f"{year2:04d}-{int(mo2):02d}-{int(d2):02d} {t2}"
+
+
+def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
+    ref_ms = payload.get("refreshedAt") or int(datetime.now(TZ_SHANGHAI).timestamp() * 1000)
+    ref_dt = datetime.fromtimestamp(ref_ms / 1000, TZ_SHANGHAI)
+    items: list[CollectedAnnouncement] = []
+    for game_id, info in (payload.get("games") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        game_name = GAME_NAME_MAP.get(game_id) or (info.get("name") or game_id).strip()
+        gacha_list = info.get("gacha") if isinstance(info.get("gacha"), list) else []
+        emitted_gacha = False
+        for entry in gacha_list:
+            if not isinstance(entry, dict):
+                continue
+            start_s = _fmt_ts(entry.get("startTs"))
+            end_s = _fmt_ts(entry.get("endTs"))
+            if not start_s or not end_s:
+                continue
+            raw_title = (entry.get("title") or info.get("banner") or "限定卡池").strip()
+            roles = [
+                _clean_role(str(r))
+                for r in (entry.get("roles") or [])
+                if _clean_role(str(r))
+            ]
+            roles = list(dict.fromkeys(roles))
+            if roles and not all(r in raw_title for r in roles[:2]):
+                title = f"{raw_title} · {' / '.join(roles)}"
+            else:
+                title = raw_title
+            if not any(k in title for k in ("卡池", "寻访", "祈愿", "跃迁", "频段", "唤取", "征集", "棋盘", "观测")):
+                title = f"限定卡池 · {title}"
+            lines = [
+                f"游戏：{game_name}",
+                f"卡池时间：{start_s} ~ {end_s}",
+                f"卡池名称：{raw_title}",
+            ]
+            if roles:
+                lines.append(f"UP角色：{' / '.join(roles)}")
+            key_src = f"{game_id}|gacha|{raw_title}|{start_s[:10]}|{end_s[:10]}"
+            items.append(CollectedAnnouncement(
+                external_id=f"gc-{game_id}-{sha256(key_src.encode()).hexdigest()[:12]}",
+                title=title[:180],
+                url=GACHA_CORE_SOURCE["source_url"],
+                body="\n".join(lines),
+                content_kind="official_article",
+            ))
+            emitted_gacha = True
+
+        # Fallback to top-level banner/bannerDates if gacha[] array was empty
+        if not emitted_gacha and info.get("banner") and info.get("bannerDates"):
+            parsed_range = _parse_mmdd_range(str(info.get("bannerDates")), ref_dt)
+            if parsed_range:
+                start_s, end_s = parsed_range
+                raw_banner = str(info["banner"]).strip()
+                raw_roles = str(info.get("roles") or "").strip()
+                role_names = list(dict.fromkeys(
+                    _clean_role(p) for p in re.split(r"[、/／，,]", raw_roles) if _clean_role(p)
+                ))
+                title = f"{raw_banner} · {' / '.join(role_names)}" if role_names and role_names[0] not in raw_banner else raw_banner
+                if not any(k in title for k in ("卡池", "寻访", "祈愿", "跃迁", "频段", "唤取", "征集", "棋盘", "观测")):
+                    title = f"限定卡池 · {title}"
+                lines = [
+                    f"游戏：{game_name}",
+                    f"卡池时间：{start_s} ~ {end_s}",
+                    f"卡池名称：{raw_banner}",
+                ]
+                if role_names:
+                    lines.append(f"UP角色：{' / '.join(role_names)}")
+                key_src = f"{game_id}|banner|{raw_banner}|{start_s[:10]}|{end_s[:10]}"
+                items.append(CollectedAnnouncement(
+                    external_id=f"gc-{game_id}-{sha256(key_src.encode()).hexdigest()[:12]}",
+                    title=title[:180],
+                    url=GACHA_CORE_SOURCE["source_url"],
+                    body="\n".join(lines),
+                    content_kind="official_article",
+                ))
+    return items
+
+
+def run_gacha_core_bridge(command: str, games: list[str] | None = None, *, timeout: int = 90) -> dict:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cmd = ["node", str(BRIDGE_SCRIPT), command, "--cache", str(CACHE_FILE)]
+    if games:
+        cmd.extend(["--games", ",".join(games)])
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(f"gacha-core bridge failed ({proc.returncode}): {proc.stderr.strip()[:400]}")
+    return json.loads(proc.stdout)
+
+
+def run_gacha_core_self_check(games: list[str] | None = None) -> dict:
+    target = games or enabled_gacha_core_games()
+    result = run_gacha_core_bridge("self-check", target, timeout=120)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    SELFCHECK_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    return result
+
+
+def load_gacha_core_health() -> dict:
+    data: dict = {}
+    if HEALTH_FILE.exists():
+        try:
+            data["last_refresh"] = json.loads(HEALTH_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    if SELFCHECK_FILE.exists():
+        try:
+            data["last_self_check"] = json.loads(SELFCHECK_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return data
+
+
+async def read_gacha_core() -> list[CollectedAnnouncement]:
+    games = enabled_gacha_core_games()
+    payload = run_gacha_core_bridge("refresh", games, timeout=90)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    health_snapshot = {
+        "version": payload.get("version"),
+        "refreshedAt": payload.get("refreshedAt"),
+        "games": games,
+        "health": payload.get("health"),
+    }
+    HEALTH_FILE.write_text(json.dumps(health_snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    return parse_gacha_core_result(payload)

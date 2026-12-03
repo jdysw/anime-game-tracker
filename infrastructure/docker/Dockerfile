@@ -1,4 +1,5 @@
 FROM ghcr.io/astral-sh/uv:0.12.6 AS uv
+FROM node:22-slim AS node
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy \
@@ -7,6 +8,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --chmod=0644 pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev \
     && groupadd --system tracker \

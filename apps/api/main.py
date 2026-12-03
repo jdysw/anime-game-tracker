@@ -97,7 +97,7 @@ def extract_icon_url(body: str) -> str | None:
 
 
 def display_game_name(source, revision) -> str:
-    if source.key in ("taptap-cn-launches", "bilibili-cn-livestreams"):
+    if source.key in ("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn"):
         match = GAME_LINE.search(revision.body or "")
         if match:
             return match.group(1).strip()
@@ -188,15 +188,43 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
         }
 
 
+@app.get("/health/collectors")
+def collector_health():
+    from apps.api.models import CollectionRun
+    from workers.collectors.gacha_core import load_gacha_core_health
+
+    with Session(engine) as db:
+        sources = list(db.scalars(select(Source).where(Source.region == "CN").order_by(Source.key)))
+        runs_summary = []
+        for src in sources:
+            last = db.scalar(
+                select(CollectionRun)
+                .where(CollectionRun.source_key == src.key)
+                .order_by(CollectionRun.id.desc())
+                .limit(1)
+            )
+            runs_summary.append({
+                "source_key": src.key,
+                "game": src.game,
+                "status": last.status if last else "never",
+                "finished_at": last.finished_at if last else None,
+                "error_code": last.error_code if last else None,
+            })
+    return {
+        "sources": runs_summary,
+        "gacha_core": load_gacha_core_health(),
+    }
+
+
 @app.get("/games")
 def games() -> list[str]:
     with Session(engine) as db:
-        # Only list games tracked for ongoing versions/activities (exclude launch-only sources).
-        launch_only_keys = ("taptap-cn-launches", "bilibili-cn-livestreams", "silverpalace-cn-official")
+        # Only list games tracked for ongoing versions/activities (exclude launch-only & aggregate sources).
+        excluded_keys = ("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn", "silverpalace-cn-official")
         tracked = list(db.scalars(
             select(Source.game).where(
                 Source.region == "CN",
-                Source.key.not_in(launch_only_keys),
+                Source.key.not_in(excluded_keys),
                 Source.game != "",
             ).distinct().order_by(Source.game),
         ))
@@ -206,7 +234,7 @@ def games() -> list[str]:
             .join(Event, Event.announcement_id == Announcement.id)
             .where(
                 Source.region == "CN",
-                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams")),
+                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn")),
                 Event.active.is_(True),
                 Event.kind.in_(("version", "activity")),
             )

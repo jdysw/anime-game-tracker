@@ -13,6 +13,7 @@ from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
 from workers.collectors.endfield import ENDFIELD_SOURCE
+from workers.collectors.gacha_core import GACHA_CORE_SOURCE, run_gacha_core_self_check
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
@@ -26,6 +27,7 @@ from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
+from workers.gacha_core_review import run_gacha_core_review
 from workers.genshin_review import run_genshin_review
 from workers.genshin_links import sync_genshin_links as resolve_genshin_links
 from workers.launch_review import review_launch_source
@@ -46,7 +48,7 @@ def scheduled_collections(
     genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
     taptap_launches_interval=0, bilibili_livestreams_interval=0,
-    sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0,
+    sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0, gacha_core_interval=0,
 ):
     schedule = {}
     entries = [
@@ -64,6 +66,7 @@ def scheduled_collections(
         (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
         (NTE_SOURCE, nte_interval),
         (PROMILIA_SOURCE, promilia_interval),
+        (GACHA_CORE_SOURCE, gacha_core_interval),
     ]
     for source in SRA_SOURCES.values():
         entries.append((source, sra_interval))
@@ -101,6 +104,7 @@ schedule = scheduled_collections(
     sra_interval=int(os.getenv("TRACKER_SRA_INTERVAL_SECONDS", "3600")),
     bilibili_dynamics_interval=int(os.getenv("TRACKER_BILIBILI_DYNAMICS_INTERVAL_SECONDS", "7200")),
     promilia_interval=int(os.getenv("TRACKER_PROMILIA_INTERVAL_SECONDS", "1800")),
+    gacha_core_interval=int(os.getenv("TRACKER_GACHA_CORE_INTERVAL_SECONDS", "3600")),
 )
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {
@@ -113,6 +117,13 @@ if "bilibili-cn-livestreams-archive" in schedule:
 if "promilia-cn-archive" in schedule:
     schedule["promilia-auto-review"] = {
         "task": "workers.tasks.review_promilia", "schedule": 300, "options": {"expires": 300},
+    }
+if "gacha-core-cn-archive" in schedule:
+    schedule["gacha-core-auto-review"] = {
+        "task": "workers.tasks.review_gacha_core", "schedule": 300, "options": {"expires": 300},
+    }
+    schedule["gacha-core-self-check"] = {
+        "task": "workers.tasks.self_check_gacha_core", "schedule": 21600, "options": {"expires": 21600},
     }
 if "silverpalace-cn-launch-archive" in schedule:
     schedule["silverpalace-auto-review"] = {
@@ -312,6 +323,20 @@ def archive_snapshots():
     finally:
         engine.dispose()
         storage.client.close()
+
+
+@app.task
+def review_gacha_core():
+    engine = make_engine()
+    try:
+        return run_gacha_core_review(engine)
+    finally:
+        engine.dispose()
+
+
+@app.task
+def self_check_gacha_core():
+    return run_gacha_core_self_check()
 
 
 @app.task
