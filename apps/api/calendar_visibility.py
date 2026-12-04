@@ -10,6 +10,11 @@ NOT_A_BANNER = re.compile(
     r"(?:签到|招募|攻略|福利|统计|记录|问卷|商店|礼包|时装|家具)"
 )
 EXPLICIT_BANNER_TIME = re.compile(r"(?:寻访|祈愿|跃迁|调频|唤取|征集)\s*(?:开放)?时间")
+FFXIV_CREATOR_ACTIVITY = re.compile(r"创作者(?:激励|活动|招募|扶持)|(?:光之战士|光战)激励计划")
+
+
+def is_ffxiv_creator_activity(title: str) -> bool:
+    return bool(FFXIV_CREATOR_ACTIVITY.search(title))
 
 
 def activity_type(game: str, title: str, excerpt: str = "") -> str:
@@ -26,4 +31,6 @@ def activity_type(game: str, title: str, excerpt: str = "") -> str:
 def visible_on_calendar(
     game: str, kind: str, title: str, excerpt: str = "", *, hide_other_activities: bool = True,
 ) -> bool:
+    if game == "最终幻想14" and kind == "activity" and is_ffxiv_creator_activity(title):
+        return False
     return not hide_other_activities or kind != "activity" or activity_type(game, title, excerpt) == "banner"

@@ -165,9 +165,10 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     } catch {
       // Ignore invalid localStorage state.
     }
+    const kinds = params.get("kinds")?.split(",").filter((item): item is Kind => validKinds.has(item as Kind)) ?? [];
     const loaded: Filters = {
       query: params.get("q") ?? "",
-      kinds: (params.get("kinds")?.split(",").filter((item): item is Kind => validKinds.has(item as Kind)) ?? []),
+      kinds: kinds.includes("activity") ? ["activity"] : kinds,
       games: (params.get("games")?.split(",").filter(Boolean) ?? []),
       timing: validTimings.has(timing) ? timing : "",
       from: "",

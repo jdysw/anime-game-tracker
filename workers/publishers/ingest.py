@@ -12,6 +12,7 @@ from workers.collectors.arknights import read_arknights_news
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES, read_bilibili_dynamics
 from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
 from workers.collectors.endfield import read_endfield_news
+from workers.collectors.ffxiv import read_ffxiv_news
 from workers.collectors.gacha_core import read_gacha_core
 from workers.collectors.genshin import read_genshin_news
 from workers.collectors.launch_calendar import discover_launches
@@ -47,6 +48,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
         "gacha_core": read_gacha_core,
         "promilia": read_promilia_news,
         "nte": read_nte_news,
+        "ffxiv": read_ffxiv_news,
     }
     sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}
     bili_dyn_by_collector = {src["collector"]: gkey for gkey, src in BILIBILI_DYNAMIC_SOURCES.items()}

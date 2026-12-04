@@ -2,6 +2,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
+from apps.api.game_identity import actual_game_name
 from workers.version_evidence import version_number, version_phase
 
 VERSION_HASHTAG = re.compile(r"#重返未来(\d+\.\d+)(?:新主线|版本)[^#]*#")
@@ -9,12 +10,11 @@ QUOTED_NAME = re.compile(r"「([^」]{2,36})」")
 LOOKBACK = timedelta(days=100)
 
 
-def _dedupe_key(row):
-    event, source, _, _ = row
+def _dedupe_key(event, game):
     number = version_number(event.title)
-    if not number:
+    if not number or game is None:
         return ("event", event.id)
-    return (source.game, number, version_phase(event.title), event.starts_on,
+    return (game, number, version_phase(event.title), event.starts_on,
             event.starts_at, event.ends_on, event.ends_at)
 
 
@@ -26,19 +26,23 @@ class VersionContext:
         self._announcements = defaultdict(list)
         groups = {}
         for row in sorted(versions, key=lambda item: item[0].id):
-            event, source, _, announcement = row
-            primary = groups.setdefault(_dedupe_key(row), row)
+            event, source, revision, announcement = row
+            game = actual_game_name(source, revision)
+            primary = groups.setdefault(_dedupe_key(event, game), row)
             self.canonical[event.id] = primary
+            if game is None:
+                continue
             self._announcements[announcement.id].append(primary)
             if primary[0].id == event.id:
-                self.by_game[source.game].append(row)
+                self.by_game[game].append(row)
             else:
                 self.same_version_sources[primary[0].id].append(row)
 
     def for_activity(self, row):
         event, source, revision, announcement = row
+        game = actual_game_name(source, revision)
         versions = [
-            version for version in self.by_game[source.game]
+            version for version in self.by_game.get(game, ())
             if timedelta(0) <= event.starts_on - version[0].starts_on <= LOOKBACK
         ]
         if not versions:
@@ -52,7 +56,7 @@ class VersionContext:
 
         number = next((value for text in (event.title, event.evidence_excerpt or "", revision.title)
                        if (value := version_number(text))), None)
-        if not number and source.game == "重返未来：1999":
+        if not number and game == "重返未来：1999":
             hashtag = VERSION_HASHTAG.search(revision.body)
             number = hashtag[1] if hashtag else None
         if number:
@@ -89,13 +93,13 @@ class VersionContext:
         return None
 
     def for_phase(self, row):
-        event, source, _, _ = row
+        event, source, revision, _ = row
         phase = version_phase(event.title)
         number = version_number(event.title)
         if not phase or not number:
             return None
         matches = [
-            version for version in self.by_game[source.game]
+            version for version in self.by_game.get(actual_game_name(source, revision), ())
             if version_number(version[0].title) == number and not version_phase(version[0].title)
             and timedelta(0) <= event.starts_on - version[0].starts_on <= LOOKBACK
         ]

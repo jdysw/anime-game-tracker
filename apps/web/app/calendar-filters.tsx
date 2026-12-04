@@ -57,8 +57,9 @@ export function filtersActive(filters: Filters) {
 
 export function matchesSchedule(item: Filterable, filters: Filters, now: string) {
   const end = item.ends_on || item.starts_on;
+  const matchesKind = filters.kinds.length ? filters.kinds.includes(item.kind) : item.kind !== "activity";
   if (filters.hiddenGames.includes(item.game) ||
-      (filters.kinds.length && !filters.kinds.includes(item.kind)) ||
+      !matchesKind ||
       (filters.games.length && !filters.games.includes(item.game)) ||
       (filters.from && end < filters.from) || (filters.to && item.starts_on > filters.to)) return false;
   const searchable = (item.title + " " + item.game).normalize("NFKC").toLowerCase();
@@ -73,6 +74,11 @@ export function matchesSchedule(item: Filterable, filters: Filters, now: string)
 
 function toggle<T>(values: T[], target: T): T[] {
   return values.includes(target) ? values.filter(value => value !== target) : [...values, target];
+}
+
+export function toggleKind(kinds: Kind[], target: Kind): Kind[] {
+  if (target === "activity") return kinds.includes(target) ? [] : [target];
+  return toggle(kinds.filter(kind => kind !== "activity"), target);
 }
 
 export default function CalendarFilters({ filters, games, onChange }: {
@@ -109,13 +115,20 @@ export default function CalendarFilters({ filters, games, onChange }: {
           onChange={event => onChange({ ...filters, query: event.target.value })} />
       </label>
       <fieldset className="filter-field filter-kinds">
-        <legend>事件类型</legend>
+        <legend>事件类型 <span className="filter-kind-note" id="activity-filter-note">限时活动单独查看</span></legend>
         <div className="filters">
           <button type="button" aria-pressed={!filters.kinds.length}
-            onClick={() => onChange({ ...filters, kinds: [] })}>全部</button>
-          {(Object.keys(labels) as Kind[]).map(kind => <button key={kind} type="button" className={"kind-" + kind}
-            aria-pressed={filters.kinds.includes(kind)}
-            onClick={() => onChange({ ...filters, kinds: toggle(filters.kinds, kind) })}>{labels[kind]}</button>)}
+            aria-describedby="activity-filter-note" onClick={() => onChange({ ...filters, kinds: [] })}>全部</button>
+          {(Object.keys(labels) as Kind[]).filter(kind => kind !== "activity").map(kind =>
+            <button key={kind} type="button" className={"kind-" + kind}
+              aria-pressed={filters.kinds.includes(kind)}
+              onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, kind) })}>{labels[kind]}</button>)}
+          <span className="filter-activity-option">
+            <button type="button" className="kind-activity" aria-pressed={filters.kinds.includes("activity")}
+              onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, "activity") })}>
+              {labels.activity}
+            </button>
+          </span>
         </div>
       </fieldset>
       <label className="filter-field">

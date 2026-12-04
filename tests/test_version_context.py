@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from apps.api import main
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, Event, Source
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
 from workers.cn_games_review import cn_official_candidates, wuwa_version_activities
 
 
@@ -68,3 +68,89 @@ def test_version_projection_links_activities_and_keeps_duplicate_announcement_ev
         assert [item["id"] for item in relations["phases"]] == [5]
         assert [item["url"] for item in relations["sources"]] == ["https://example.test/2"]
         assert client.get("/events/3/relations", params=show_all).json()["version"]["id"] == 1
+
+
+def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    stamp = "2026-12-01T10:00:00+08:00"
+    reverse = "重返未来：1999"
+    nte = "异环"
+    aggregate = "gacha-core-cn"
+    with Session(engine) as db, db.begin():
+        db.add_all([
+            Source(key=key, name=name, game=game, url="https://example.test", region="CN")
+            for key, name, game in (
+                ("re1999-cn", "重返未来官网", reverse),
+                ("re1999-cn-weibo", "重返未来官方微博", reverse),
+                ("nte-cn", "异环官网", nte),
+                (aggregate, "聚合引擎", "聚合卡池"),
+                ("taptap-cn-launches", "TapTap", "新游开服"),
+            )
+        ])
+        for event_id, source_key, kind, title, body, day, active in (
+            (1, "re1999-cn", "version", "3.8版本更新", f"游戏：{nte}", 1, True),
+            (2, "nte-cn", "version", "3.8版本更新", "", 1, True),
+            (3, "re1999-cn-weibo", "version", "3.8版本维护", "", 1, True),
+            (4, aggregate, "activity", "3.8版本轮换征集", f"游戏：{reverse}", 2, True),
+            (5, aggregate, "activity", "3.8版本限定棋盘", f"游戏：{nte}", 2, True),
+            (6, aggregate, "activity", "3.8版本限时探索", f"游戏：{nte}", 2, True),
+            (7, aggregate, "activity", "3.8版本限时卡池", "游戏：仅聚合游戏", 2, True),
+            (8, aggregate, "activity", "3.8版本限时卡池", "游戏：\n卡池名称：未知", 2, True),
+            (9, aggregate, "version", "3.8版本更新", f"游戏：{nte}", 1, True),
+            (10, aggregate, "version", "3.8版本下半开启", f"游戏：{reverse}", 3, True),
+            (11, aggregate, "version", "3.8版本更新", f"游戏：{nte}\n游戏：{reverse}", 1, True),
+            (12, aggregate, "version", "3.8版本更新", "", 1, True),
+            (13, aggregate, "activity", "3.8版本限时卡池", "游戏：已撤下游戏", 2, False),
+            (14, "taptap-cn-launches", "launch", "新游公测", "游戏：仅开服游戏", 2, True),
+            (15, aggregate, "activity", "3.8版本限时卡池", "游戏：聚合卡池", 2, True),
+            (16, aggregate, "activity", "限时卡池", f"游戏：{reverse}", 1, True),
+        ):
+            url = f"https://example.test/{event_id}"
+            db.add(Announcement(id=event_id, source_key=source_key, external_id=str(event_id), observed_at=stamp))
+            db.add(AnnouncementRevision(id=event_id, announcement_id=event_id, digest=str(event_id),
+                                        title=title, url=url, body=body, observed_at=stamp))
+            fields = dict(evidence_id=event_id, title=title, kind=kind, starts_on=date(2026, 12, day),
+                          active=active, evidence_excerpt=f"证据 {event_id}")
+            db.add(Event(id=event_id, announcement_id=event_id, event_key="1", **fields))
+            db.add(EventRevision(event_id=event_id, **fields))
+
+    with TestClient(main.app) as client:
+        params = {"start": "2026-12-01", "end": "2026-12-04"}
+        rows = {row["id"]: row for row in client.get("/events", params=params).json()}
+        assert set(rows) == {1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16}
+        assert {row["id"] for row in client.get("/events", params={**params, "kind": "banner"}).json()} == {
+            4, 5, 7, 8, 15, 16,
+        }
+        assert client.get("/games").json() == sorted([reverse, nte, "仅聚合游戏"])
+        assert rows[1]["game"] == reverse
+        assert rows[2]["game"] == nte
+        assert rows[14]["game"] == "仅开服游戏"
+        for event_id, game, version_id in ((4, reverse, 1), (5, nte, 2), (6, nte, 2), (10, reverse, 1)):
+            row = rows[event_id]
+            assert (row["game"], row["version"]["id"], row["source"]) == (game, version_id, "聚合引擎")
+            relations = client.get(f"/events/{event_id}/relations", params={"hide_other_activities": False})
+            assert relations.json()["version"] == rows[version_id]
+        for event_id in (7, 8, 11, 12, 15, 16):
+            assert rows[event_id]["version"] is None
+            assert client.get(f"/events/{event_id}/relations").json()["version"] is None
+
+        reverse_detail = client.get("/events/1/relations").json()
+        assert reverse_detail["activities"] == [rows[4]]
+        assert reverse_detail["phases"] == [rows[10]]
+        assert [item["url"] for item in reverse_detail["sources"]] == ["https://example.test/3"]
+        nte_detail = client.get("/events/2/relations").json()
+        assert nte_detail["activities"] == [rows[5]]
+        assert nte_detail["phases"] == []
+        assert [(item["url"], item["excerpt"]) for item in nte_detail["sources"]] == [
+            ("https://example.test/9", "证据 9"),
+        ]
+        assert client.get("/events/9/relations").json() == nte_detail
+        assert client.get("/events/6/history").status_code == 404
+        for event_id in (4, 5, 6):
+            params = {"hide_other_activities": False} if event_id == 6 else {}
+            change, = client.get(f"/events/{event_id}/history", params=params).json()
+            assert change["kind"] == rows[event_id]["kind"]
+            assert change["evidence"] == rows[event_id]["evidence"]
+    engine.dispose()

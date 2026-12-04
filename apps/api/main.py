@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from apps.api.admin import review_router
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.db import make_engine
+from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 from apps.api.version_context import LOOKBACK, VersionContext
 from workers.version_evidence import version_number, version_phase
@@ -82,7 +83,6 @@ def version_info(row):
 
 
 ICON_LINE = re.compile(r"^图标：(https://\S+)$", re.MULTILINE)
-GAME_LINE = re.compile(r"^游戏：(.+)$", re.MULTILINE)
 ALLOWED_ICON_SUFFIXES = (
     ".tapimg.com", ".hycdn.cn", ".mihoyo.com", ".kurogame.com", ".bluepoch.com", ".wanmei.com",
 )
@@ -100,11 +100,7 @@ def extract_icon_url(body: str) -> str | None:
 
 
 def display_game_name(source, revision) -> str:
-    if source.key in ("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn"):
-        match = GAME_LINE.search(revision.body or "")
-        if match:
-            return match.group(1).strip()
-    return source.game
+    return actual_game_name(source, revision) or source.game
 
 
 def public_kind_for(event, game_name: str) -> str:
@@ -177,8 +173,13 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
         row = db.execute(active_schedules().where(Event.id == event_id)).first()
         if row is None or not is_public(row, hide_other_activities):
             raise HTTPException(404, "事件不存在")
-        event, source, _, _ = row
-        query = active_schedules().where(Source.game == source.game)
+        event, source, revision, _ = row
+        if event.kind not in ("activity", "version"):
+            return {"version": None, "activities": [], "phases": [], "sources": []}
+        game = actual_game_name(source, revision)
+        if game is None:
+            return {"version": None, "activities": [], "phases": [], "sources": []}
+        query = active_schedules().where((Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES))
         context = VersionContext(db.execute(query.where(
             Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
             Event.starts_on <= event.starts_on + LOOKBACK,
@@ -186,9 +187,6 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
         if event.kind == "activity":
             parent = context.for_activity(row)
             return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
-        if event.kind != "version":
-            return {"version": None, "activities": [], "phases": [], "sources": []}
-
         canonical = context.canonical[event.id]
         primary = canonical[0]
         parent = context.for_phase(canonical)
@@ -201,7 +199,7 @@ def event_relations(event_id: int, hide_other_activities: bool = True):
             "activities": [schedule(activity, context) for activity in activities
                            if is_public(activity, hide_other_activities) and (match := context.for_activity(activity))
                            and match[0].id == primary.id],
-            "phases": [schedule(phase, context) for phase in context.by_game[source.game]
+            "phases": [schedule(phase, context) for phase in context.by_game[game]
                        if (match := context.for_phase(phase)) and match[0].id == primary.id],
             "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
                         for other in context.same_version_sources[primary.id]],
@@ -239,8 +237,7 @@ def collector_health():
 @app.get("/games")
 def games() -> list[str]:
     with Session(engine) as db:
-        # Only list games tracked for ongoing versions/activities (exclude launch-only & aggregate sources).
-        excluded_keys = ("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn", "silverpalace-cn-official")
+        excluded_keys = (*MULTI_GAME_SOURCES, "silverpalace-cn-official")
         tracked = list(db.scalars(
             select(Source.game).where(
                 Source.region == "CN",
@@ -254,13 +251,21 @@ def games() -> list[str]:
             .join(Event, Event.announcement_id == Announcement.id)
             .where(
                 Source.region == "CN",
-                Source.key.not_in(("taptap-cn-launches", "bilibili-cn-livestreams", "gacha-core-cn")),
+                Source.key.not_in(MULTI_GAME_SOURCES),
+                Source.game != "",
                 Event.active.is_(True),
                 Event.kind.in_(("version", "activity")),
             )
             .distinct(),
         ))
-        return sorted(set(tracked) | has_version_or_activity)
+        aggregate_evidence = active_schedules().where(
+            Source.key == "gacha-core-cn", Event.kind.in_(("version", "activity")),
+        ).with_only_columns(Source, AnnouncementRevision, maintain_column_froms=True).distinct()
+        aggregate_games = {
+            game for source, revision in db.execute(aggregate_evidence)
+            if (game := actual_game_name(source, revision)) is not None
+        }
+        return sorted(set(tracked) | has_version_or_activity | aggregate_games)
 
 
 @app.get("/events/{event_id}/history")
@@ -271,8 +276,8 @@ def history(event_id: int, hide_other_activities: bool = True):
             raise HTTPException(404, "事件不存在")
         announcement = db.get(Announcement, event.announcement_id)
         source = db.get(Source, announcement.source_key)
-        if not visible_on_calendar(source.game, event.kind, event.title, event.evidence_excerpt or "",
-                                   hide_other_activities=hide_other_activities):
+        revision = db.get(AnnouncementRevision, event.evidence_id)
+        if not is_public((event, source, revision, announcement), hide_other_activities):
             raise HTTPException(404, "事件不存在")
         query = select(EventRevision, AnnouncementRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
@@ -284,14 +289,14 @@ def history(event_id: int, hide_other_activities: bool = True):
             EventProposalReview.event_id == event_id,
             EventProposalReview.linked_event_revision_id.is_not(None),
         ).order_by(EventProposalReview.id.desc())
-        for review, revision, source, linked in db.execute(sources):
+        for review, revision, linked_source, linked in db.execute(sources):
             related[review.linked_event_revision_id].setdefault(
                 revision.announcement_id,
-                {"source": source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
+                {"source": linked_source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
             )
         return [
             {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
              "related_sources": list(related[change.id].values()),
-             **event_fields(change)}
+             **event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))}
             for change, revision in db.execute(query)
         ]
