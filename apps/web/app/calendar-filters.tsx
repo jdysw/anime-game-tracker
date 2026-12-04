@@ -42,6 +42,7 @@ const GAME_META: Record<string, { short: string; tone: string }> = {
   "鸣潮": { short: "鸣潮", tone: "game-wuwa" },
   "重返未来：1999": { short: "1999", tone: "game-re1999" },
   "异环": { short: "异环", tone: "game-nte" },
+  "最终幻想14": { short: "FF14", tone: "game-ffxiv" },
   "白银之城": { short: "白银之城", tone: "game-silverpalace" },
   "蓝色星原：旅谣": { short: "星原", tone: "game-promilia" },
 };
