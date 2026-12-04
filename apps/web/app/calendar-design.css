@@ -46,6 +46,8 @@
 .filter-activity-visibility input { margin: 0; width: 15px; height: 15px; accent-color: var(--green); }
 .filter-field { min-width: 0; border: 0; margin: 0; padding: 0; }
 .filter-field > span, .filter-field legend { display: block; padding: 0; margin: 0 0 5px; font-size: .76rem; color: var(--muted); }
+.filter-kind-note { margin-inline-start: 6px; }
+.filter-activity-option { display: inline-flex; border-inline-start: 1px solid var(--line); padding-inline-start: 7px; }
 .filter-field input, .filter-field select {
   min-width: 0; min-height: 34px; border: 1px solid #d5dfd3; border-radius: 5px;
   background: #fff; color: var(--ink); padding: 4px 8px; font: inherit; font-size: .84rem;
