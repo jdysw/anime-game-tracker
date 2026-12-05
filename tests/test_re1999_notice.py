@@ -13,7 +13,7 @@ from apps.api import main
 from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors import gacha_core
-from workers.collectors.re1999_notice import CN, NOTICE_URL, parse_r1999_notice
+from workers.collectors.re1999_notice import CN, INVESTIGATION_URL, NOTICE_URL, parse_r1999_notice
 from workers.gacha_core_review import run_gacha_core_review
 from workers.publishers.ingest import ingest
 
@@ -38,8 +38,10 @@ UPCOMING = [
     "【征集时间】12/31 5:00 - 1/21 4:59",
     "「湖的礼遇」限时征集",
     "【征集时间】12/24 5:00 - 1/11 4:59",
+    "【温馨提示】为保障司辰的征集体验，本次我们将公布4.2版本期间的所有【轮换征集】，具体内容如下。",
     "12月22日更新：赫多涅、数羊羔、命名日",
     "1月5日更新：纳西索斯、讣告人、空脑袋",
+    "1月19日更新：拉莫纳、婴儿蓝、沙丝绒",
     *CURRENT[:1], "【征集时间】12/10 10:00 - 1/21 4:59", CURRENT[-1],
     "「鬃毛邮报」鉴藏者特版", "【活动时间】12/10 10:00 - 1/21 4:59",
     "「时代遗留物」薄弱点：岩、灵",
@@ -75,8 +77,19 @@ def test_notice_selects_announced_windows_without_guessing_rotations():
     assert [entry["startTs"] for entry in schedule["events"][-3:]] == [
         ms("2027-01-01 05:00"), ms("2027-01-07 05:00"), ms("2027-01-14 05:00"),
     ]
-    assert not any("调查" in entry["title"] or "纳西索斯" in entry["title"]
-                   for rows in schedule.values() for entry in rows)
+    assert [(entry["title"], entry["day"]) for entry in schedule["rotation_updates"]] == [
+        ("轮换征集更新 · 赫多涅 / 数羊羔 / 命名日", "2026-12-22"),
+        ("轮换征集更新 · 纳西索斯 / 讣告人 / 空脑袋", "2027-01-05"),
+        ("轮换征集更新 · 拉莫纳 / 婴儿蓝 / 沙丝绒", "2027-01-19"),
+    ]
+    assert not any("纳西索斯" in entry["title"] for entry in schedule["gacha"])
+    assert [(entry["title"], entry["startTs"], entry["endTs"]) for entry in schedule["events"]
+            if entry.get("notice_url") == INVESTIGATION_URL] == [
+        (f"鬃毛邮报·{name}", ms(start), ms("2027-01-21 04:59")) for name, start in (
+            ("时代遗留物", "2026-12-10 10:00"), ("神话的遗闻", "2026-12-17 05:00"),
+            ("生命的饥馑", "2026-12-24 05:00"),
+        )
+    ]
     assert parse_r1999_notice({"code": 500, "data": fixture()["data"]}, NOW) == {}
 
 
@@ -160,22 +173,42 @@ process.on("exit", () => {{ if (calls !== 1) process.exitCode = 21; }});
             ends_on=datetime(2027, 1, 21).date(), ends_at="04:59",
         ))
     with TestClient(main.app) as client:
-        assert ingest(engine, None, **gacha_core.GACHA_CORE_SOURCE)["announcements"] == 11
-        assert run_gacha_core_review(engine) == {"published": 10, "needs_review": 0}
+        assert ingest(engine, None, **gacha_core.GACHA_CORE_SOURCE)["announcements"] == 17
+        assert run_gacha_core_review(engine) == {"published": 16, "needs_review": 0}
         assert ingest(engine, None, **gacha_core.GACHA_CORE_SOURCE)["announcements"] == 0
         assert run_gacha_core_review(engine)["published"] == 0
         args = {"start": "2026-12-10", "end": "2027-01-22", "kind": "banner"}
         banners = client.get("/events", params=args).json()
-        future = [row for row in banners if row["starts_on"] >= "2026-12-10"]
+        updates = [row for row in banners if row["title"].startswith("轮换征集更新 · ")]
+        assert [(row["starts_on"], row["starts_at"], row["ends_on"], row["ends_at"]) for row in updates] == [
+            ("2026-12-22", None, None, None), ("2027-01-05", None, None, None), ("2027-01-19", None, None, None),
+        ]
+        assert all("日更新" in row["evidence"]["excerpt"] for row in updates)
+        future = [row for row in banners if row["starts_on"] >= "2026-12-10" and row not in updates]
         assert len(future) == 4
         assert all(item["evidence"]["url"] == NOTICE_URL for item in future)
         assert all(item["game"] == "重返未来：1999" for item in future)
         assert "12/10" in next(item for item in future if "当夜也餍足" in item["title"])["evidence"]["excerpt"]
         params = {"start": "2027-01-01", "end": "2027-01-22", "hide_other_activities": False}
         activities = client.get("/events", params=params).json()
+        assert sum(row["evidence"]["url"] == INVESTIGATION_URL for row in activities) == 3
+        assert sum(row["title"] == "鬃毛邮报" for row in activities) == 1
         assert sum("白岸的誓约" in row["title"] for row in activities) == 1
         assert [row["title"] for row in activities if "群星征服战" in row["title"]] == ["群星征服战"]
-        assert [(row["title"], row["starts_on"]) for row in activities if row["starts_on"] >= "2027-01-01"] == [
+        assert [(row["title"], row["starts_on"]) for row in activities if row["kind"] == "activity" and row["starts_on"] >= "2027-01-01"] == [
             ("双重谐振", "2027-01-01"), ("吼吼狂欢夜", "2027-01-07"), ("风沙所隐之处", "2027-01-14"),
         ]
     engine.dispose()
+
+
+def test_supplement_is_scoped_to_edition_and_rotation_to_named_block():
+    payload = fixture()
+    notice = payload["data"][1]
+    notice["id"] += 1
+    localized = notice["contentMap"]["zh-CN"]
+    blocks = json.loads(localized["content"])
+    blocks.extend([{"content": "12月29日更新：不属于轮换征集"}])
+    localized["content"] = json.dumps(blocks)
+    schedule = parse_r1999_notice(payload, NOW)
+    assert len(schedule["rotation_updates"]) == 3
+    assert all("notice_url" not in row for row in schedule["events"])

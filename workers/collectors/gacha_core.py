@@ -119,12 +119,13 @@ def _merge_notice_schedule(current, announced, now_ms):
 
 def _notice_evidence(entry, lines):
     if entry.get("notice_id"):
-        lines.extend([
-            f"官方游戏内公告 #{entry['notice_id']}：{entry['notice_title']}",
-            f"公告开始原文：{entry['start_quote']}",
-            f"公告结束原文：{entry['end_quote']}",
-        ])
-        return NOTICE_URL
+        source = f"官方游戏内公告 #{entry['notice_id']}"
+        if entry.get("notice_url"):
+            source = "官方 TapTap 公告"
+        lines.extend([f"{source}：{entry['notice_title']}", f"公告开始原文：{entry['start_quote']}"])
+        if entry.get("end_quote"):
+            lines.append(f"公告结束原文：{entry['end_quote']}")
+        return entry.get("notice_url", NOTICE_URL)
     return GACHA_CORE_SOURCE["source_url"]
 
 
@@ -140,6 +141,15 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
         gacha_list = info.get("gacha") if isinstance(info.get("gacha"), list) else []
         if game_id == "r1999":
             gacha_list = _merge_notice_schedule(gacha_list, r1999_schedule.get("gacha"), ref_ms)
+            for update in r1999_schedule.get("rotation_updates", []):
+                key = f"{game_id}|notice-rotation|{update['notice_key']}"
+                lines = [f"游戏：{game_name}", f"轮换征集更新日期：{update['day']}"]
+                url = _notice_evidence(update, lines)
+                items.append(CollectedAnnouncement(
+                    external_id=f"gc-{game_id}-{sha256(key.encode()).hexdigest()[:12]}",
+                    title=update["title"][:180], url=url, body="\n".join(lines),
+                    content_kind="official_article",
+                ))
         # Skip empty-role hover sub-entries when a primary entry already covers the same time window.
         primary_windows_with_roles = {
             (_fmt_ts(e.get("startTs")), _fmt_ts(e.get("endTs")))
