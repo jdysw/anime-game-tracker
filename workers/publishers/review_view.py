@@ -68,7 +68,7 @@ def batch_details(db, batch_id, *, include_body=False):
         "candidates": [
             {**candidate, "number": number,
              "review": review_summary(decisions.get(number), current),
-             "possible_duplicates": duplicate_summary(db, source, candidate)
+             "possible_duplicates": duplicate_summary(db, source, revision, candidate)
              if current and number not in decisions else []}
             for number, candidate in enumerate(batch.candidates, 1)
         ],
@@ -97,11 +97,11 @@ def review_summary(decision, current):
             "schedule": decision.request.get("schedule")}
 
 
-def duplicate_summary(db, source, candidate):
+def duplicate_summary(db, source, revision, candidate):
     start = candidate.get("start")
     if start is None:
         return []
     clock = start.get("clock")
     return [event_summary(event) for event in possible_duplicates(
-        db, source, candidate["kind"], date.fromisoformat(start["day"]), clock[:5] if clock else None,
+        db, source, revision, candidate["kind"], date.fromisoformat(start["day"]), clock[:5] if clock else None,
     )]

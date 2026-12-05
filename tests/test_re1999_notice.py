@@ -139,8 +139,8 @@ process.on("exit", () => {{ if (calls !== 1) process.exitCode = 21; }});
         encoding="utf-8",
     )
     proc = subprocess.run(
-        ["node", "--import", str(preloader), str(gacha_core.BRIDGE_SCRIPT), "refresh", "--games", "r1999"],
-        env={**os.environ, "TZ": "UTC"}, check=True, capture_output=True, text=True, timeout=15,
+        ["node", "--import", preloader.as_uri(), str(gacha_core.BRIDGE_SCRIPT), "refresh", "--games", "r1999"],
+        env={**os.environ, "TZ": "UTC"}, check=True, capture_output=True, encoding="utf-8", timeout=15,
     )
     payload = json.loads(proc.stdout)
     assert payload["r1999Notice"]["data"][1]["id"] == 4181
@@ -166,15 +166,18 @@ process.on("exit", () => {{ if (calls !== 1) process.exitCode = 21; }});
         )
         db.add(revision)
         db.flush()
-        db.add(Event(
+        event = Event(
             announcement_id=announcement.id, event_key="fixture", evidence_id=revision.id,
             title=revision.title, kind="activity", active=True,
             starts_on=datetime(2026, 12, 10).date(), starts_at="10:00",
             ends_on=datetime(2027, 1, 21).date(), ends_at="04:59",
-        ))
+        )
+        db.add(event)
+        from workers.publishers.event_history import record
+        record(db, event, revision.id, active=True)
     with TestClient(main.app) as client:
         assert ingest(engine, None, **gacha_core.GACHA_CORE_SOURCE)["announcements"] == 17
-        assert run_gacha_core_review(engine) == {"published": 16, "needs_review": 0}
+        assert run_gacha_core_review(engine) == {"published": 17, "needs_review": 0}
         assert ingest(engine, None, **gacha_core.GACHA_CORE_SOURCE)["announcements"] == 0
         assert run_gacha_core_review(engine)["published"] == 0
         args = {"start": "2026-12-10", "end": "2027-01-22", "kind": "banner"}
@@ -194,6 +197,9 @@ process.on("exit", () => {{ if (calls !== 1) process.exitCode = 21; }});
         assert sum(row["evidence"]["url"] == INVESTIGATION_URL for row in activities) == 3
         assert sum(row["title"] == "鬃毛邮报" for row in activities) == 1
         assert sum("白岸的誓约" in row["title"] for row in activities) == 1
+        event, = [row for row in activities if "白岸的誓约" in row["title"]]
+        history = client.get(f"/events/{event['id']}/history", params={"hide_other_activities": False}).json()
+        assert history[0]["related_sources"][0]["url"] == NOTICE_URL
         assert [row["title"] for row in activities if "群星征服战" in row["title"]] == ["群星征服战"]
         assert [(row["title"], row["starts_on"]) for row in activities if row["kind"] == "activity" and row["starts_on"] >= "2027-01-01"] == [
             ("双重谐振", "2027-01-01"), ("吼吼狂欢夜", "2027-01-07"), ("风沙所隐之处", "2027-01-14"),

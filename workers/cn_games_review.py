@@ -2,6 +2,7 @@ import re
 from datetime import date, timedelta
 
 from workers.official_review import review_official_source
+from workers.publishers.event_matching import R1999_TIME_CHANGE
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.version_evidence import phase_candidates, version_number, version_phase
 
@@ -73,7 +74,7 @@ def _classify(title: str) -> str | None:
     return None
 
 
-def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=None, kind=None):
+def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=None, kind=None, confirmed_adjustment=False):
     if kind is None and (phase := phase_candidates(title, body)) is not None:
         return phase
     kind = kind or _classify(title)
@@ -83,7 +84,7 @@ def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=
         "kind": kind, "title": title, "title_quote": title, "start": None, "end": None,
         "automation_note": "公告未找到可直接核对的唯一北京时间区间，请对照原文复核。",
     }
-    if CANCEL.search(body):
+    if CANCEL.search(body) and not confirmed_adjustment:
         return [entry]
 
     lines = (body if schedule_text is None else schedule_text).splitlines()
@@ -242,7 +243,19 @@ def re1999_weibo_candidates(title: str, body: str):
 
 def run_cn_game_review(engine, game_key: str):
     source_key, extractor, reviewer = GAME_REVIEW_CONFIG[game_key]
-    extract = re1999_weibo_candidates if game_key == "re1999_weibo" else cn_official_candidates
+    extract = cn_official_candidates
+    if game_key in {"re1999", "re1999_weibo"}:
+        def extract(title, body, versions):
+            adjustments = R1999_TIME_CHANGE.findall(body)
+            if adjustments and not re.search(r"取消(?:本次|该)活动", body):
+                return cn_official_candidates(
+                    title, body, versions, schedule_text="\n".join(adjustments), kind="activity",
+                    confirmed_adjustment=True,
+                )
+            if game_key == "re1999_weibo":
+                if candidates := re1999_weibo_candidates(title, body):
+                    return candidates
+            return cn_official_candidates(title, body, versions)
     result = review_official_source(
         engine, source_key, extractor, reviewer, extract,
         match_version_number=True,

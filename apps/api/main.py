@@ -60,11 +60,9 @@ def event_fields(item, *, public_kind: str | None = None):
 
 
 def active_schedules():
-    return select(Event, Source, AnnouncementRevision, Announcement).join(
-        Announcement, Event.announcement_id == Announcement.id,
-    ).join(Source, Announcement.source_key == Source.key).join(
+    return select(Event, Source, AnnouncementRevision, Announcement).select_from(Event).join(
         AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id,
-    ).where(
+    ).join(Announcement, AnnouncementRevision.announcement_id == Announcement.id).join(Source).where(
         Event.active.is_(True), Source.region == "CN",
     )
 
@@ -274,14 +272,14 @@ def history(event_id: int, hide_other_activities: bool = True):
         event = db.get(Event, event_id)
         if event is None:
             raise HTTPException(404, "事件不存在")
-        announcement = db.get(Announcement, event.announcement_id)
-        source = db.get(Source, announcement.source_key)
         revision = db.get(AnnouncementRevision, event.evidence_id)
+        announcement = db.get(Announcement, revision.announcement_id)
+        source = db.get(Source, announcement.source_key)
         if not is_public((event, source, revision, announcement), hide_other_activities):
             raise HTTPException(404, "事件不存在")
-        query = select(EventRevision, AnnouncementRevision).join(
+        query = select(EventRevision, AnnouncementRevision, Announcement, Source).select_from(EventRevision).join(
             AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
-        ).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
+        ).join(Announcement).join(Source).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
         related = defaultdict(dict)
         sources = select(EventProposalReview, AnnouncementRevision, Source, Announcement).join(
             AnnouncementRevision, EventProposalReview.announcement_revision_id == AnnouncementRevision.id,
@@ -298,5 +296,5 @@ def history(event_id: int, hide_other_activities: bool = True):
             {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
              "related_sources": list(related[change.id].values()),
              **event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))}
-            for change, revision in db.execute(query)
+            for change, revision, announcement, source in db.execute(query)
         ]
