@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const labels = {
   launch: "开服",
@@ -17,9 +17,8 @@ export const KIND_PRIORITY: Record<Kind, number> = {
   banner: 3,
   activity: 4,
 };
-export type Timing = "" | "upcoming" | "active" | "ended";
 export type Filters = {
-  query: string; kinds: Kind[]; games: string[]; timing: Timing; from: string; to: string;
+  query: string; kinds: Kind[]; games: string[]; from: string; to: string;
   hiddenGames: string[];
 };
 type Filterable = {
@@ -29,7 +28,7 @@ type Filterable = {
 };
 
 export const emptyFilters: Filters = {
-  query: "", kinds: [], games: [], timing: "", from: "", to: "",
+  query: "", kinds: [], games: [], from: "", to: "",
   hiddenGames: [],
 };
 
@@ -53,10 +52,10 @@ export function gameBadge(game: string) {
 
 export function filtersActive(filters: Filters) {
   return Boolean(filters.query.trim() || filters.kinds.length || filters.games.length ||
-    filters.timing || filters.from || filters.to);
+    filters.from || filters.to);
 }
 
-export function matchesSchedule(item: Filterable, filters: Filters, now: string) {
+export function matchesSchedule(item: Filterable, filters: Filters) {
   const end = item.ends_on || item.starts_on;
   const matchesKind = filters.kinds.length ? filters.kinds.includes(item.kind) : item.kind !== "activity";
   if (filters.hiddenGames.includes(item.game) ||
@@ -65,12 +64,7 @@ export function matchesSchedule(item: Filterable, filters: Filters, now: string)
       (filters.from && end < filters.from) || (filters.to && item.starts_on > filters.to)) return false;
   const searchable = (item.title + " " + item.game).normalize("NFKC").toLowerCase();
   const terms = filters.query.normalize("NFKC").toLowerCase().trim().split(/\s+/);
-  if (!terms.every(term => searchable.includes(term))) return false;
-  if (!filters.timing) return true;
-  const begins = item.starts_on + "T" + (item.starts_at || "00:00");
-  const finishes = end + "T" + (item.ends_at || "23:59");
-  const state = now < begins ? "upcoming" : now > finishes ? "ended" : "active";
-  return filters.timing === state;
+  return terms.every(term => searchable.includes(term));
 }
 
 function toggle<T>(values: T[], target: T): T[] {
@@ -86,7 +80,9 @@ export default function CalendarFilters({ filters, games, onChange }: {
   filters: Filters; games: string[]; onChange: (filters: Filters) => void;
 }) {
   const [managing, setManaging] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [gameSearch, setGameSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const cleanGames = games.filter(game => game && game !== "新游开服");
   const visibleGames = cleanGames.filter(game => !filters.hiddenGames.includes(game));
   const hiddenCount = cleanGames.filter(game => filters.hiddenGames.includes(game)).length;
@@ -94,6 +90,34 @@ export default function CalendarFilters({ filters, games, onChange }: {
   const managedGames = cleanGames.filter(game =>
     !normalizedSearch || game.normalize("NFKC").toLowerCase().includes(normalizedSearch)
   );
+  const searchOpen = searching || Boolean(filters.query.trim());
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      event.preventDefault();
+      setSearching(true);
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function openSearch() {
+    if (searchOpen && !filters.query.trim()) {
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }
+
+  function closeSearch() {
+    setSearching(false);
+    if (filters.query) onChange({ ...filters, query: "" });
+  }
 
   function toggleHidden(game: string) {
     const nextHidden = toggle(filters.hiddenGames, game);
@@ -103,53 +127,65 @@ export default function CalendarFilters({ filters, games, onChange }: {
     onChange({ ...filters, hiddenGames: nextHidden, games: nextSelected });
   }
 
-  return <section className="calendar-filter-bar" aria-labelledby="filter-title">
-    <div className="calendar-filter-heading">
-      <h2 id="filter-title">筛选日程</h2>
-      {filtersActive(filters) && <button className="filter-reset" type="button"
-        onClick={() => onChange({ ...emptyFilters, hiddenGames: filters.hiddenGames })}>清除筛选</button>}
-    </div>
-    <div className="filter-fields">
-      <label className="filter-field filter-search">
-        <span>关键词</span>
-        <input type="search" value={filters.query} placeholder="搜索活动、版本或游戏"
-          onChange={event => onChange({ ...filters, query: event.target.value })} />
-      </label>
-      <fieldset className="filter-field filter-kinds">
-        <legend>事件类型 <span className="filter-kind-note" id="activity-filter-note">限时活动单独查看</span></legend>
-        <div className="filters">
-          <button type="button" aria-pressed={!filters.kinds.length}
-            aria-describedby="activity-filter-note" onClick={() => onChange({ ...filters, kinds: [] })}>全部</button>
-          {(Object.keys(labels) as Kind[]).filter(kind => kind !== "activity").map(kind =>
-            <button key={kind} type="button" className={"kind-" + kind}
-              aria-pressed={filters.kinds.includes(kind)}
-              onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, kind) })}>{labels[kind]}</button>)}
-          <span className="filter-activity-option">
-            <button type="button" className="kind-activity" aria-pressed={filters.kinds.includes("activity")}
-              onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, "activity") })}>
-              {labels.activity}
-            </button>
-          </span>
-        </div>
-      </fieldset>
-      <label className="filter-field">
-        <span>日程状态</span>
-        <select value={filters.timing} onChange={event => onChange({ ...filters, timing: event.target.value as Timing })}>
-          <option value="">全部状态</option>
-          <option value="upcoming">未开始</option>
-          <option value="active">进行中</option>
-          <option value="ended">已结束</option>
-        </select>
-      </label>
-    </div>
-    {cleanGames.length > 0 && <fieldset className="filter-field filter-games-row">
-      <div className="filter-games-head">
-        <legend>游戏</legend>
-        <button type="button" className={"game-manage-trigger" + (hiddenCount > 0 ? " has-hidden" : "")}
-          aria-expanded={managing} onClick={() => setManaging(value => !value)}>
-          {managing ? "收起管理" : hiddenCount > 0 ? `管理显示 · 已隐藏 ${hiddenCount}` : "管理显示"}
-        </button>
+  return <section className="calendar-filter-bar" aria-label="筛选日程">
+    <div className="filter-top-row">
+      <div className="filters filter-kinds-group" role="group" aria-label="事件类型">
+        <button type="button" aria-pressed={!filters.kinds.length}
+          title="展示开服、版本更新、前瞻直播与卡池（限时活动单独查看）"
+          onClick={() => onChange({ ...filters, kinds: [] })}>全部</button>
+        {(Object.keys(labels) as Kind[]).filter(kind => kind !== "activity").map(kind =>
+          <button key={kind} type="button" className={"kind-" + kind}
+            aria-pressed={filters.kinds.includes(kind)}
+            onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, kind) })}>{labels[kind]}</button>)}
+        <span className="filter-activity-option">
+          <button type="button" className="kind-activity" aria-pressed={filters.kinds.includes("activity")}
+            title="单独查看非卡池限时活动"
+            onClick={() => onChange({ ...filters, kinds: toggleKind(filters.kinds, "activity") })}>
+            {labels.activity}
+          </button>
+        </span>
       </div>
+
+      <div className="filter-tools">
+        <button type="button" className={"filter-tool-btn" + (searchOpen ? " is-active" : "")}
+          aria-expanded={searchOpen} title="搜索角色、卡池或活动（快捷键 /）" onClick={openSearch}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <span>搜索</span>
+        </button>
+        {cleanGames.length > 0 && <button type="button"
+          className={"filter-tool-btn" + (hiddenCount > 0 ? " has-hidden" : "") + (managing ? " is-active" : "")}
+          aria-expanded={managing} onClick={() => setManaging(value => !value)}>
+          {managing ? "完成管理" : hiddenCount > 0 ? `已隐藏 ${hiddenCount}` : "管理游戏"}
+        </button>}
+        {filtersActive(filters) && <button type="button" className="filter-reset"
+          onClick={() => { setSearching(false); onChange({ ...emptyFilters, hiddenGames: filters.hiddenGames }); }}>
+          清除
+        </button>}
+      </div>
+    </div>
+
+    {searchOpen && <div className="filter-search-drawer">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M20 20l-3.5-3.5" />
+      </svg>
+      <input
+        ref={searchInputRef}
+        type="search"
+        value={filters.query}
+        placeholder="搜索角色、卡池、版本或活动名…"
+        onChange={event => onChange({ ...filters, query: event.target.value })}
+        onKeyDown={event => { if (event.key === "Escape") closeSearch(); }}
+      />
+      <button type="button" className="filter-search-close" onClick={closeSearch}>
+        {filters.query ? "清空" : "收起"}
+      </button>
+    </div>}
+
+    {cleanGames.length > 0 && <div className="filter-games-row" role="group" aria-label="游戏筛选">
       <div className="filters">
         <button type="button" aria-pressed={!filters.games.length}
           onClick={() => onChange({ ...filters, games: [] })}>
@@ -191,6 +227,6 @@ export default function CalendarFilters({ filters, games, onChange }: {
           {managedGames.length === 0 && <p className="game-manager-empty">没有匹配的游戏。</p>}
         </div>
       </div>}
-    </fieldset>}
+    </div>}
   </section>;
 }

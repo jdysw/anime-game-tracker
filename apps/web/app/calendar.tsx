@@ -6,7 +6,7 @@ import zhCn from "@fullcalendar/core/locales/zh-cn";
 import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import CalendarFilters, { KIND_PRIORITY, emptyFilters, filtersActive, gameBadge, labels, matchesSchedule } from "./calendar-filters";
-import type { Filters, Kind, Timing } from "./calendar-filters";
+import type { Filters, Kind } from "./calendar-filters";
 type Evidence = { title: string; url: string; observed_at: string; excerpt: string | null };
 type VersionRef = { id: number; title: string; number: string | null };
 type Schedule = {
@@ -194,7 +194,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [listAttempt, setListAttempt] = useState(0);
   const [games, setGames] = useState<string[]>([]);
   const [schedulePreviews, setSchedulePreviews] = useState<SchedulePreview[]>([]);
-  const [now, setNow] = useState(initialDate + "T" + initialTime);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
   const [relations, setRelations] = useState<Relations | null>(null);
@@ -260,12 +259,10 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const validKinds = new Set<Kind>(["launch", "version", "livestream", "banner", "activity"]);
-    const validTimings = new Set<Timing>(["", "upcoming", "active", "ended"]);
     const nextView = params.get("view");
     if (nextView === "month" || nextView === "week") setView("month");
     else if (nextView === "list") setView("list");
     if (params.get("range") === "30d") setOnlyNext30Days(true);
-    const timing = (params.get("timing") ?? "") as Timing;
     let hiddenGames: string[] = [];
     try {
       const saved = JSON.parse(window.localStorage.getItem("tracker_hidden_games") || "[]");
@@ -278,7 +275,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       query: params.get("q") ?? "",
       kinds: kinds.includes("activity") ? ["activity"] : kinds,
       games: (params.get("games")?.split(",").filter(Boolean) ?? []),
-      timing: validTimings.has(timing) ? timing : "",
       from: "",
       to: "",
       hiddenGames,
@@ -304,20 +300,10 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     if (filters.query.trim()) params.set("q", filters.query.trim());
     if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
     if (filters.games.length) params.set("games", filters.games.join(","));
-    if (filters.timing) params.set("timing", filters.timing);
     const qs = params.toString();
     const target = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
     window.history.replaceState(null, "", target);
   }, [filters, view, onlyNext30Days]);
-
-  useEffect(() => {
-    const formatter = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    });
-    const clock = window.setInterval(() => setNow(formatter.format(new Date()).replace(" ", "T")), 30000);
-    return () => window.clearInterval(clock);
-  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -429,19 +415,18 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     if (listEnd && (!day || day >= listEnd)) return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
     return (!filters.kinds.length || filters.kinds.includes(item.kind))
-      && (!filters.timing || filters.timing === "upcoming")
       && (!filters.games.length || filters.games.includes(item.game))
       && !filters.hiddenGames.includes(item.game)
       && filters.query.normalize("NFKC").toLowerCase().trim().split(/\s+/).every(term => searchable.includes(term));
   });
-  const events = useMemo(() => (calendarRows ?? []).filter(item => matchesSchedule(item, filters, now))
+  const events = useMemo(() => (calendarRows ?? []).filter(item => matchesSchedule(item, filters))
     .map(item => ({
       id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
       end: item.ends_on ? nextDay(item.ends_on) : undefined,
       classNames: ["kind-" + item.kind, gameBadge(item.game).tone],
       interactive: true, extendedProps: { schedule: item, kindOrder: KIND_PRIORITY[item.kind] },
-    })), [calendarRows, filters, now]);
-  const filteredAgenda = agenda?.filter(item => matchesSchedule(item, filters, now));
+    })), [calendarRows, filters]);
+  const filteredAgenda = agenda?.filter(item => matchesSchedule(item, filters));
   const today = filteredAgenda?.filter(item => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
     .sort((left, right) => compareSchedulePriority(left, right)
       || Number(right.starts_on === initialDate) - Number(left.starts_on === initialDate));
@@ -450,7 +435,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const displayed = agendaView === "today" ? today : upcoming;
   const months = new Map<string, Map<string, TimelineItem[]>>();
   const matchedList = listRows && [
-    ...listRows.filter(item => matchesSchedule(item, filters, now)),
+    ...listRows.filter(item => matchesSchedule(item, filters)),
     ...visiblePreviews,
   ]
     .sort((left, right) => {
