@@ -194,7 +194,8 @@ def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "versio
         earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
         latest = date.fromisoformat(max(preview.latest for preview in catalog))
         rows = db.execute(active_schedules().where(
-            Source.key.in_(sources), Event.kind.in_({"activity" if row.kind == "banner" else "version" for row in active}),
+            (Source.key.in_(sources)) | (Event.kind == "launch"),
+            Event.kind.in_({"activity", "version", "launch"}),
             Event.starts_on >= earliest, Event.starts_on <= latest,
         )).all()
         announcements = db.execute(

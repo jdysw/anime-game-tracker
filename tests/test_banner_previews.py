@@ -207,3 +207,52 @@ def test_silverpalace_official_collector_publishes_dated_banners_and_replaces_pr
         banners = client.get("/events", params={"start": "2026-12-14", "end": "2027-01-05", "kind": "banner"}).json()
         assert {item["id"] for item in banners} == {item["event_id"] for item in cards if item["event_id"]}
     engine.dispose()
+
+
+def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'anchors.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+
+    with TestClient(main.app) as client:
+        rows = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-05"}).json()}
+        # 白银之城 1.0 第一期与第二期均锚定至 1.0 公测日期 2026-12-14
+        for preview_id in ("silver-cinderella", "silver-cinderella-motive", "silver-red-rose", "silver-red-rose-motive"):
+            assert rows[preview_id]["estimated_on"] == "2026-12-14"
+        assert "第二期日期待公布" in rows["silver-red-rose"]["estimate"]
+
+        # 原神 7.3 下半无独立日期，默认锚定至 7.3 版本日期 2026-12-16
+        for preview_id in ("genshin-73-nicole", "genshin-73-varka"):
+            assert rows[preview_id]["estimated_on"] == "2026-12-16"
+            assert "下半日期待公布" in rows[preview_id]["estimate"]
+
+        # 异环 1.6 下半绘莉默认锚定至 1.6 版本预计日期 2026-12-17
+        assert rows["nte-hotori"]["estimated_on"] == "2026-12-17"
+        assert "下半日期待公布" in rows["nte-hotori"]["estimate"]
+
+        # 若数据库中存在已确认的开服或版本更新事件，未定档的卡池自动跟随该日期
+        with Session(engine) as db, db.begin():
+            db.add(Source(key="taptap-cn-launches", game="聚合开服", name="TapTap", url="https://example.test", region="CN"))
+            db.add(Announcement(id=1, source_key="taptap-cn-launches", external_id="launch-1", observed_at="2026-12-06"))
+            db.flush()
+            db.add(AnnouncementRevision(id=1, announcement_id=1, digest="l1", title="白银之城公测开服",
+                                        body="游戏：白银之城", url="https://example.test/launch", observed_at="2026-12-06"))
+            db.flush()
+            db.add(Event(announcement_id=1, evidence_id=1, event_key="l1", title="白银之城公测开服",
+                         kind="launch", starts_on=date(2026, 12, 15), active=True))
+
+            db.add(Source(key="nte-cn", game="异环", name="异环官网", url="https://example.test", region="CN"))
+            db.add(Announcement(id=2, source_key="nte-cn", external_id="ver-16", observed_at="2026-12-06"))
+            db.flush()
+            db.add(AnnouncementRevision(id=2, announcement_id=2, digest="v16", title="1.6版本「绯愿的终幕曲」更新公告",
+                                        body="", url="https://example.test/v16", observed_at="2026-12-06"))
+            db.flush()
+            db.add(Event(announcement_id=2, evidence_id=2, event_key="v16", title="1.6版本「绯愿的终幕曲」更新公告",
+                         kind="version", starts_on=date(2026, 12, 19), active=True))
+
+        updated = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-05"}).json()}
+        assert updated["silver-red-rose"]["estimated_on"] == "2026-12-15"
+        assert "开服日期" in updated["silver-red-rose"]["estimate"]
+        assert updated["nte-hotori"]["estimated_on"] == "2026-12-19"
+        assert "版本日期" in updated["nte-hotori"]["estimate"]
+    engine.dispose()

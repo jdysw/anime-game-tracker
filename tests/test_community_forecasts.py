@@ -65,7 +65,8 @@ def test_community_task_is_scheduled_and_snapshot_revises_without_formal_events(
         current = {item["id"]: item for item in nte()}
         assert current["nte-nitsa"]["estimated_on"] == "2026-12-18"
         assert current["version-nte-16"]["estimated_on"] == "2026-12-18"
-        assert current["nte-hotori"]["estimated_on"] is None
+        assert current["nte-hotori"]["estimated_on"] == "2026-12-18"
+        assert "下半日期待公布" in current["nte-hotori"]["estimate"]
         for error in (httpx.HTTPStatusError, community_forecasts.ArchiveUnavailable):
             with pytest.raises(error):
                 ingest(engine, None, **TAPTAP.source)

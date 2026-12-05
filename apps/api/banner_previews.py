@@ -230,7 +230,80 @@ def _official_announcement(preview, row):
     return _mentions(title, preview.aliases)
 
 
+def _edition_anchors(rows, announcements, catalog):
+    anchors: dict[tuple[str, str], tuple[str, str]] = {}
+    editions: dict[tuple[str, str], list[SchedulePreview]] = {}
+    for item in catalog:
+        editions.setdefault((item.game, item.version), []).append(item)
+
+    for (game, version), items in editions.items():
+        lower = min(item.earliest for item in items)
+        upper = max(item.latest for item in items)
+
+        # 1. Confirmed version event in DB
+        version_events = [
+            row for row in rows
+            if row[0].kind == "version"
+            and _official_source(items[0], row[1], row[2], row[3])
+            and lower <= row[0].starts_on.isoformat() <= upper
+            and not version_phase(row[0].title)
+            and not any(phase in row[0].title for phase in PHASES)
+            and (version_number(row[0].title) == version
+                 or any(_same_version(item, row[0].title) for item in items if item.kind == "version"))
+        ]
+        if version_events:
+            latest_event = max(version_events, key=lambda row: (row[2].observed_at, row[2].id))
+            anchors[(game, version)] = (latest_event[0].starts_on.isoformat(), "version")
+            continue
+
+        # 2. Version preview in catalog (announced_on, verified official announcement, or estimated_on)
+        version_previews = [item for item in items if item.kind == "version"]
+        found_version_day = None
+        for vp in version_previews:
+            if vp.announced_on:
+                found_version_day = vp.announced_on
+                break
+            verified_days = [
+                (_announced_release_day(vp, row[0]), row[0].observed_at, row[0].id)
+                for row in announcements if _official_announcement(vp, row)
+            ]
+            verified_days = [entry for entry in verified_days if entry[0]]
+            if verified_days:
+                found_version_day = max(verified_days, key=lambda entry: (entry[1], entry[2]))[0]
+                break
+            if vp.estimated_on:
+                found_version_day = vp.estimated_on
+                break
+        if found_version_day:
+            anchors[(game, version)] = (found_version_day, "version")
+            continue
+
+        # 3. Confirmed launch event in DB for this game within the edition window
+        launch_events = [
+            row for row in rows
+            if row[0].kind == "launch"
+            and (actual_game_name(row[1], row[2]) or row[1].game) == game
+            and lower <= row[0].starts_on.isoformat() <= upper
+        ]
+        if launch_events:
+            latest_launch = max(launch_events, key=lambda row: (row[2].observed_at, row[2].id))
+            anchors[(game, version)] = (latest_launch[0].starts_on.isoformat(), "launch")
+            continue
+
+        # 4. Phase-1 (上半 / 第一期) banner in the same edition that already carries a date
+        phase1_days = [
+            item.announced_on or item.estimated_on
+            for item in items
+            if item.kind == "banner" and item.phase in ("上半", "第一期") and (item.announced_on or item.estimated_on)
+        ]
+        if phase1_days:
+            anchors[(game, version)] = (min(phase1_days), "launch" if version == "1.0" else "version")
+
+    return anchors
+
+
 def schedule_previews(rows, announcements, active, catalog):
+    anchors = _edition_anchors(rows, announcements, catalog)
     result = []
     for preview in active:
         edition = [item for item in catalog if (item.kind, item.game, item.version) == (
@@ -267,12 +340,26 @@ def schedule_previews(rows, announcements, active, catalog):
                     title, source_name, url = revision.title, source.name, official_url
                 else:
                     verified = None
+            announced_on = (_announced_release_day(preview, verified[0])
+                            if verified and preview.kind == "version" else preview.announced_on)
+            estimate = None if verified else preview.estimate
+            estimated_on = None if verified else preview.estimated_on
+            if preview.kind == "banner" and not announced_on and not estimated_on:
+                anchor = anchors.get((preview.game, preview.version))
+                if anchor:
+                    anchor_day, anchor_kind = anchor
+                    estimated_on = anchor_day
+                    if not verified and not estimate:
+                        anchor_label = "开服" if anchor_kind == "launch" else "版本"
+                        if preview.phase in ("下半", "第二期"):
+                            estimate = f"{preview.phase}日期待公布 · 暂按 {preview.version} {anchor_label}日期"
+                        else:
+                            estimate = f"预计随 {preview.version} {anchor_label}上线"
             result.append({
                 **common, "title": title, "status": "official_preview" if preview.official or verified else "forecast",
-                "estimate": None if verified else preview.estimate,
-                "estimated_on": None if verified else preview.estimated_on, "starts_on": None, "ends_on": None,
-                "announced_on": (_announced_release_day(preview, verified[0])
-                                 if verified and preview.kind == "version" else preview.announced_on),
+                "estimate": estimate,
+                "estimated_on": estimated_on, "starts_on": None, "ends_on": None,
+                "announced_on": announced_on,
                 "starts_at": None, "ends_at": None, "source": source_name, "url": url, "event_id": None,
                 "source_checked_at": None if verified else preview.source_checked_at,
             })

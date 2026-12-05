@@ -19,7 +19,7 @@ type Schedule = {
 };
 type Relations = { version: Schedule | null; activities: Schedule[]; phases: Schedule[]; sources: Evidence[] };
 type SchedulePreview = {
-  id: string; game: string; version: string; phase: string; kind: "banner" | "version"; title: string;
+  id: string; game: string; version: string; phase: string; pool?: string; kind: "banner" | "version"; title: string;
   status: "forecast" | "official_preview" | "confirmed"; estimate: string | null;
   estimated_on: string | null; announced_on: string | null;
   source: string; url: string; event_id: number | null; starts_on: string | null; starts_at: string | null;
@@ -95,6 +95,32 @@ function compareSchedulePriority(left: Schedule, right: Schedule) {
   return (KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind])
     || (left.starts_at ?? "").localeCompare(right.starts_at ?? "")
     || left.id - right.id;
+}
+
+function phaseRank(phase: string) {
+  if (phase === "上半" || phase === "第一期") return 0;
+  if (phase === "下半" || phase === "第二期") return 1;
+  return 2;
+}
+
+function poolRank(pool?: string) {
+  if (pool === "role") return 0;
+  if (pool === "weapon") return 1;
+  return 2;
+}
+
+function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) {
+  const byKind = KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind];
+  if (byKind) return byKind;
+  if ("evidence" in left && "evidence" in right) return compareSchedulePriority(left, right);
+  const byConfirmed = Number("evidence" in right) - Number("evidence" in left);
+  if (byConfirmed) return byConfirmed;
+  const a = left as SchedulePreview;
+  const b = right as SchedulePreview;
+  return a.game.localeCompare(b.game, "zh-CN")
+    || (phaseRank(a.phase) - phaseRank(b.phase))
+    || (poolRank(a.pool) - poolRank(b.pool))
+    || a.id.localeCompare(b.id);
 }
 
 const weekdayLabel = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
@@ -411,8 +437,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
       const rightDay = timelineDay(right, listFrom) || "9999-12-31";
       const byDay = leftDay.localeCompare(rightDay);
       if (byDay) return byDay;
-      if ("evidence" in left && "evidence" in right) return compareSchedulePriority(left, right);
-      return Number("evidence" in right) - Number("evidence" in left);
+      return compareTimelineSameDay(left, right);
     });
   for (const item of matchedList ?? []) {
     const day = timelineDay(item, listFrom);
