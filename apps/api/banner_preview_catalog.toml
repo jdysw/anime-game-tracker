@@ -228,3 +228,31 @@ announced_on = "2026-12-22"
 source = "鸣潮官方预告"
 url = "https://www.taptap.cn/moment/877876345030312995"
 official = true
+
+[[preview]]
+id = "version-silver-10"
+kind = "version"
+game = "白银之城"
+version = "1.0"
+title = "1.0 公测版本「焚尽灰姑娘」"
+aliases = ["焚尽灰姑娘", "1.0版本", "公测版本"]
+earliest = "2026-12-12"
+latest = "2026-12-20"
+announced_on = "2026-12-14"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true
+
+[[preview]]
+id = "version-silver-11"
+kind = "version"
+game = "白银之城"
+version = "1.1"
+title = "1.1 版本「旧愿与新雪」"
+aliases = ["旧愿与新雪", "1.1版本"]
+earliest = "2027-01-20"
+latest = "2027-02-05"
+announced_on = "2027-01-25"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true

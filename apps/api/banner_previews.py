@@ -300,7 +300,19 @@ def _edition_anchors(rows, announcements, catalog):
             anchors[(game, version)] = (latest_event[0].starts_on.isoformat(), "version")
             continue
 
-        # 2. Version preview in catalog (announced_on, verified official announcement, or estimated_on)
+        # 2. Confirmed launch event in DB for this game within the edition window (for 1.0 launch)
+        launch_events = [
+            row for row in rows
+            if row[0].kind == "launch"
+            and (actual_game_name(row[1], row[2]) or row[1].game) == game
+            and lower <= row[0].starts_on.isoformat() <= upper
+        ]
+        if launch_events:
+            latest_launch = max(launch_events, key=lambda row: (row[2].observed_at, row[2].id))
+            anchors[(game, version)] = (latest_launch[0].starts_on.isoformat(), "launch")
+            continue
+
+        # 3. Version preview in catalog (announced_on, verified official announcement, or estimated_on)
         version_previews = [item for item in items if item.kind == "version"]
         found_version_day = None
         for vp in version_previews:
@@ -320,18 +332,6 @@ def _edition_anchors(rows, announcements, catalog):
                 break
         if found_version_day:
             anchors[(game, version)] = (found_version_day, "version")
-            continue
-
-        # 3. Confirmed launch event in DB for this game within the edition window
-        launch_events = [
-            row for row in rows
-            if row[0].kind == "launch"
-            and (actual_game_name(row[1], row[2]) or row[1].game) == game
-            and lower <= row[0].starts_on.isoformat() <= upper
-        ]
-        if launch_events:
-            latest_launch = max(launch_events, key=lambda row: (row[2].observed_at, row[2].id))
-            anchors[(game, version)] = (latest_launch[0].starts_on.isoformat(), "launch")
             continue
 
         # 4. Phase-1 (上半 / 第一期) banner in the same edition that already carries a date

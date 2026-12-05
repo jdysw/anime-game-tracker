@@ -22,6 +22,7 @@ CYCLE_RULES: dict[str, VersionCycleRule] = {
         VersionCycleRule("绝区零", "zzz", 42),
         VersionCycleRule("鸣潮", "wuwa", 42),
         VersionCycleRule("重返未来：1999", "re1999", 42),
+        VersionCycleRule("白银之城", "silverpalace", 42),
     )
 }
 
