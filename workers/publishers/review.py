@@ -6,12 +6,13 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from apps.api.game_identity import actual_game_name
 from apps.api.models import (
     Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
 )
 from workers.processors.proposals import LocalDateTime, Proposals
 from workers.publishers.event_history import record
-from workers.publishers.event_matching import game_events, possible_duplicates, same_schedule
+from workers.publishers.event_matching import game_event_rows, match_r1999_activity, possible_duplicates, r1999_priority, same_schedule
 
 Kind = Literal["launch", "version", "activity", "livestream"]
 WITHHELD = "withheld"
@@ -45,7 +46,7 @@ class ReviewRequest(BaseModel):
         return self
 
 
-def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
+def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, *, match_r1999=False):
     request = review.model_dump(mode="json")
     with Session(engine) as db, db.begin():
         if engine.dialect.name == "sqlite":
@@ -58,7 +59,7 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
         source = db.get(Source, announcement.source_key)
         if engine.dialect.name == "postgresql":
             # Serializes the duplicate check across source rows for one game and region.
-            lock_key = f"tracker:review:{source.region}:{source.game}"
+            lock_key = f"tracker:review:{source.region}:{actual_game_name(source, revision) or source.game}"
             db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
         # PostgreSQL ingestion and review acquire the same source lock before checking revisions.
         db.execute(select(Source.key).where(Source.key == announcement.source_key).with_for_update()).one()
@@ -92,11 +93,9 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
                 point = candidate.get(key)
                 anchor_id = point.get("anchored_event_id") if isinstance(point, dict) else None
                 if anchor_id is not None:
-                    anchored = db.scalar(game_events(source).where(
-                        Event.id == anchor_id, Event.kind == "version",
-                    ))
-                    if anchored is not None:
-                        anchored_events[anchored.id] = anchored.starts_on
+                    rows = game_event_rows(db, source, revision, Event.id == anchor_id, Event.kind == "version")
+                    if rows:
+                        anchored_events[anchor_id] = rows[0][0].starts_on
             proposal = Proposals.model_validate(
                 {"events": [candidate]},
                 context={
@@ -120,11 +119,27 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
             ):
                 excerpts.append(proposal.title_quote)
             excerpt = "\n".join(excerpts)
-            if review.link_event_id:
-                event = db.scalar(game_events(source).where(Event.id == review.link_event_id))
-                if event is None or event.announcement_id == announcement.id:
+            link_id = review.link_event_id
+            if match_r1999:
+                match, exact = match_r1999_activity(
+                    db, source, revision, proposal, single_schedule=len(batch.candidates) == 1,
+                )
+                if match:
+                    event, matched_source, matched_evidence = match
+                    priority = r1999_priority(source, revision)
+                    current_priority = r1999_priority(matched_source, matched_evidence)
+                    same_announcement = matched_evidence.announcement_id == announcement.id
+                    if not exact and priority == current_priority and not same_announcement:
+                        raise ValueError("同等来源给出的活动时间冲突，请复核公告")
+                    complete = proposal.start.clock and proposal.end and proposal.end.clock
+                    if not same_announcement and not (priority > current_priority and complete):
+                        link_id = event.id
+            if link_id:
+                rows = game_event_rows(db, source, revision, Event.id == link_id)
+                if not rows or rows[0][2].announcement_id == announcement.id:
                     raise ValueError("关联需要同一游戏和地区下另一篇公告的有效事件")
-                if event.kind != kind or not same_schedule(event, proposal):
+                event = rows[0][0]
+                if event.kind != kind or (not match_r1999 and not same_schedule(event, proposal)):
                     raise ValueError("候选的类别或已知时间与现有事件不一致，请复核证据")
                 linked_revision_id = db.scalar(select(EventRevision.id).filter_by(
                     event_id=event.id,
@@ -136,9 +151,9 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest):
                 event = db.get(Event, review.event_id)
                 if event is None or event.announcement_id != announcement.id:
                     raise ValueError("只能更新同一公告下的日历事件")
-            else:
-                if not review.distinct:
-                    matches = possible_duplicates(db, source, kind, proposal.start.day, proposal.start.clock)
+            elif event is None:
+                if not review.distinct and not match_r1999:
+                    matches = possible_duplicates(db, source, revision, kind, proposal.start.day, proposal.start.clock)
                     if matches:
                         choices = "、".join(f"{item.id} {item.title}" for item in matches)
                         raise ValueError(f"发现可能重复的日程：{choices}。请选择关联、更新或确认独立")

@@ -1,10 +1,6 @@
 import re
 from datetime import date, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from apps.api.models import Announcement, Event
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 
@@ -59,55 +55,11 @@ def gacha_core_candidates(title: str, body: str):
         return []
 
 
-R1999_OFFICIAL_SOURCES = ("re1999-cn", "re1999-cn-weibo")
-BRACKETED_TITLE = re.compile(r"^(?:「([^」]+)」|【([^】]+)】)(.*)$")
-
-
-def _existing_r1999_windows(engine):
-    """Do not generate a second card for a schedule already published from CN notices."""
-    with Session(engine) as db:
-        rows = db.scalars(select(Event).join(Announcement).where(
-            Announcement.source_key.in_(R1999_OFFICIAL_SOURCES),
-            Event.active.is_(True), Event.kind == "activity",
-        ))
-        windows = set()
-        for event in rows:
-            if not (event.starts_at and event.ends_on and event.ends_at):
-                continue
-            window = (event.starts_on.isoformat(), event.starts_at, event.ends_on.isoformat(), event.ends_at)
-            windows.add((event.title, False, *window))
-            if match := BRACKETED_TITLE.fullmatch(event.title):
-                name = match[1] or match[2]
-                suffix = match[3]
-                if suffix.startswith("活动即将开启"):
-                    windows.add((name, False, *window))
-                elif suffix.startswith(("签到活动", "签到奖励活动")):
-                    windows.add((name, True, *window))
-        return windows
-
-
 def run_gacha_core_review(engine):
-    windows = _existing_r1999_windows(engine)
-
-    def extract(title, body):
-        candidates = gacha_core_candidates(title, body)
-        if not candidates or not body.startswith("游戏：重返未来：1999\n") or "官方游戏内公告 #" not in body:
-            return candidates
-        event = candidates[0]
-        start, end = event["start"], event["end"]
-        if not end:
-            return candidates
-        window = (start["day"], start["clock"], end["day"], end["clock"])
-        direct = (title, False, *window)
-        signup = (title, True, *window)
-        if direct in windows or ("活动分类：签到活动" in body.splitlines() and signup in windows):
-            return []
-        return candidates
-
     return review_official_source(
         engine,
         "gacha-core-cn",
         "gacha-core-v1",
         "自动审核 · gacha-calendar-core",
-        extract,
+        gacha_core_candidates,
     )

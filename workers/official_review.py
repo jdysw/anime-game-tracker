@@ -6,8 +6,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
-from workers.publishers.event_matching import game_events, possible_duplicates
+from workers.publishers.event_matching import R1999_SOURCES, game_event_rows, possible_duplicates
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 from workers.version_evidence import version_number, version_phase
@@ -101,7 +102,11 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 result["needs_review"] += 1
                 continue
             request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官方公告的北京时间"}
-            if len(candidates) == 1 and prior:
+            match_r1999 = (source_key in R1999_SOURCES and candidate["kind"] == "activity"
+                          and actual_game_name(source, revision) == "重返未来：1999")
+            if match_r1999:
+                request_kwargs["reason"] = "已核对活动名称、时间和官方来源"
+            elif len(candidates) == 1 and prior:
                 if guard_update:
                     with Session(engine) as db:
                         if not guard_update(db.get(Event, prior), candidate):
@@ -116,10 +121,10 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 )
                 with Session(engine) as db:
                     matches = possible_duplicates(
-                        db, source, candidate["kind"], date.fromisoformat(start["day"]), start.get("clock"),
+                        db, source, revision, candidate["kind"], date.fromisoformat(start["day"]), start.get("clock"),
                     )
                     same_version = [
-                        event for event in db.scalars(game_events(source).where(Event.kind == "version"))
+                        event for event, _, _ in game_event_rows(db, source, revision, Event.kind == "version")
                         if event.announcement_id != revision.announcement_id
                         and version_number(event.title) == version
                         and version_phase(event.title) == version_phase(candidate["title"])
@@ -146,7 +151,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                         request_kwargs["distinct"] = True
                         request_kwargs["reason"] = "已核对官网北京时间证据，为独立活动"
             try:
-                review_candidate(engine, batch_id, index, ReviewRequest(**request_kwargs))
+                review_candidate(engine, batch_id, index, ReviewRequest(**request_kwargs), match_r1999=match_r1999)
             except ValueError:
                 result["needs_review"] += 1
             else:
