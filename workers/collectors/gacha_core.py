@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.re1999_notice import NOTICE_URL, parse_r1999_notice
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BRIDGE_SCRIPT = REPO_ROOT / "workers" / "gacha_core_bridge.mjs"
@@ -87,15 +88,68 @@ def _parse_mmdd_range(text: str, ref_dt: datetime) -> tuple[str, str] | None:
     return f"{year1:04d}-{int(mo1):02d}-{int(d1):02d} {t1}", f"{year2:04d}-{int(mo2):02d}-{int(d2):02d} {t2}"
 
 
+def _merge_notice_schedule(current, announced, now_ms):
+    if not announced:
+        return current
+    # Only match by title and exact window. For an active Dec–Jan row the
+    # vendor may have reinterpreted the December date against the next year.
+    def key(entry, *, omit_year=False):
+        title = (entry.get("title") or entry.get("show") or "").split("：", 1)[0].strip()
+        start, end = _fmt_ts(entry.get("startTs")), _fmt_ts(entry.get("endTs"))
+        if omit_year and start and end:
+            start, end = start[5:], end[5:]
+        return title, start, end
+
+    exact = {key(entry) for entry in announced}
+    rollover = {
+        key(entry, omit_year=True) for entry in announced
+        if entry["startTs"] <= now_ms <= entry["endTs"] + 59_999
+        and _fmt_ts(entry["startTs"])[:4] != _fmt_ts(entry["endTs"])[:4]
+    }
+    still_current = [
+        entry for entry in current
+        if isinstance(entry, dict) and key(entry) not in exact
+        and not (
+            isinstance(entry.get("startTs"), (int, float)) and entry["startTs"] > now_ms
+            and key(entry, omit_year=True) in rollover
+        )
+    ]
+    return still_current + announced
+
+
+def _notice_evidence(entry, lines):
+    if entry.get("notice_id"):
+        source = f"官方游戏内公告 #{entry['notice_id']}"
+        if entry.get("notice_url"):
+            source = "官方 TapTap 公告"
+        lines.extend([f"{source}：{entry['notice_title']}", f"公告开始原文：{entry['start_quote']}"])
+        if entry.get("end_quote"):
+            lines.append(f"公告结束原文：{entry['end_quote']}")
+        return entry.get("notice_url", NOTICE_URL)
+    return GACHA_CORE_SOURCE["source_url"]
+
+
 def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
     ref_ms = payload.get("refreshedAt") or int(datetime.now(TZ_SHANGHAI).timestamp() * 1000)
     ref_dt = datetime.fromtimestamp(ref_ms / 1000, TZ_SHANGHAI)
     items: list[CollectedAnnouncement] = []
+    r1999_schedule = parse_r1999_notice(payload.get("r1999Notice"), ref_ms)
     for game_id, info in (payload.get("games") or {}).items():
         if not isinstance(info, dict):
             continue
         game_name = GAME_NAME_MAP.get(game_id) or (info.get("name") or game_id).strip()
         gacha_list = info.get("gacha") if isinstance(info.get("gacha"), list) else []
+        if game_id == "r1999":
+            gacha_list = _merge_notice_schedule(gacha_list, r1999_schedule.get("gacha"), ref_ms)
+            for update in r1999_schedule.get("rotation_updates", []):
+                key = f"{game_id}|notice-rotation|{update['notice_key']}"
+                lines = [f"游戏：{game_name}", f"轮换征集更新日期：{update['day']}"]
+                url = _notice_evidence(update, lines)
+                items.append(CollectedAnnouncement(
+                    external_id=f"gc-{game_id}-{sha256(key.encode()).hexdigest()[:12]}",
+                    title=update["title"][:180], url=url, body="\n".join(lines),
+                    content_kind="official_article",
+                ))
         # Skip empty-role hover sub-entries when a primary entry already covers the same time window.
         primary_windows_with_roles = {
             (_fmt_ts(e.get("startTs")), _fmt_ts(e.get("endTs")))
@@ -134,10 +188,13 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
             if roles:
                 lines.append(f"UP角色：{' / '.join(roles)}")
             key_src = f"{game_id}|gacha|{raw_title}|{start_s[:10]}|{end_s[:10]}"
+            if entry.get("notice_key"):
+                key_src = f"{game_id}|notice-gacha|{entry['notice_key']}"
+            url = _notice_evidence(entry, lines)
             items.append(CollectedAnnouncement(
                 external_id=f"gc-{game_id}-{sha256(key_src.encode()).hexdigest()[:12]}",
                 title=title[:180],
-                url=GACHA_CORE_SOURCE["source_url"],
+                url=url,
                 body="\n".join(lines),
                 content_kind="official_article",
             ))
@@ -174,6 +231,8 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
 
         # Non-banner limited-time activities (visibility controlled by frontend toggle)
         events_list = info.get("events") if isinstance(info.get("events"), list) else []
+        if game_id == "r1999":
+            events_list = _merge_notice_schedule(events_list, r1999_schedule.get("events"), ref_ms)
         emitted_events = False
         seen_event_keys: set[str] = set()
         for entry in events_list:
@@ -184,7 +243,8 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
             raw_title = (entry.get("title") or entry.get("show") or "").strip()
             if not raw_title or not start_s or not end_s:
                 continue
-            dedupe = f"{raw_title}|{start_s[:10]}|{end_s[:10]}"
+            dedupe = (f"{raw_title}|{start_s}|{end_s}" if game_id == "r1999"
+                      else f"{raw_title}|{start_s[:10]}|{end_s[:10]}")
             if dedupe in seen_event_keys:
                 continue
             seen_event_keys.add(dedupe)
@@ -196,11 +256,14 @@ def parse_gacha_core_result(payload: dict) -> list[CollectedAnnouncement]:
             ]
             if category:
                 lines.append(f"活动分类：{category}")
-            key_src = f"{game_id}|event|{dedupe}"
+            key_src = f"{game_id}|event|{raw_title}|{start_s[:10]}|{end_s[:10]}"
+            if entry.get("notice_key"):
+                key_src = f"{game_id}|notice-event|{entry['notice_key']}"
+            url = _notice_evidence(entry, lines)
             items.append(CollectedAnnouncement(
                 external_id=f"gc-{game_id}-ev-{sha256(key_src.encode()).hexdigest()[:12]}",
                 title=raw_title[:180],
-                url=GACHA_CORE_SOURCE["source_url"],
+                url=url,
                 body="\n".join(lines),
                 content_kind="official_article",
             ))

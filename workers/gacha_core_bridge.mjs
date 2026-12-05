@@ -5,6 +5,8 @@ import { createEngine } from "./vendor/gacha_calendar_core/core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_PATH = path.join(__dirname, "vendor", "gacha_calendar_core", "package.json");
+const R1999_NOTICE_URL =
+  "https://notice.sl916.com/noticecp/client/query?gameId=50001&channelId=100&subChannelId=1009&serverType=4";
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -52,7 +54,8 @@ function makeStorage(cachePath, selectedGames, allIds) {
   };
 }
 
-function makeTransport(timeoutMs) {
+function makeTransport(timeoutMs, onText) {
+  let r1999Request;
   async function fetchWithTimeout(url, init = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -62,22 +65,36 @@ function makeTransport(timeoutMs) {
       clearTimeout(timer);
     }
   }
+  async function fetchViaProxy(url, opts) {
+    const headers = { "User-Agent": DEFAULT_UA, ...(opts.headers || {}) };
+    if (opts.referer && !headers.Referer && !headers.referer) {
+      headers.Referer = opts.referer;
+    }
+    const method = opts.method || (opts.body ? "POST" : "GET");
+    const resp = await fetchWithTimeout(url, { method, headers, body: opts.body });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return resp.text();
+  }
   return {
     async fetchRaw(url, opts = {}) {
       const headers = { "User-Agent": DEFAULT_UA, ...(opts.headers || {}) };
       return fetchWithTimeout(url, { ...opts, headers });
     },
     async fetchViaProxy(url, opts = {}) {
-      const headers = { "User-Agent": DEFAULT_UA, ...(opts.headers || {}) };
-      if (opts.referer && !headers.Referer && !headers.referer) {
-        headers.Referer = opts.referer;
+      if (!onText || url !== R1999_NOTICE_URL || opts.body || (opts.method && opts.method !== "GET")) {
+        return fetchViaProxy(url, opts);
       }
-      const method = opts.method || (opts.body ? "POST" : "GET");
-      const resp = await fetchWithTimeout(url, { method, headers, body: opts.body });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      return await resp.text();
+      // Banner, activity and forward schedule all need the same snapshot.
+      r1999Request ??= fetchViaProxy(url, opts).then(text => {
+        if (!onText(text)) r1999Request = undefined;
+        return text;
+      }, error => {
+        r1999Request = undefined;
+        throw error;
+      });
+      return r1999Request;
     },
   };
 }
@@ -115,7 +132,19 @@ function summarizeHealth(gamesMap) {
 async function main() {
   const { cmd, opts } = parseArgs(process.argv.slice(2));
   const pkg = JSON.parse(fs.readFileSync(PKG_PATH, "utf8"));
-  const transport = makeTransport(opts.timeoutMs);
+  let r1999Notice;
+  const transport = makeTransport(opts.timeoutMs, cmd === "refresh" ? text => {
+    try {
+      const payload = JSON.parse(text);
+      if (payload?.code === 200 && Array.isArray(payload.data)) {
+        r1999Notice = payload;
+        return true;
+      }
+    } catch {
+      // The engine owns error handling and its cached current-card fallback.
+    }
+    return false;
+  } : null);
 
   // First pass to discover all game IDs cleanly without writing cache
   const probeEngine = createEngine({
@@ -151,6 +180,7 @@ async function main() {
         schemaVersion: result.schemaVersion,
         refreshedAt: result.refreshedAt,
         games: filteredGames,
+        r1999Notice,
         health: summarizeHealth(filteredGames),
       })
     );
