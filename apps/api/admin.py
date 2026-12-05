@@ -1,7 +1,8 @@
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from secrets import compare_digest
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -9,8 +10,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from apps.api.banner_previews import OFFICIAL_SOURCES
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
-from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, Source
+from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, ManualPreview, Source
 from workers.collection_status import collection_status
 from workers.publishers.review_view import batch_details, list_review_batches
 
@@ -28,6 +30,21 @@ class ForecastDecisionRequest(BaseModel):
     status: Literal["approved", "ignored", "reset"]
     title: str | None = Field(default=None, max_length=200)
     aliases: list[str] | None = None
+
+
+class ManualPreviewRequest(BaseModel):
+    game: str = Field(min_length=1, max_length=200)
+    version: str = Field(min_length=1, max_length=32)
+    kind: Literal["version", "banner"] = "version"
+    phase: str = Field(default="", max_length=32)
+    pool: Literal["", "role", "weapon"] = ""
+    title: str = Field(min_length=1, max_length=200)
+    aliases: list[str] | None = None
+    day: str = Field(min_length=10, max_length=10)
+    official: bool = True
+    estimate: str | None = Field(default=None, max_length=200)
+    source: str = Field(default="官方前瞻预告", min_length=1, max_length=200)
+    url: str = Field(min_length=8, max_length=1000)
 
 
 def identify_operator(
@@ -101,9 +118,20 @@ def _list_forecast_candidates(db: Session) -> dict:
         0 if item["status"] == "pending" else 1 if item["status"] in ("published", "approved") else 2,
         item["game"], item["version"], item["phase"], item["candidate_key"],
     ))
+    manual_rows = [
+        {
+            "id": item.id, "game": item.game, "version": item.version, "kind": item.kind,
+            "phase": item.phase, "pool": item.pool, "title": item.title, "aliases": item.aliases,
+            "day": item.day, "official": item.official, "estimate": item.estimate,
+            "source": item.source, "url": item.url, "created_by": item.created_by, "created_at": item.created_at,
+        }
+        for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id.desc()))
+    ]
     return {
         "pending_count": sum(1 for item in items if item["status"] == "pending"),
         "items": items,
+        "manual_previews": manual_rows,
+        "supported_games": sorted(OFFICIAL_SOURCES),
     }
 
 
@@ -172,5 +200,51 @@ def review_router(get_engine):
                 existing.reviewer = operator
                 existing.reviewed_at = now_iso
         return {"status": payload.status, "candidate_key": payload.candidate_key}
+
+    @router.post("/previews")
+    def create_manual_preview(payload: ManualPreviewRequest, operator: Annotated[str, Depends(identify_operator)]):
+        if payload.game not in OFFICIAL_SOURCES:
+            raise HTTPException(422, f"暂不支持的游戏：{payload.game}", headers={"Cache-Control": "no-store"})
+        try:
+            date.fromisoformat(payload.day)
+        except ValueError:
+            raise HTTPException(422, "日期格式应为 YYYY-MM-DD", headers={"Cache-Control": "no-store"}) from None
+        parsed_url = urlsplit(payload.url.strip())
+        if parsed_url.scheme != "https" or not parsed_url.hostname:
+            raise HTTPException(422, "来源链接必须为有效的 https 地址", headers={"Cache-Control": "no-store"})
+        clean_title = payload.title.strip()
+        clean_aliases = [a.strip() for a in (payload.aliases or []) if a.strip()]
+        if clean_title not in clean_aliases:
+            clean_aliases.insert(0, clean_title)
+        row = ManualPreview(
+            game=payload.game,
+            version=payload.version.strip(),
+            kind=payload.kind,
+            phase=payload.phase.strip(),
+            pool=(payload.pool or "role") if payload.kind == "banner" else "",
+            title=clean_title,
+            aliases=clean_aliases,
+            day=payload.day,
+            official=payload.official,
+            estimate=(payload.estimate or "").strip() or None,
+            source=payload.source.strip(),
+            url=payload.url.strip(),
+            created_by=operator,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        with Session(get_engine()) as db, db.begin():
+            db.add(row)
+            db.flush()
+            preview_id = row.id
+        return {"id": preview_id, "status": "created"}
+
+    @router.delete("/previews/{preview_id}")
+    def delete_manual_preview(preview_id: int):
+        with Session(get_engine()) as db, db.begin():
+            row = db.get(ManualPreview, preview_id)
+            if row is None:
+                raise HTTPException(404, "手动预告不存在", headers={"Cache-Control": "no-store"})
+            db.delete(row)
+        return {"id": preview_id, "status": "deleted"}
 
     return router

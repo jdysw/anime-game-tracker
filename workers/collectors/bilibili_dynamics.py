@@ -24,26 +24,42 @@ MIXIN_KEY_ENC_TAB = (
 BILIBILI_DYNAMIC_UIDS: dict[str, int] = {
     "re1999": 1197454103,
     "nte": 3546636978489848,
+    "silverpalace": 3546879304403742,
+    "genshin": 401742377,
+    "starrail": 1340190821,
+    "zzz": 1636034895,
+    "wuwa": 1955897084,
+    "promilia": 3546569016085336,
+    "arknights": 161775300,
+    "endfield": 1265652806,
+}
+
+_GAME_NAMES = {
+    "re1999": "重返未来：1999",
+    "nte": "异环",
+    "silverpalace": "白银之城",
+    "genshin": "原神",
+    "starrail": "崩坏：星穹铁道",
+    "zzz": "绝区零",
+    "wuwa": "鸣潮",
+    "promilia": "蓝色星原：旅谣",
+    "arknights": "明日方舟",
+    "endfield": "明日方舟：终末地",
 }
 
 BILIBILI_DYNAMIC_SOURCES: dict[str, dict] = {
-    "re1999": {
-        "collector": "bili_dyn_re1999",
-        "source_key": "re1999-cn-bili",
-        "source_name": "B站官方动态 · 重返未来：1999",
-        "game": "重返未来：1999",
-        "source_url": "https://space.bilibili.com/1197454103/dynamic",
-    },
-    "nte": {
-        "collector": "bili_dyn_nte",
-        "source_key": "nte-cn-bili",
-        "source_name": "B站官方动态 · 异环",
-        "game": "异环",
-        "source_url": "https://space.bilibili.com/3546636978489848/dynamic",
-    },
+    key: {
+        "collector": f"bili_dyn_{key}",
+        "source_key": f"{key}-cn-bili",
+        "source_name": f"B站官方动态 · {_GAME_NAMES[key]}",
+        "game": _GAME_NAMES[key],
+        "source_url": f"https://space.bilibili.com/{uid}/dynamic",
+    }
+    for key, uid in BILIBILI_DYNAMIC_UIDS.items()
 }
 
-INCLUDE_RE = re.compile(r"征集|活动|版本|研募|棋盘|概率提升|概率UP|限时|卡池|更新|维护")
+INCLUDE_RE = re.compile(r"征集|活动|版本|研募|棋盘|概率提升|概率UP|限时|卡池|更新|维护|前瞻|汇总|情报|公测")
+SUMMARY_PIC_RE = re.compile(r"前瞻|汇总|情报|一图流|版本(?:说明|更新|内容)|公测")
 EXCLUDE_RE = re.compile(r"转发抽奖|抽送|周边|壁纸|表情包|音乐会|同人|创作征集|作品征集|攻略征集|封禁公示")
 DATE_HINT_RE = re.compile(r"(?:\d{4}[/-年])?\d{1,2}[月/]\d{1,2}日?")
 HASHTAG_RE = re.compile(r"#[^#\n]+#")
@@ -106,10 +122,11 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
             pub_day = datetime.fromtimestamp(pub_ts, TZ_SHANGHAI).strftime("%Y-%m-%d")
             pub_line = f"发布日期：{pub_day}"
         has_date_in_text = bool(DATE_HINT_RE.search(text))
+        is_summary_post = bool(SUMMARY_PIC_RE.search(combined))
         body_parts = [part for part in (pub_line, text) if part]
         content_kind = "official_article"
-        if pics and not has_date_in_text:
-            body_parts.extend(pics[:3])
+        if pics and (not has_date_in_text or is_summary_post):
+            body_parts.extend(pics[:4])
             content_kind = "official_media"
         results.append(CollectedAnnouncement(
             external_id=f"bili-dyn-{dyn_id}",

@@ -169,3 +169,23 @@ class ForecastDecision(Base):
     aliases: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     reviewer: Mapped[str] = mapped_column(String(100))
     reviewed_at: Mapped[str] = mapped_column(String(32))
+
+
+class ManualPreview(Base):
+    __tablename__ = "manual_previews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game: Mapped[str] = mapped_column(String(200))
+    version: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))
+    phase: Mapped[str] = mapped_column(String(32), default="")
+    pool: Mapped[str] = mapped_column(String(32), default="")
+    title: Mapped[str] = mapped_column(Text)
+    aliases: Mapped[list[str]] = mapped_column(JSON)
+    day: Mapped[str] = mapped_column(String(10))
+    official: Mapped[bool] = mapped_column(default=True)
+    estimate: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[str] = mapped_column(String(32))

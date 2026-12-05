@@ -11,9 +11,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
-from apps.api.banner_previews import OFFICIAL_SOURCES, schedule_previews, with_community_updates
+from apps.api.banner_previews import OFFICIAL_SOURCES, SchedulePreview, schedule_previews, with_community_updates
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
-from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
+from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window, make_candidate_key, read_forecast_snapshot_full
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.models import (
@@ -23,6 +23,7 @@ from apps.api.models import (
     EventProposalReview,
     EventRevision,
     ForecastDecision,
+    ManualPreview,
     Source,
 )
 from apps.api.version_context import LOOKBACK, VersionContext
@@ -199,6 +200,29 @@ def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "versio
             for item in db.scalars(select(ForecastDecision))
         }
         catalog = with_community_updates(snapshots, decisions)
+        for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
+            if item.game not in OFFICIAL_SOURCES:
+                continue
+            earliest_day, latest_day = date_window(item.day)
+            aliases = tuple(dict.fromkeys([a.strip() for a in (item.aliases or [item.title]) if a.strip()])) or (item.title,)
+            catalog.append(SchedulePreview(
+                id=f"manual-{item.id}",
+                game=item.game,
+                version=item.version,
+                kind=item.kind,
+                phase=item.phase or "",
+                pool=(item.pool or "role") if item.kind == "banner" else "",
+                title=item.title,
+                aliases=aliases,
+                earliest=earliest_day,
+                latest=latest_day,
+                source=item.source,
+                url=item.url,
+                estimate=item.estimate,
+                estimated_on=None if item.official else item.day,
+                announced_on=item.day if item.official else None,
+                official=bool(item.official),
+            ))
         active = [preview for preview in catalog if today.isoformat() <= preview.latest
                   and (kind is None or preview.kind == kind)]
         previews: list[dict] = []

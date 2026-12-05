@@ -216,10 +216,9 @@ def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch)
 
     with TestClient(main.app) as client:
         rows = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-05"}).json()}
-        # 白银之城 1.0 第一期与第二期均锚定至 1.0 公测日期 2026-12-14
-        for preview_id in ("silver-cinderella", "silver-cinderella-motive", "silver-red-rose", "silver-red-rose-motive"):
-            assert rows[preview_id]["estimated_on"] == "2026-12-14"
-        assert "第二期日期待公布" in rows["silver-red-rose"]["estimate"]
+        # 白银之城 1.0 第一期已官方定档 2026-12-14，第二期预计 2027-01-04
+        assert rows["silver-cinderella"]["announced_on"] == "2026-12-14"
+        assert rows["silver-red-rose"]["estimated_on"] == "2027-01-04"
 
         # 原神 7.3 下半无独立日期，默认锚定至 7.3 版本日期 2026-12-16
         for preview_id in ("genshin-73-nicole", "genshin-73-varka"):
@@ -230,17 +229,8 @@ def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch)
         assert rows["nte-hotori"]["estimated_on"] == "2026-12-17"
         assert "下半日期待公布" in rows["nte-hotori"]["estimate"]
 
-        # 若数据库中存在已确认的开服或版本更新事件，未定档的卡池自动跟随该日期
+        # 若数据库中存在已确认的版本更新事件，未定档的下半卡池自动跟随该日期
         with Session(engine) as db, db.begin():
-            db.add(Source(key="taptap-cn-launches", game="聚合开服", name="TapTap", url="https://example.test", region="CN"))
-            db.add(Announcement(id=1, source_key="taptap-cn-launches", external_id="launch-1", observed_at="2026-12-06"))
-            db.flush()
-            db.add(AnnouncementRevision(id=1, announcement_id=1, digest="l1", title="白银之城公测开服",
-                                        body="游戏：白银之城", url="https://example.test/launch", observed_at="2026-12-06"))
-            db.flush()
-            db.add(Event(announcement_id=1, evidence_id=1, event_key="l1", title="白银之城公测开服",
-                         kind="launch", starts_on=date(2026, 12, 15), active=True))
-
             db.add(Source(key="nte-cn", game="异环", name="异环官网", url="https://example.test", region="CN"))
             db.add(Announcement(id=2, source_key="nte-cn", external_id="ver-16", observed_at="2026-12-06"))
             db.flush()
@@ -251,8 +241,53 @@ def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch)
                          kind="version", starts_on=date(2026, 12, 19), active=True))
 
         updated = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-05"}).json()}
-        assert updated["silver-red-rose"]["estimated_on"] == "2026-12-15"
-        assert "开服日期" in updated["silver-red-rose"]["estimate"]
         assert updated["nte-hotori"]["estimated_on"] == "2026-12-19"
         assert "版本日期" in updated["nte-hotori"]["estimate"]
+    engine.dispose()
+
+
+def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'manual.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
+    headers = {"Authorization": "Bearer " + "y" * 32}
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="bilibili-cn-livestreams", game="前瞻直播", name="B站", url="https://example.test", region="CN"))
+        db.add(Announcement(id=1, source_key="bilibili-cn-livestreams", external_id="ls1", observed_at="2026-12-05"))
+        db.flush()
+        db.add(AnnouncementRevision(id=1, announcement_id=1, digest="ls1", title="蓝色星原前瞻直播",
+                                    body="游戏：蓝色星原：旅谣", url="https://example.test/ls1", observed_at="2026-12-05"))
+        db.flush()
+        db.add(Event(announcement_id=1, evidence_id=1, event_key="ls1", title="蓝色星原前瞻直播",
+                     kind="livestream", starts_on=date.today(), active=True))
+
+    with TestClient(main.app) as client:
+        # Recent livestream with no version event/preview triggers a coverage gap
+        coll = client.get("/admin/collection", headers=headers).json()
+        assert any(g["game"] == "蓝色星原：旅谣" for g in coll["coverage_gaps"])
+
+        # Operator adds manual version preview -> gap disappears and preview is live
+        day = (date.today() + __import__("datetime").timedelta(days=10)).isoformat()
+        created = client.post("/admin/previews", headers=headers, json={
+            "game": "蓝色星原：旅谣",
+            "version": "1.1",
+            "kind": "version",
+            "title": "1.1 版本「星海启程」",
+            "day": day,
+            "official": True,
+            "source": "官方前瞻预告",
+            "url": "https://example.test/promilia-11",
+        }).json()
+        assert created["status"] == "created"
+        coll_after = client.get("/admin/collection", headers=headers).json()
+        assert not any(g["game"] == "蓝色星原：旅谣" for g in coll_after["coverage_gaps"])
+        previews = client.get("/schedule-previews", params={"as_of": date.today().isoformat(), "kind": "version"}).json()
+        assert any(p["id"] == f"manual-{created['id']}" and p["announced_on"] == day for p in previews)
+
+        # Deleting manual preview removes it cleanly
+        deleted = client.delete(f"/admin/previews/{created['id']}", headers=headers)
+        assert deleted.status_code == 200
     engine.dispose()

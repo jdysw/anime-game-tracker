@@ -19,7 +19,13 @@ type Run = {
   error_message: string | null;
   counts: { announcements: number; events: number; rejected: number; launch_leads?: LaunchLead[] } | null;
 };
-export type CollectionStatus = { runs: Run[]; alerts: Run[]; launch_discovery?: Run | null };
+type CoverageGap = { game: string; reason: string; hint: string };
+export type CollectionStatus = {
+  runs: Run[];
+  alerts: Run[];
+  launch_discovery?: Run | null;
+  coverage_gaps?: CoverageGap[];
+};
 
 const SOURCE_LABELS: Record<string, string> = {
   "arknights-cn": "明日方舟 · 官网",
@@ -86,6 +92,14 @@ export default function CollectionMonitor({ status, error, refresh }: {
         <ul>{status.alerts.map(run => <li key={run.id}>
           <strong>{sourceLabel(run.source_key)}</strong>
           <span>{run.error_message || "采集失败"} · {formatter.format(new Date(run.finished_at ?? run.started_at))}</span>
+        </li>)}</ul>
+      </section>}
+
+      {status.coverage_gaps && status.coverage_gaps.length > 0 && <section className="coverage-gaps" aria-label="版本缺口巡检">
+        <h3>版本排期缺口提醒（{status.coverage_gaps.length}）</h3>
+        <ul>{status.coverage_gaps.map(gap => <li key={gap.game}>
+          <strong>{gap.game}</strong>
+          <span>{gap.reason} · {gap.hint}</span>
         </li>)}</ul>
       </section>}
 

@@ -1034,3 +1034,126 @@
   .admin-card, .review-sheet { padding: 14px; }
   .toolbar-search { max-width: none; }
 }
+
+.panel-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.coverage-gaps {
+  background: var(--warn-bg);
+  border: 1px solid #e6cca0;
+  border-left: 4px solid #c7832a;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.coverage-gaps h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--warn-ink);
+}
+
+.coverage-gaps ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.coverage-gaps span {
+  display: block;
+  font-size: 0.82rem;
+  color: #6b4216;
+}
+
+.manual-preview-form {
+  background: #f5f9f3;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.manual-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.manual-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.manual-span-2 {
+  grid-column: span 2;
+}
+
+.manual-checkbox {
+  grid-column: 1 / -1;
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink) !important;
+}
+
+.manual-checkbox input {
+  width: auto !important;
+}
+
+.manual-preview-list {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: white;
+}
+
+.manual-preview-list h3 {
+  margin: 0 0 8px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.manual-preview-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.manual-preview-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.manual-preview-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.manual-preview-row > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 820px) {
+  .manual-grid { grid-template-columns: 1fr 1fr; }
+  .manual-span-2 { grid-column: span 2; }
+}

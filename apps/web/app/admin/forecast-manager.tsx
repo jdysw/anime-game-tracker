@@ -25,9 +25,42 @@ export type ForecastCandidate = {
   reviewed_at: string | null;
 };
 
+export type ManualPreviewItem = {
+  id: number;
+  game: string;
+  version: string;
+  kind: "version" | "banner";
+  phase: string;
+  pool: string;
+  title: string;
+  aliases: string[];
+  day: string;
+  official: boolean;
+  estimate: string | null;
+  source: string;
+  url: string;
+  created_by: string;
+  created_at: string;
+};
+
+export type NewManualPreview = {
+  game: string;
+  version: string;
+  kind: "version" | "banner";
+  phase: string;
+  pool: "" | "role" | "weapon";
+  title: string;
+  day: string;
+  official: boolean;
+  source: string;
+  url: string;
+};
+
 export type ForecastList = {
   pending_count: number;
   items: ForecastCandidate[];
+  manual_previews?: ManualPreviewItem[];
+  supported_games?: string[];
 };
 
 const statusLabels: Record<ForecastCandidate["status"], string> = {
@@ -43,6 +76,8 @@ export default function ForecastManager({
   busy,
   refresh,
   onDecide,
+  onCreateManual,
+  onDeleteManual,
 }: {
   data: ForecastList | null;
   error: boolean;
@@ -54,6 +89,8 @@ export default function ForecastManager({
     title?: string,
     aliases?: string[],
   ) => Promise<void>;
+  onCreateManual: (payload: NewManualPreview) => Promise<void>;
+  onDeleteManual: (id: number) => Promise<void>;
 }) {
   const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
   const [draftAliases, setDraftAliases] = useState<Record<string, string>>({});
@@ -62,6 +99,35 @@ export default function ForecastManager({
   const [actionError, setActionError] = useState("");
   const [filter, setFilter] = useState<"all" | "pending" | "live" | "ignored">("all");
   const [query, setQuery] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState<NewManualPreview>({
+    game: "白银之城",
+    version: "",
+    kind: "version",
+    phase: "",
+    pool: "",
+    title: "",
+    day: "",
+    official: true,
+    source: "官方前瞻预告",
+    url: "",
+  });
+
+  async function submitManual(event: React.FormEvent) {
+    event.preventDefault();
+    setCreating(true);
+    setActionError("");
+    try {
+      await onCreateManual(form);
+      setForm(prev => ({ ...prev, version: "", phase: "", title: "", day: "", url: "" }));
+      setShowAdd(false);
+    } catch (issue) {
+      setActionError(issue instanceof Error ? issue.message : "补录失败，请检查输入。");
+    } finally {
+      setCreating(false);
+    }
+  }
 
   async function submit(item: ForecastCandidate, status: "approved" | "ignored" | "reset") {
     setSavingKey(item.candidate_key);
@@ -97,11 +163,92 @@ export default function ForecastManager({
   return <section className="admin-card forecast-panel" aria-label="社区预测候选">
     <div className="panel-header">
       <div>
-        <h2>社区预测候选</h2>
-        <p>管理持续采集源（L1）与社区帖（L2）提取的预测条目；未识别中文名的新角色可直接核名上线或忽略，无需改代码发版。</p>
+        <h2>社区预测与官方预告</h2>
+        <p>管理自动抓取的社区预测候选，或一键补录官方前瞻版本/卡池预告（实时生效，无需重新发版）。</p>
       </div>
-      <button type="button" className="secondary" disabled={busy} onClick={refresh}>刷新候选</button>
+      <div className="panel-header-actions">
+        <button type="button" onClick={() => setShowAdd(value => !value)}>
+          {showAdd ? "收起表单" : "+ 补录官方预告"}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={refresh}>刷新</button>
+      </div>
     </div>
+
+    {showAdd && <form className="manual-preview-form" onSubmit={event => void submitManual(event)}>
+      <div className="manual-grid">
+        <label>
+          <span>游戏</span>
+          <select value={form.game} onChange={e => setForm(prev => ({ ...prev, game: e.target.value }))}>
+            {(data?.supported_games ?? ["白银之城", "原神", "崩坏：星穹铁道", "绝区零", "鸣潮", "异环", "重返未来：1999", "明日方舟", "明日方舟：终末地", "蓝色星原：旅谣"]).map(g =>
+              <option key={g} value={g}>{g}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>类型</span>
+          <select value={form.kind} onChange={e => setForm(prev => ({
+            ...prev,
+            kind: e.target.value as "version" | "banner",
+            pool: e.target.value === "banner" ? "role" : "",
+          }))}>
+            <option value="version">版本更新</option>
+            <option value="banner">卡池预告</option>
+          </select>
+        </label>
+        <label>
+          <span>版本号</span>
+          <input required placeholder="如 1.1" value={form.version}
+            onChange={e => setForm(prev => ({ ...prev, version: e.target.value }))} />
+        </label>
+        <label>
+          <span>日期</span>
+          <input required type="date" value={form.day}
+            onChange={e => setForm(prev => ({ ...prev, day: e.target.value }))} />
+        </label>
+        {form.kind === "banner" && <label>
+          <span>期次</span>
+          <input placeholder="如 上半 / 第二期" value={form.phase}
+            onChange={e => setForm(prev => ({ ...prev, phase: e.target.value }))} />
+        </label>}
+        <label className="manual-span-2">
+          <span>展示标题</span>
+          <input required placeholder="如 1.1 版本「旧愿与新雪」" value={form.title}
+            onChange={e => setForm(prev => ({ ...prev, title: e.target.value }))} />
+        </label>
+        <label>
+          <span>来源名称</span>
+          <input required value={form.source}
+            onChange={e => setForm(prev => ({ ...prev, source: e.target.value }))} />
+        </label>
+        <label className="manual-span-2">
+          <span>官方来源链接（https）</span>
+          <input required type="url" placeholder="https://..." value={form.url}
+            onChange={e => setForm(prev => ({ ...prev, url: e.target.value }))} />
+        </label>
+        <label className="manual-checkbox">
+          <input type="checkbox" checked={form.official}
+            onChange={e => setForm(prev => ({ ...prev, official: e.target.checked }))} />
+          <span>标记为官方预告（取消勾选则显示为社区预测）</span>
+        </label>
+      </div>
+      <div className="forecast-actions">
+        <button type="submit" disabled={creating}>{creating ? "保存中…" : "确认上线"}</button>
+        <button type="button" className="secondary" onClick={() => setShowAdd(false)}>取消</button>
+      </div>
+    </form>}
+
+    {data?.manual_previews && data.manual_previews.length > 0 && <div className="manual-preview-list">
+      <h3>已手动补录（{data.manual_previews.length}）</h3>
+      <ul>{data.manual_previews.map(item => <li key={item.id} className="manual-preview-row">
+        <div>
+          <span className="game-pill">{item.game}</span>
+          <span className="meta-pill">{item.version}{item.phase ? " · " + item.phase : ""}</span>
+          <strong>{item.title}</strong>
+          <span className="muted-cell">{item.day} · {item.source}</span>
+        </div>
+        <button type="button" className="secondary mini-btn" disabled={busy}
+          onClick={() => void onDeleteManual(item.id)}>删除</button>
+      </li>)}</ul>
+    </div>}
 
     {actionError && <p className="review-message error" role="alert">{actionError}</p>}
     {error && <p className="review-message error" role="alert">无法加载预测候选列表，请稍后重试。</p>}

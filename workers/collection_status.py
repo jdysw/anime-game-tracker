@@ -1,10 +1,85 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
-from apps.api.models import CollectionRun
+from apps.api.banner_previews import PREVIEWS
+from apps.api.game_identity import actual_game_name
+from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, ManualPreview, Source
 from workers.collection_runs import ERROR_LABELS, RUN_TIMEOUT, timestamp
+
+
+def coverage_gaps(db, *, today: date | None = None) -> list[dict]:
+    """Detect games that had a recent livestream or upcoming banner preview without a version schedule."""
+    today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    recent_livestreams = db.execute(
+        select(Event, Source, AnnouncementRevision)
+        .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
+        .join(Announcement, AnnouncementRevision.announcement_id == Announcement.id)
+        .join(Source)
+        .where(
+            Event.active.is_(True),
+            Event.kind == "livestream",
+            Source.region == "CN",
+            Event.starts_on >= today - timedelta(days=3),
+            Event.starts_on <= today,
+        )
+    ).all()
+
+    upcoming_versions = db.execute(
+        select(Event, Source, AnnouncementRevision)
+        .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
+        .join(Announcement, AnnouncementRevision.announcement_id == Announcement.id)
+        .join(Source)
+        .where(
+            Event.active.is_(True),
+            Event.kind == "version",
+            Source.region == "CN",
+            Event.starts_on >= today,
+            Event.starts_on <= today + timedelta(days=45),
+        )
+    ).all()
+    games_with_version_event = {
+        actual_game_name(source, rev) or source.game
+        for _, source, rev in upcoming_versions
+    }
+
+    manual_version_games = set(db.scalars(
+        select(ManualPreview.game).where(
+            ManualPreview.kind == "version",
+            ManualPreview.day >= today.isoformat(),
+        )
+    ))
+    catalog_version_games = {
+        item.game for item in PREVIEWS
+        if item.kind == "version" and item.latest >= today.isoformat()
+    }
+    covered_version_games = games_with_version_event | manual_version_games | catalog_version_games
+
+    gaps: list[dict] = []
+    seen: set[str] = set()
+    for event, source, rev in recent_livestreams:
+        game = actual_game_name(source, rev) or source.game
+        if game in covered_version_games or game in seen:
+            continue
+        seen.add(game)
+        gaps.append({
+            "game": game,
+            "reason": f"近期前瞻直播（{event.starts_on.isoformat()}）已结束，但尚无对应版本更新日期",
+            "hint": "可在「预测候选」中一键补录官方版本预告，或等待官方公告抓取。",
+        })
+
+    for item in PREVIEWS:
+        if item.kind == "banner" and item.latest >= today.isoformat():
+            if item.game not in covered_version_games and item.game not in seen:
+                seen.add(item.game)
+                gaps.append({
+                    "game": item.game,
+                    "reason": f"存在 {item.version} 卡池预告，但缺少对应版本更新条目",
+                    "hint": "建议在「预测候选」中补充该版本更新日期。",
+                })
+    return gaps
 
 
 def collection_status(db):
@@ -38,6 +113,7 @@ def collection_status(db):
         "runs": [describe(row) for row in db.execute(query.order_by(run.id.desc()).limit(30)).mappings()],
         "alerts": [describe(row) for row in db.execute(alerts).mappings()],
         "launch_discovery": describe(discovery) if discovery else None,
+        "coverage_gaps": coverage_gaps(db),
     }
 
 

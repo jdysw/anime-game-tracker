@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import CollectionMonitor from "./collection-monitor";
 import type { CollectionStatus } from "./collection-monitor";
 import ForecastManager from "./forecast-manager";
-import type { ForecastCandidate, ForecastList } from "./forecast-manager";
+import type { ForecastCandidate, ForecastList, NewManualPreview } from "./forecast-manager";
 
 const kinds = { launch: "开服", version: "版本", livestream: "前瞻直播", activity: "活动" };
 const states = {
@@ -221,6 +221,19 @@ export default function ReviewDesk() {
     await refreshForecasts();
   }
 
+  async function createManualPreview(payload: NewManualPreview) {
+    await adminRequest(token, "/previews", undefined, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    await Promise.all([refreshForecasts(), refreshCollection()]);
+  }
+
+  async function deleteManualPreview(id: number) {
+    await adminRequest(token, "/previews/" + id, undefined, { method: "DELETE" });
+    await Promise.all([refreshForecasts(), refreshCollection()]);
+  }
+
   async function load(task: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -391,7 +404,8 @@ export default function ReviewDesk() {
       {view === "collection" ? <CollectionMonitor status={collection} error={collectionError}
         refresh={() => void refreshCollection()} /> :
         view === "forecasts" ? <ForecastManager data={forecasts} error={forecastsError} busy={busy}
-          refresh={() => void refreshForecasts()} onDecide={decideForecast} /> :
+          refresh={() => void refreshForecasts()} onDecide={decideForecast}
+          onCreateManual={createManualPreview} onDeleteManual={deleteManualPreview} /> :
         <div className="review-layout" aria-busy={busy}>
           <aside className="review-queue" aria-label="审核批次">
             <div className="queue-head">
