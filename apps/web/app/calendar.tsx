@@ -50,6 +50,27 @@ function shortDate(day: string) {
   return Number(month) + "月" + Number(date) + "日";
 }
 
+function daysBetween(from: string, to: string) {
+  const a = new Date(from + "T00:00:00Z").getTime();
+  const b = new Date(to + "T00:00:00Z").getTime();
+  return Math.round((b - a) / 86_400_000);
+}
+
+function detailStatus(item: Schedule, today: string): { label: string; tone: "active" | "upcoming" | "ended" } {
+  const end = item.ends_on || item.starts_on;
+  if (end < today) return { label: "已结束", tone: "ended" };
+  if (item.starts_on > today) {
+    const diff = daysBetween(today, item.starts_on);
+    return { label: diff === 1 ? "明日开启" : `${diff} 天后开启`, tone: "upcoming" };
+  }
+  if (item.ends_on && item.ends_on > today) {
+    const left = daysBetween(today, item.ends_on);
+    return { label: `进行中 · 剩 ${left} 天`, tone: "active" };
+  }
+  if (item.ends_on === today) return { label: "今日截止", tone: "active" };
+  return { label: "今日进行", tone: "active" };
+}
+
 function agendaTiming(item: Schedule, today: string) {
   if (item.starts_on === today && item.ends_on === today && item.starts_at && item.ends_at) {
     return item.starts_at + "–" + item.ends_at;
@@ -624,68 +645,142 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     <dialog className="calendar-dialog" ref={drawer} aria-labelledby="detail-title"
       onCancel={event => { event.preventDefault(); closeDetail(); }}
       onClick={event => { if (event.target === event.currentTarget) closeDetail(); }}>
-    {selected && <section className="details">
-      <div className="detail-head">
-        <div className="detail-badges">
-          <span className={"game-chip " + gameBadge(selected.game).tone}>
-            <i className="game-dot" aria-hidden="true" />{selected.game}
-          </span>
-          <span className={"agenda-kind kind-" + selected.kind}>{scheduleLabel(selected)}</span>
+    {selected && (() => {
+      const status = detailStatus(selected, initialDate);
+      const badge = gameBadge(selected.game);
+      const officialHref = sourceUrl(selected.evidence.url);
+      return <section className={"details " + badge.tone}>
+        <header className="detail-header">
+          <div className="detail-header-top">
+            <div className="detail-identity">
+              <TimelineIcon game={selected.game} iconUrl={selected.icon_url} />
+              <div className="detail-identity-meta">
+                <div className="detail-badges">
+                  <span className={"game-chip " + badge.tone}>
+                    <i className="game-dot" aria-hidden="true" />{selected.game}
+                  </span>
+                  <span className={"agenda-kind kind-" + selected.kind}>{scheduleLabel(selected)}</span>
+                  <span className={"detail-status-pill is-" + status.tone}>{status.label}</span>
+                </div>
+                {selected.source && <span className="detail-source-name">{selected.source}</span>}
+              </div>
+            </div>
+            <button type="button" className="detail-close" onClick={closeDetail} aria-label="关闭日程详情">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <h2 id="detail-title" ref={detailHeading} tabIndex={-1}>{displayTitle(selected.title)}</h2>
+        </header>
+
+        <div className="detail-body">
+          <div className="detail-schedule-card">
+            <div className="detail-schedule-grid">
+              <div>
+                <span className="detail-field-label">{selected.ends_on ? "开始时间（北京时间）" : "日程日期（北京时间）"}</span>
+                <strong className="detail-field-value">
+                  {selected.starts_on}{selected.starts_at ? " " + selected.starts_at : ""}
+                </strong>
+              </div>
+              {selected.ends_on && <div>
+                <span className="detail-field-label">结束时间</span>
+                <strong className="detail-field-value">
+                  {selected.ends_on}{selected.ends_at ? " " + selected.ends_at : ""}
+                </strong>
+              </div>}
+            </div>
+            {selected.evidence.excerpt && <div className="detail-excerpt-box">
+              <span className="detail-field-label">官方原文摘录</span>
+              <blockquote className="detail-excerpt">{selected.evidence.excerpt}</blockquote>
+            </div>}
+          </div>
+
+          {relationsError && <p className="detail-note" role="status">关联日程暂时无法加载。</p>}
+
+          {relations?.version && <section className="detail-section">
+            <h3>所属版本</h3>
+            <button type="button" className="detail-related-event"
+              onClick={() => relations.version && void selectEvent(relations.version)}>
+              <span className="detail-related-copy">
+                <strong>{displayTitle(relations.version.title)}</strong>
+                <span>{dateRange(relations.version)}</span>
+              </span>
+              <span className="detail-related-arrow" aria-hidden="true">›</span>
+            </button>
+          </section>}
+
+          {relations && relations.phases.length > 0 && <section className="detail-section">
+            <h3>版本阶段</h3>
+            <ul className="detail-related-list">{relations.phases.map(phase => <li key={phase.id}>
+              <button type="button" className="detail-related-event" onClick={() => void selectEvent(phase)}>
+                <span className="detail-related-copy">
+                  <strong>{displayTitle(phase.title)}</strong>
+                  <span>{dateRange(phase)}</span>
+                </span>
+                <span className="detail-related-arrow" aria-hidden="true">›</span>
+              </button>
+            </li>)}</ul>
+          </section>}
+
+          {relations && relations.activities.length > 0 && <section className="detail-section">
+            <h3>同期活动与卡池（{relations.activities.length}）</h3>
+            <ul className="detail-related-list">{relations.activities.map(activity => <li key={activity.id}>
+              <button type="button" className="detail-related-event" onClick={() => void selectEvent(activity)}>
+                <span className="detail-related-copy">
+                  <strong>{displayTitle(activity.title)}</strong>
+                  <span>{dateRange(activity)}</span>
+                </span>
+                <span className="detail-related-arrow" aria-hidden="true">›</span>
+              </button>
+            </li>)}</ul>
+          </section>}
+
+          {relations && relations.sources.length > 0 && <section className="detail-section">
+            <h3>同版本公告</h3>
+            <ul className="detail-links-list">{relations.sources.map(source => <li key={source.url}>
+              <a href={sourceUrl(source.url)} target="_blank" rel="noopener noreferrer">
+                <span>{source.title}</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            </li>)}</ul>
+          </section>}
+
+          <section className="detail-section">
+            <h3>变更记录</h3>
+            {historyStatus && <p className="detail-note" role="status">{historyStatus}</p>}
+            {changes.length > 0 && <ol className="detail-history-list">{changes.map((change) => <li key={change.id} className="detail-history-item">
+              <div className="detail-history-top">
+                <strong className="detail-history-range">{change.active ? dateRange(change) : "已撤下"}</strong>
+                <time dateTime={change.evidence.observed_at}>
+                  {new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai"}).format(new Date(change.evidence.observed_at))}
+                </time>
+              </div>
+              <a className="detail-history-link" href={change.evidence.url} target="_blank" rel="noopener noreferrer">
+                {change.evidence.title} ↗
+              </a>
+              {change.evidence.excerpt && <details className="detail-history-details">
+                <summary>查看该版证据</summary>
+                <p>{change.evidence.excerpt}</p>
+              </details>}
+              {change.related_sources?.length > 0 && <ul className="detail-history-related" aria-label="关联公告">
+                {change.related_sources.map((source) => <li key={source.id}>
+                  <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>
+                  {source.excerpt && <details className="detail-history-details"><summary>查看关联证据</summary><p>{source.excerpt}</p></details>}
+                </li>)}
+              </ul>}
+            </li>)}</ol>}
+          </section>
         </div>
-        <button type="button" className="detail-close" onClick={closeDetail} aria-label="关闭日程详情">×</button>
-      </div>
-      <h2 id="detail-title" ref={detailHeading} tabIndex={-1}>{selected.title}</h2>
-      <p className="detail-date">{dateRange(selected)}</p>
-      {selected.evidence.excerpt && <blockquote className="detail-excerpt">{selected.evidence.excerpt}</blockquote>}
-      {sourceUrl(selected.evidence.url) && <a className="detail-source" href={sourceUrl(selected.evidence.url)} target="_blank" rel="noopener noreferrer">查看官方公告 ↗</a>}
-      {relationsError && <p role="status">关联日程暂时无法加载。</p>}
-      {relations?.version && <section className="detail-relations">
-        <h3>所属版本</h3>
-        <button type="button" className="detail-related-event"
-          onClick={() => relations.version && void selectEvent(relations.version)}>
-          <strong>{displayTitle(relations.version.title)}</strong>
-          <span>{dateRange(relations.version)}</span>
-        </button>
-      </section>}
-      {relations && relations.phases.length > 0 && <section className="detail-relations">
-        <h3>版本阶段</h3>
-        <ul>{relations.phases.map(phase => <li key={phase.id}>
-          <button type="button" className="detail-related-event" onClick={() => void selectEvent(phase)}>
-            <strong>{displayTitle(phase.title)}</strong><span>{dateRange(phase)}</span>
-          </button>
-        </li>)}</ul>
-      </section>}
-      {relations && relations.activities.length > 0 && <section className="detail-relations">
-        <h3>同期活动与卡池</h3>
-        <ul>{relations.activities.map(activity => <li key={activity.id}>
-          <button type="button" className="detail-related-event" onClick={() => void selectEvent(activity)}>
-            <strong>{displayTitle(activity.title)}</strong><span>{dateRange(activity)}</span>
-          </button>
-        </li>)}</ul>
-      </section>}
-      {relations && relations.sources.length > 0 && <section className="detail-relations">
-        <h3>同版本公告</h3>
-        <ul>{relations.sources.map(source => <li key={source.url}>
-          <a href={sourceUrl(source.url)} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>
-        </li>)}</ul>
-      </section>}
-      <h3>变更记录</h3>
-      {historyStatus && <p role="status">{historyStatus}</p>}
-      <ol>{changes.map((change) => <li key={change.id}>
-        {change.active ? dateRange(change) : "已撤下"}
-        {" · "}<a href={change.evidence.url} rel="noreferrer">{change.evidence.title}</a>
-        {" · "}<time dateTime={change.evidence.observed_at}>
-          {new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai"}).format(new Date(change.evidence.observed_at))}
-        </time>
-        {change.evidence.excerpt && <details><summary>查看该版证据</summary><p>{change.evidence.excerpt}</p></details>}
-        {change.related_sources?.length > 0 && <ul aria-label="关联公告">
-          {change.related_sources.map((source) => <li key={source.id}>
-            <a href={source.url} rel="noreferrer">{source.title}</a>
-            {source.excerpt && <details><summary>查看关联证据</summary><p>{source.excerpt}</p></details>}
-          </li>)}
-        </ul>}
-      </li>)}</ol>
-    </section>}
+
+        <footer className="detail-footer">
+          {officialHref ? <a className="detail-source-btn" href={officialHref} target="_blank" rel="noopener noreferrer">
+            查看官方公告 ↗
+          </a> : <span />}
+          <button type="button" className="detail-dismiss-btn" onClick={closeDetail}>关闭</button>
+        </footer>
+      </section>;
+    })()}
     </dialog>
   </div>;
 }
