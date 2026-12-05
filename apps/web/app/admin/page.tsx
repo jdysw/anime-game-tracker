@@ -1,21 +1,27 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import ReviewDesk from "./review-desk";
 import "./review.css";
 
 export const metadata: Metadata = {
-  title: "公告审核 · 国服二游日历",
+  title: "审核后台 · 国服二游日历",
   robots: { index: false, follow: false },
 };
 
 export default function AdminPage() {
-  return <div className="admin-surface"><main className="review-desk">
-    <header className="admin-header">
-      <div>
-      <h1>审核后台</h1>
-      <p>查看自动审核结果、公告证据和采集运行。</p>
+  return <div className="admin-surface">
+    <header className="admin-topbar">
+      <div className="admin-topbar-inner">
+        <Link className="admin-brand" href="/">
+          <span className="admin-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+          <span>国服二游日历</span>
+          <span className="admin-badge">审核后台</span>
+        </Link>
+        <Link className="admin-back" href="/">返回日历 ↗</Link>
       </div>
-      <a href="/">国服二游日历</a>
     </header>
-    <ReviewDesk />
-  </main></div>;
+    <main className="review-desk">
+      <ReviewDesk />
+    </main>
+  </div>;
 }

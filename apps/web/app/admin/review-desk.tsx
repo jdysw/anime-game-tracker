@@ -97,6 +97,7 @@ function Archive({ batch }: { batch: Batch }) {
 
 export default function ReviewDesk() {
   const [token, setToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
   const [page, setPage] = useState<BatchPage | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [withheld, setWithheld] = useState(false);
@@ -207,13 +208,49 @@ export default function ReviewDesk() {
     .normalize("NFKC").toLowerCase().includes(normalized)) ?? [];
 
   return <>
-    {error && <p className="review-message error" role="alert">{error}</p>}
-    {!page ? <form className="review-login" onSubmit={event => { event.preventDefault(); browse(false); }}>
-      <h2>登录审核后台</h2>
-      <label>访问密钥<input required type="password" autoComplete="off" value={token}
-        onChange={event => setToken(event.target.value)} /></label>
-      <button type="submit" disabled={busy}>进入后台</button>
-    </form> : <>
+    {!page ? <div className="admin-auth-stage">
+      <form className="review-login-card" onSubmit={event => { event.preventDefault(); browse(false); }}>
+        <div className="login-card-head">
+          <span className="login-emblem" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </span>
+          <div>
+            <h1>登录审核后台</h1>
+            <p>管理公告自动审核、采集运行状态与社区预测候选。</p>
+          </div>
+        </div>
+        {error && <p className="login-error" role="alert">{error}</p>}
+        <label className="login-field">
+          <span>访问密钥</span>
+          <div className="login-input-wrap">
+            <input
+              required
+              type={showToken ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="输入管理员访问密钥"
+              value={token}
+              onChange={event => setToken(event.target.value)}
+            />
+            <button
+              type="button"
+              className="login-toggle"
+              aria-label={showToken ? "隐藏密钥" : "显示密钥"}
+              onClick={() => setShowToken(value => !value)}
+            >
+              {showToken ? "隐藏" : "显示"}
+            </button>
+          </div>
+        </label>
+        <button className="login-submit" type="submit" disabled={busy || !token.trim()}>
+          {busy ? "正在验证…" : "进入审核后台"}
+        </button>
+        <p className="login-footnote">密钥仅暂存于当前标签页会话中，关闭页面后自动清除。</p>
+      </form>
+    </div> : <>
+      {error && <p className="review-message error" role="alert">{error}</p>}
       <nav className="admin-views" aria-label="管理后台">
         <button type="button" className="secondary" aria-pressed={view === "review"}
           onClick={() => setView("review")}>审核记录</button>
