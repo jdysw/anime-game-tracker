@@ -35,33 +35,18 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   color: var(--ink);
   text-decoration: none;
 }
 
-.admin-mark {
-  display: grid;
-  grid-template-columns: repeat(2, 5px);
-  gap: 3px;
-  place-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: #2a5648;
+.brand-mark-svg {
+  display: block;
   flex: none;
-}
-
-.admin-mark i {
-  width: 5px;
-  height: 5px;
-  border-radius: 1px;
-  background: #eef4e9;
-}
-
-.admin-mark i:last-child {
-  background: #dce764;
+  border-radius: 8px;
+  box-shadow: 0 4px 10px -4px rgba(27, 67, 53, 0.45);
 }
 
 .admin-badge {

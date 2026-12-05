@@ -1,3 +1,5 @@
+import Link from "next/link";
+import BrandMark from "./brand-mark";
 import Calendar from "./calendar";
 import "./calendar-design.css";
 
@@ -16,15 +18,21 @@ export default function Page() {
   return <div className="public-calendar">
     <header className="site-bar">
       <div className="site-width site-bar-inner">
-        <a className="site-brand" href="/" aria-label="国服二游日历首页">
-          <span className="site-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <h1>国服二游日历</h1>
-        </a>
+        <Link className="site-brand" href="/" aria-label="星历 · 国服二游日历首页">
+          <BrandMark size={32} />
+          <span className="site-brand-text">
+            <h1>星历</h1>
+            <span className="site-brand-sub">国服二游日历</span>
+          </span>
+        </Link>
         <div className="site-bar-right">
-          <time className="site-today" dateTime={shanghaiDay}>{dateLabel} {weekday}</time>
-          <nav aria-label="站点导航">
-            <a href="#calendar" aria-current="page">日历</a>
-            <a href="/admin">审核后台</a>
+          <time className="site-today" dateTime={shanghaiDay} title="北京时间">
+            <i className="site-today-dot" aria-hidden="true" />
+            <span>{dateLabel} {weekday}</span>
+          </time>
+          <nav className="site-nav" aria-label="站点导航">
+            <a href="#calendar" aria-current="page">日程</a>
+            <Link href="/admin">审核后台</Link>
           </nav>
         </div>
       </div>
