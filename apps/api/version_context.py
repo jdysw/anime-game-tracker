@@ -90,6 +90,21 @@ class VersionContext:
             ]
             if len(matches) == 1:
                 return matches[0]
+
+        # Safe fallback: limited-duration (<= 60d) activities/banners starting within 45d of
+        # a confirmed numbered major version (excluding unnumbered hotfixes and phase notices).
+        if event.ends_on is not None and timedelta(0) <= (event.ends_on - event.starts_on) <= timedelta(days=60):
+            numbered = [
+                version for version in versions
+                if version_number(version[0].title)
+                and not version_phase(version[0].title)
+                and timedelta(0) <= (event.starts_on - version[0].starts_on) <= timedelta(days=45)
+            ]
+            if numbered:
+                latest_day = max(version[0].starts_on for version in numbered)
+                latest_versions = [version for version in numbered if version[0].starts_on == latest_day]
+                if len({version_number(version[0].title) for version in latest_versions}) == 1:
+                    return latest_versions[0]
         return None
 
     def for_phase(self, row):

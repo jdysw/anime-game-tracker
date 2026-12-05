@@ -154,3 +154,37 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
             assert change["kind"] == rows[event_id]["kind"]
             assert change["evidence"] == rows[event_id]["evidence"]
     engine.dispose()
+
+
+def test_limited_duration_activity_falls_back_to_latest_numbered_version(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    stamp = "2026-11-05T10:00:00+08:00"
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="genshin-cn", name="原神官网", game="原神", url="https://example.test", region="CN"))
+        db.flush()
+        for eid, kind, title, start_day, end_day in (
+            (1, "version", "「坏灭肇始之时」7.2版本更新说明", date(2026, 11, 4), None),
+            (2, "version", "11月10日不停服更新公告", date(2026, 11, 10), None),
+            (3, "activity", "「华黍由仪」祈愿", date(2026, 11, 24), date(2026, 12, 15)),
+            (4, "activity", "跨版本长期福利活动", date(2026, 11, 5), date(2027, 2, 1)),
+        ):
+            db.add(Announcement(id=eid, source_key="genshin-cn", external_id=str(eid), observed_at=stamp))
+            db.flush()
+            db.add(AnnouncementRevision(id=eid, announcement_id=eid, digest=str(eid),
+                                        title=title, url=f"https://example.test/{eid}", body="", observed_at=stamp))
+            db.flush()
+            db.add(Event(id=eid, announcement_id=eid, evidence_id=eid, event_key="1",
+                         kind=kind, title=title, starts_on=start_day, ends_on=end_day, active=True))
+
+    with TestClient(main.app) as client:
+        rows = {row["id"]: row for row in client.get(
+            "/events", params={"start": "2026-11-04", "end": "2026-12-20", "hide_other_activities": "false"},
+        ).json()}
+        # 限时祈愿自动关联至 7.2 主版本，且跳过无版本号的不停服更新
+        assert rows[3]["version"]["id"] == 1
+        assert rows[3]["version"]["number"] == "7.2"
+        # 超过 60 天的跨版本长期活动保持不绑定
+        assert rows[4]["version"] is None
+    engine.dispose()
