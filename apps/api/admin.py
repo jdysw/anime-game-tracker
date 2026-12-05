@@ -1,15 +1,33 @@
 import os
+from datetime import datetime, timezone
 from secrets import compare_digest
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
+from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, Source
 from workers.collection_status import collection_status
 from workers.publishers.review_view import batch_details, list_review_batches
 
 bearer = HTTPBearer(auto_error=False)
+
+
+class ForecastDecisionRequest(BaseModel):
+    candidate_key: str = Field(min_length=3, max_length=160)
+    source_key: str = Field(min_length=1, max_length=100)
+    game: str = Field(min_length=1, max_length=200)
+    version: str = Field(min_length=1, max_length=32)
+    phase: str = Field(default="", max_length=32)
+    kind: Literal["banner", "version"] = "banner"
+    raw_slug: str = Field(min_length=1, max_length=120)
+    status: Literal["approved", "ignored", "reset"]
+    title: str | None = Field(default=None, max_length=200)
+    aliases: list[str] | None = None
 
 
 def identify_operator(
@@ -25,6 +43,68 @@ def identify_operator(
         raise HTTPException(401, "访问密钥无效", headers={**headers, "WWW-Authenticate": "Bearer"})
     response.headers.update(headers)
     return operator
+
+
+def _list_forecast_candidates(db: Session) -> dict:
+    latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+    snapshots = db.execute(
+        select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
+        .join(Announcement).join(Source).where(
+            Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
+            AnnouncementRevision.id.in_(latest_revisions),
+        )
+    ).all()
+    decisions = {item.candidate_key: item for item in db.scalars(select(ForecastDecision))}
+    items = []
+    for body, source, observed_at in snapshots:
+        feed = FEEDS.get(source.key)
+        if not feed:
+            continue
+        try:
+            rows, pending_rows = read_forecast_snapshot_full(body)
+        except (TypeError, ValueError, KeyError):
+            continue
+        for bucket, entries in (("pending", pending_rows), ("auto", rows)):
+            for row in entries:
+                raw_slug = row.get("raw_slug") or row["id"]
+                cand_key = row.get("candidate_key") or make_candidate_key(
+                    source.key, row["version"], row.get("phase", ""), raw_slug,
+                )
+                decision = decisions.get(cand_key)
+                effective_status = (
+                    decision.status if decision
+                    else ("pending" if bucket == "pending" else "published")
+                )
+                items.append({
+                    "candidate_key": cand_key,
+                    "source_key": source.key,
+                    "source_name": feed.name,
+                    "source_url": feed.url,
+                    "tier": feed.tier,
+                    "game": feed.game,
+                    "version": row["version"],
+                    "phase": row.get("phase", ""),
+                    "kind": row["kind"],
+                    "raw_slug": raw_slug,
+                    "title": decision.title if decision and decision.title else row["title"],
+                    "raw_title": row["title"],
+                    "aliases": (decision.aliases if decision and decision.aliases else row.get("aliases", [])),
+                    "estimated_on": row.get("estimated_on"),
+                    "evidence": row["evidence"],
+                    "observed_at": observed_at,
+                    "status": effective_status,
+                    "needs_name": bucket == "pending" and decision is None,
+                    "reviewer": decision.reviewer if decision else None,
+                    "reviewed_at": decision.reviewed_at if decision else None,
+                })
+    items.sort(key=lambda item: (
+        0 if item["status"] == "pending" else 1 if item["status"] in ("published", "approved") else 2,
+        item["game"], item["version"], item["phase"], item["candidate_key"],
+    ))
+    return {
+        "pending_count": sum(1 for item in items if item["status"] == "pending"),
+        "items": items,
+    }
 
 
 def review_router(get_engine):
@@ -47,5 +127,50 @@ def review_router(get_engine):
                 return batch_details(db, batch_id, include_body=True)
         except ValueError as error:
             raise HTTPException(404, str(error), headers={"Cache-Control": "no-store"}) from None
+
+    @router.get("/forecasts")
+    def forecasts():
+        with Session(get_engine()) as db:
+            return _list_forecast_candidates(db)
+
+    @router.post("/forecasts/decision")
+    def decide_forecast(payload: ForecastDecisionRequest, operator: Annotated[str, Depends(identify_operator)]):
+        with Session(get_engine()) as db, db.begin():
+            existing = db.scalar(select(ForecastDecision).where(
+                ForecastDecision.candidate_key == payload.candidate_key,
+            ))
+            if payload.status == "reset":
+                if existing is not None:
+                    db.delete(existing)
+                return {"status": "reset", "candidate_key": payload.candidate_key}
+            clean_title = (payload.title or "").strip() or None
+            if payload.status == "approved" and not clean_title:
+                raise HTTPException(422, "通过预测候选时请填写中文名称", headers={"Cache-Control": "no-store"})
+            clean_aliases = [alias.strip() for alias in (payload.aliases or []) if alias.strip()]
+            if clean_title and clean_title not in clean_aliases:
+                clean_aliases.insert(0, clean_title)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            if existing is None:
+                db.add(ForecastDecision(
+                    candidate_key=payload.candidate_key,
+                    source_key=payload.source_key,
+                    game=payload.game,
+                    version=payload.version,
+                    phase=payload.phase,
+                    kind=payload.kind,
+                    raw_slug=payload.raw_slug,
+                    status=payload.status,
+                    title=clean_title,
+                    aliases=clean_aliases or None,
+                    reviewer=operator,
+                    reviewed_at=now_iso,
+                ))
+            else:
+                existing.status = payload.status
+                existing.title = clean_title
+                existing.aliases = clean_aliases or None
+                existing.reviewer = operator
+                existing.reviewed_at = now_iso
+        return {"status": payload.status, "candidate_key": payload.candidate_key}
 
     return router

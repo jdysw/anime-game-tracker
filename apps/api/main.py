@@ -13,11 +13,20 @@ from sqlalchemy.orm import Session
 from apps.api.admin import review_router
 from apps.api.banner_previews import OFFICIAL_SOURCES, schedule_previews, with_community_updates
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
-from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID
+from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalReview,
+    EventRevision,
+    ForecastDecision,
+    Source,
+)
 from apps.api.version_context import LOOKBACK, VersionContext
+from apps.api.version_cycles import estimate_cycle_versions
 from workers.version_evidence import version_number, version_phase
 
 app = FastAPI(title="国服二游资讯聚合")
@@ -185,29 +194,40 @@ def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "versio
                 AnnouncementRevision.id.in_(latest_revisions),
             )
         ).all()
-        catalog = with_community_updates(snapshots)
+        decisions = {
+            item.candidate_key: item
+            for item in db.scalars(select(ForecastDecision))
+        }
+        catalog = with_community_updates(snapshots, decisions)
         active = [preview for preview in catalog if today.isoformat() <= preview.latest
                   and (kind is None or preview.kind == kind)]
-        if not active:
-            return []
-        sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
-        earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
-        latest = date.fromisoformat(max(preview.latest for preview in catalog))
-        rows = db.execute(active_schedules().where(
-            (Source.key.in_(sources)) | (Event.kind == "launch"),
-            Event.kind.in_({"activity", "version", "launch"}),
-            Event.starts_on >= earliest, Event.starts_on <= latest,
-        )).all()
-        announcements = db.execute(
-            select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
-            .join(Announcement).join(Source).where(
-                Source.key.in_(sources), Source.region == "CN",
-                AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
-                AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
-                AnnouncementRevision.id.in_(latest_revisions),
-            )
-        ).all()
-        return schedule_previews(rows, announcements, active, catalog)
+        previews: list[dict] = []
+        if active:
+            sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
+            earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
+            latest = date.fromisoformat(max(preview.latest for preview in catalog))
+            rows = db.execute(active_schedules().where(
+                (Source.key.in_(sources)) | (Event.kind == "launch"),
+                Event.kind.in_({"activity", "version", "launch"}),
+                Event.starts_on >= earliest, Event.starts_on <= latest,
+            )).all()
+            announcements = db.execute(
+                select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
+                .join(Announcement).join(Source).where(
+                    Source.key.in_(sources), Source.region == "CN",
+                    AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
+                    AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
+                    AnnouncementRevision.id.in_(latest_revisions),
+                )
+            ).all()
+            previews = schedule_previews(rows, announcements, active, catalog)
+        if kind in (None, "version"):
+            recent_versions = db.execute(active_schedules().where(
+                Event.kind == "version",
+                Event.starts_on >= today - timedelta(days=90),
+            )).all()
+            previews.extend(estimate_cycle_versions(recent_versions, previews, today))
+        return previews
 
 
 @app.get("/events/{event_id}/relations")
@@ -258,6 +278,29 @@ def collector_health():
         sources = list(db.scalars(select(Source).where(Source.region == "CN").order_by(Source.key)))
         source_games = {source.key: source.game for source in sources}
         source_games.update({key: feed.game for key, feed in FEEDS.items()})
+        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+        decisions = {item.candidate_key: item for item in db.scalars(select(ForecastDecision))}
+        pending_by_source: dict[str, int] = {}
+        for body, source_key in db.execute(
+            select(AnnouncementRevision.body, Announcement.source_key).select_from(AnnouncementRevision)
+            .join(Announcement).where(
+                Announcement.source_key.in_(FEEDS), Announcement.external_id == SNAPSHOT_ID,
+                AnnouncementRevision.id.in_(latest_revisions),
+            )
+        ):
+            try:
+                _, pending_rows = read_forecast_snapshot_full(body)
+            except (TypeError, ValueError, KeyError):
+                continue
+            unresolved = 0
+            for item in pending_rows:
+                cand_key = item.get("candidate_key") or make_candidate_key(
+                    source_key, item["version"], item.get("phase", ""), item.get("raw_slug") or item["id"],
+                )
+                if cand_key not in decisions:
+                    unresolved += 1
+            pending_by_source[source_key] = unresolved
+
         runs_summary = []
         for source_key, game in sorted(source_games.items()):
             last = db.scalar(
@@ -266,13 +309,16 @@ def collector_health():
                 .order_by(CollectionRun.id.desc())
                 .limit(1)
             )
-            runs_summary.append({
+            entry = {
                 "source_key": source_key,
                 "game": game,
                 "status": last.status if last else "never",
                 "finished_at": last.finished_at if last else None,
                 "error_code": last.error_code if last else None,
-            })
+            }
+            if source_key in FEEDS:
+                entry["pending_count"] = pending_by_source.get(source_key, 0)
+            runs_summary.append(entry)
     return {
         "sources": runs_summary,
         "gacha_core": load_gacha_core_health(),

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import CollectionMonitor from "./collection-monitor";
 import type { CollectionStatus } from "./collection-monitor";
+import ForecastManager from "./forecast-manager";
+import type { ForecastCandidate, ForecastList } from "./forecast-manager";
 
 const kinds = { launch: "开服", version: "版本", livestream: "前瞻直播", activity: "活动" };
 const states = {
@@ -30,9 +32,14 @@ type BatchPage = {
 
 const SESSION_KEY = "tracker_admin_token";
 
-async function adminRequest<T>(token: string, route: string, signal?: AbortSignal): Promise<T> {
+async function adminRequest<T>(token: string, route: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch("/backend/admin" + route, {
-    cache: "no-store", signal, headers: { Authorization: "Bearer " + token },
+    cache: "no-store", signal, ...init,
+    headers: {
+      Authorization: "Bearer " + token,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers ?? {}),
+    },
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -97,9 +104,11 @@ export default function ReviewDesk() {
   const [cursors, setCursors] = useState<(number | null)[]>([null]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [view, setView] = useState<"review" | "collection">("review");
+  const [view, setView] = useState<"review" | "collection" | "forecasts">("review");
   const [collection, setCollection] = useState<CollectionStatus | null>(null);
   const [collectionError, setCollectionError] = useState(false);
+  const [forecasts, setForecasts] = useState<ForecastList | null>(null);
+  const [forecastsError, setForecastsError] = useState(false);
   const authenticated = page !== null;
 
   useEffect(() => {
@@ -124,13 +133,52 @@ export default function ReviewDesk() {
     }
   }, [token]);
 
+  const refreshForecasts = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await adminRequest<ForecastList>(token, "/forecasts", signal);
+      if (signal?.aborted) return;
+      setForecasts(result);
+      setForecastsError(false);
+    } catch {
+      if (!signal?.aborted) setForecastsError(true);
+    }
+  }, [token]);
+
   useEffect(() => {
     if (!authenticated) return;
     const controller = new AbortController();
     void refreshCollection(controller.signal);
-    const interval = window.setInterval(() => void refreshCollection(controller.signal), 30000);
+    void refreshForecasts(controller.signal);
+    const interval = window.setInterval(() => {
+      void refreshCollection(controller.signal);
+      void refreshForecasts(controller.signal);
+    }, 30000);
     return () => { controller.abort(); window.clearInterval(interval); };
-  }, [authenticated, refreshCollection]);
+  }, [authenticated, refreshCollection, refreshForecasts]);
+
+  async function decideForecast(
+    item: ForecastCandidate,
+    status: "approved" | "ignored" | "reset",
+    title?: string,
+    aliases?: string[],
+  ) {
+    await adminRequest(token, "/forecasts/decision", undefined, {
+      method: "POST",
+      body: JSON.stringify({
+        candidate_key: item.candidate_key,
+        source_key: item.source_key,
+        game: item.game,
+        version: item.version,
+        phase: item.phase,
+        kind: item.kind,
+        raw_slug: item.raw_slug,
+        status,
+        title,
+        aliases,
+      }),
+    });
+    await refreshForecasts();
+  }
 
   async function load(task: () => Promise<void>) {
     setBusy(true);
@@ -173,14 +221,21 @@ export default function ReviewDesk() {
           onClick={() => setView("collection")}>
           采集运行{collection?.alerts.length ? "（" + collection.alerts.length + " 条告警）" : ""}
         </button>
+        <button type="button" className="secondary" aria-pressed={view === "forecasts"}
+          onClick={() => setView("forecasts")}>
+          预测候选{forecasts?.pending_count ? "（" + forecasts.pending_count + " 条待核名）" : ""}
+        </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => {
           window.sessionStorage.removeItem(SESSION_KEY);
           setPage(null); setBatch(null); setToken(""); setError(""); setQuery(""); setCursors([null]);
-          setCollection(null); setCollectionError(false); setView("review");
+          setCollection(null); setCollectionError(false); setForecasts(null); setForecastsError(false); setView("review");
         }}>退出</button>
       </nav>
       {view === "collection" ? <CollectionMonitor status={collection} error={collectionError}
-        refresh={() => void refreshCollection()} /> : <div className="review-layout" aria-busy={busy}>
+        refresh={() => void refreshCollection()} /> :
+        view === "forecasts" ? <ForecastManager data={forecasts} error={forecastsError} busy={busy}
+          refresh={() => void refreshForecasts()} onDecide={decideForecast} /> :
+        <div className="review-layout" aria-busy={busy}>
         <aside className="review-queue" aria-label="审核批次">
           <h2>公告记录</h2>
           <div className="review-filters">

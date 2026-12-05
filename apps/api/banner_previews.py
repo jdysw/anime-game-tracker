@@ -7,7 +7,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from apps.api.calendar_visibility import activity_type
-from apps.api.community_forecasts import FEEDS, date_window, read_forecast_snapshot
+from apps.api.community_forecasts import (
+    FEEDS,
+    date_window,
+    make_candidate_key,
+    read_forecast_snapshot_full,
+)
 from apps.api.game_identity import actual_game_name
 from workers.version_evidence import version_number, version_phase
 
@@ -73,21 +78,57 @@ OFFICIAL_SOURCES = {
 PREVIEWS = load_catalog()
 
 
-def with_community_updates(snapshots):
+def with_community_updates(snapshots, decisions=None):
     result = list(PREVIEWS)
+    decision_map = decisions or {}
     for body, source, observed_at in snapshots:
         feed = FEEDS[source.key]
         if (source.game, source.url) != (feed.game, feed.url):
             continue
         try:
-            rows = read_forecast_snapshot(body)
+            rows, pending_rows = read_forecast_snapshot_full(body)
         except (TypeError, ValueError, KeyError):
             continue
         seeds = {(entry.id, entry.version): entry for entry in result if entry.community_feed == feed.key}
         result = [entry for entry in result if entry.community_feed != feed.key]
+
+        effective_rows = []
         for row in rows:
+            cand_key = row.get("candidate_key") or make_candidate_key(
+                feed.key, row["version"], row.get("phase", ""), row.get("raw_slug") or row["id"],
+            )
+            decision = decision_map.get(cand_key)
+            if decision and decision.status == "ignored":
+                continue
+            if decision and decision.status == "approved" and decision.title:
+                merged_aliases = tuple(dict.fromkeys([
+                    decision.title, *(decision.aliases or ()), *row.get("aliases", ()),
+                ]))
+                row = {**row, "title": decision.title, "aliases": list(merged_aliases)}
+            effective_rows.append(row)
+
+        for pending in pending_rows:
+            cand_key = pending.get("candidate_key") or make_candidate_key(
+                feed.key, pending["version"], pending.get("phase", ""), pending.get("raw_slug") or pending["id"],
+            )
+            decision = decision_map.get(cand_key)
+            if not decision or decision.status != "approved" or not decision.title:
+                continue
+            merged_aliases = tuple(dict.fromkeys([
+                decision.title, *(decision.aliases or ()), *pending.get("aliases", ()),
+            ]))
+            effective_rows.append({**pending, "title": decision.title, "aliases": list(merged_aliases)})
+
+        # Also allow undated phase-2 rows in a newly discovered version to inherit a date window from phase-1 / version
+        version_days = {
+            r["version"]: r["estimated_on"]
+            for r in effective_rows
+            if r.get("estimated_on") and (r["kind"] == "version" or r.get("phase") in ("上半", "第一期"))
+        }
+
+        for row in effective_rows:
             seed = seeds.get((row["id"], row["version"]))
-            day = row["estimated_on"]
+            day = row.get("estimated_on")
             if day:
                 earlier, later = date_window(day)
                 if seed:
@@ -96,6 +137,9 @@ def with_community_updates(snapshots):
                 estimate = f"预计 {d.month} 月 {d.day} 日前后"
             elif seed:
                 earlier, later, estimate = seed.earliest, seed.latest, None
+            elif row["version"] in version_days:
+                earlier, later = date_window(version_days[row["version"]])
+                estimate = None
             else:
                 continue
             seed_aliases = seed.aliases if seed and (row["kind"] == "version"

@@ -1,0 +1,23 @@
+# Declarative registry for community forecast feeds.
+# tier: "L1" (continuous structured tracker) or "L2" (community post/topic)
+# parser: "wuwa_build" | "taptap_moment"
+
+[[feed]]
+key = "community-nte-taptap"
+name = "TapTap 社区预测"
+game = "异环"
+game_slug = "nte"
+tier = "L2"
+parser = "taptap_moment"
+url = "https://www.taptap.cn/moment/877650513565322972"
+enabled = true
+
+[[feed]]
+key = "community-wuwa-build"
+name = "WuWaBuild 社区预测"
+game = "鸣潮"
+game_slug = "wuwa"
+tier = "L1"
+parser = "wuwa_build"
+url = "https://www.wuwabuild.com/banners"
+enabled = true

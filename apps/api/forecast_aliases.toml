@@ -1,0 +1,10 @@
+# Externalized character/item alias table for community forecast sources.
+# Each key is the normalized lowercase slug or name from upstream; the first value is the canonical Chinese title.
+
+[wuwa]
+anna = ["安娜", "Anna"]
+lucielle = ["露希尔", "露希爾", "Lucielle"]
+
+[nte]
+nitsa = ["妮夏"]
+hotori = ["绘莉", "繪莉"]

@@ -125,3 +125,113 @@ def test_moving_feed_discovers_new_slot_and_official_record_supersedes_it(tmp_pa
             "confirmed", "https://example.test/official", None, "2027-01-22", None,
         )
     engine.dispose()
+
+
+def test_unmapped_slug_enters_pending_and_admin_approval_publishes_it(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'pending.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "x" * 32)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
+    headers = {"Authorization": "Bearer " + "x" * 32}
+
+    use_feed(monkeypatch, WUWA_BUILD, [(200, """
+        <section><p>Upcoming Banners</p>
+          <a href="/resonators/mystery-hero"><span>V4.1 · Phase 1</span>
+          <p>Expected first limited banner of Version 4.1. Mystery Hero debuts.</p>
+          <span>JAN 10, 10:00 UTC+8</span></a>
+        </section>
+    """)])
+    assert ingest(engine, None, **WUWA_BUILD.source)["announcements"] == 1
+
+    with TestClient(main.app) as client:
+        # Pending item is not yet public, but is reported in /health/collectors and /admin/forecasts
+        public = [item for item in client.get("/schedule-previews", params={"as_of": TODAY.isoformat()}).json()
+                  if item["game"] == WUWA_BUILD.game and item["kind"] == "banner"]
+        assert public == []
+
+        health = client.get("/health/collectors").json()["sources"]
+        wuwa_health = next(item for item in health if item["source_key"] == WUWA_BUILD.key)
+        assert wuwa_health["pending_count"] == 1
+
+        admin_list = client.get("/admin/forecasts", headers=headers).json()
+        assert admin_list["pending_count"] == 1
+        cand = admin_list["items"][0]
+        assert cand["raw_slug"] == "mystery-hero" and cand["status"] == "pending"
+
+        # Approve with Chinese name -> immediately appears in /schedule-previews
+        res = client.post("/admin/forecasts/decision", headers=headers, json={
+            "candidate_key": cand["candidate_key"],
+            "source_key": cand["source_key"],
+            "game": cand["game"],
+            "version": cand["version"],
+            "phase": cand["phase"],
+            "kind": cand["kind"],
+            "raw_slug": cand["raw_slug"],
+            "status": "approved",
+            "title": "神秘新角色",
+            "aliases": ["神秘新角色", "Mystery Hero"],
+        })
+        assert res.status_code == 200
+        public = [item for item in client.get("/schedule-previews", params={"as_of": TODAY.isoformat()}).json()
+                  if item["game"] == WUWA_BUILD.game and item["kind"] == "banner"]
+        assert len(public) == 1
+        assert public[0]["title"] == "神秘新角色" and public[0]["estimated_on"] == "2027-01-10"
+
+        # Ignore -> removed from /schedule-previews
+        res = client.post("/admin/forecasts/decision", headers=headers, json={
+            "candidate_key": cand["candidate_key"],
+            "source_key": cand["source_key"],
+            "game": cand["game"],
+            "version": cand["version"],
+            "phase": cand["phase"],
+            "kind": cand["kind"],
+            "raw_slug": cand["raw_slug"],
+            "status": "ignored",
+        })
+        assert res.status_code == 200
+        public = [item for item in client.get("/schedule-previews", params={"as_of": TODAY.isoformat()}).json()
+                  if item["game"] == WUWA_BUILD.game and item["kind"] == "banner"]
+        assert public == []
+    engine.dispose()
+
+
+def test_version_cycle_estimator_projects_next_version_and_yields_to_official(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'cycles.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="zzz-cn", game="绝区零", name="绝区零官网", url="https://zzz.mihoyo.com", region="CN"))
+        db.add(Announcement(id=1, source_key="zzz-cn", external_id="v34", observed_at="2026-12-02",
+                            official_url="https://zzz.mihoyo.com/news/34"))
+        db.flush()
+        db.add(AnnouncementRevision(id=1, announcement_id=1, digest="v34", title="3.4版本更新说明",
+                                    body="", url="https://zzz.mihoyo.com/news/34", observed_at="2026-12-02"))
+        db.flush()
+        db.add(Event(announcement_id=1, evidence_id=1, event_key="v34", title="3.4版本更新说明",
+                     kind="version", starts_on=date(2026, 12, 2), active=True))
+
+    with TestClient(main.app) as client:
+        previews = [item for item in client.get("/schedule-previews", params={"as_of": "2026-12-05"}).json()
+                    if item["game"] == "绝区零" and item["kind"] == "version"]
+        assert len(previews) == 1
+        assert previews[0]["version"] == "3.5"
+        assert previews[0]["estimated_on"] == "2027-01-13"
+        assert previews[0]["source"] == "版本周期推算"
+
+        # Once official 3.5 version event is published, cycle estimate steps aside
+        with Session(engine) as db, db.begin():
+            db.add(Announcement(id=2, source_key="zzz-cn", external_id="v35", observed_at="2027-01-05",
+                                official_url="https://zzz.mihoyo.com/news/35"))
+            db.flush()
+            db.add(AnnouncementRevision(id=2, announcement_id=2, digest="v35", title="3.5版本更新说明",
+                                        body="", url="https://zzz.mihoyo.com/news/35", observed_at="2027-01-05"))
+            db.flush()
+            db.add(Event(announcement_id=2, evidence_id=2, event_key="v35", title="3.5版本更新说明",
+                         kind="version", starts_on=date(2027, 1, 14), active=True))
+
+        after = [item for item in client.get("/schedule-previews", params={"as_of": "2026-12-05"}).json()
+                 if item["game"] == "绝区零" and item["kind"] == "version"]
+        assert after == []
+    engine.dispose()

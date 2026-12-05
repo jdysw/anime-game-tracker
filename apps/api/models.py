@@ -151,3 +151,21 @@ class CollectionRun(Base):
     finished_at: Mapped[str | None] = mapped_column(String(32))
     error_code: Mapped[str | None] = mapped_column(String(32))
     counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class ForecastDecision(Base):
+    __tablename__ = "forecast_decisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    candidate_key: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    source_key: Mapped[str] = mapped_column(String(100))
+    game: Mapped[str] = mapped_column(String(200))
+    version: Mapped[str] = mapped_column(String(32))
+    phase: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))
+    raw_slug: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str | None] = mapped_column(Text)
+    aliases: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    reviewer: Mapped[str] = mapped_column(String(100))
+    reviewed_at: Mapped[str] = mapped_column(String(32))
