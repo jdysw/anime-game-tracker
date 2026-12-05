@@ -18,12 +18,13 @@ type Schedule = {
   activity_type?: "banner" | "other" | null;
 };
 type Relations = { version: Schedule | null; activities: Schedule[]; phases: Schedule[]; sources: Evidence[] };
-type BannerPreview = {
-  game: string; version: string; phase: string; pool: "role" | "weapon"; title: string;
+type SchedulePreview = {
+  id: string; game: string; version: string; phase: string; kind: "banner" | "version"; title: string;
   status: "forecast" | "official_preview" | "confirmed"; estimate: string | null;
-  starts_on: string | null; ends_on: string | null; starts_at: string | null; ends_at: string | null;
-  source: string; url: string;
+  estimated_on: string | null; announced_on: string | null;
+  source: string; url: string; event_id: number | null; starts_on: string | null; starts_at: string | null;
 };
+type TimelineItem = Schedule | SchedulePreview;
 type ScheduleChange = Omit<Schedule, "game"> & {
   related_sources: (Evidence & { id: number; source: string })[];
 };
@@ -109,6 +110,24 @@ function timelineTiming(item: Schedule, day: string) {
   return start;
 }
 
+function timelineDay(item: TimelineItem, today: string) {
+  if ("evidence" in item) return item.starts_on < today ? today : item.starts_on;
+  const day = item.announced_on || item.estimated_on;
+  return day && day >= today ? day : "";
+}
+
+function TimelineIcon({ game, iconUrl }: { game: string; iconUrl?: string | null }) {
+  const badge = gameBadge(game);
+  return <span className="timeline-game-icon" aria-hidden="true">
+    {badge.short.slice(0, 2)}
+    {iconUrl ? <img src={iconUrl} width={40} height={40} alt="" loading="lazy"
+      referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> :
+      badge.tone !== "game-other" && badge.tone !== "game-launch" && <Image
+        src={"/game-icons/" + badge.tone.slice(5) + ".webp"} width={40} height={40} alt="" unoptimized
+        onError={event => { event.currentTarget.hidden = true; }} />}
+  </span>;
+}
+
 export default function Calendar({ initialDate, initialTime }: { initialDate: string; initialTime: string }) {
   const calendar = useRef<FullCalendar>(null);
   const historyRequest = useRef<AbortController | null>(null);
@@ -127,7 +146,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [listError, setListError] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
   const [games, setGames] = useState<string[]>([]);
-  const [bannerPreviews, setBannerPreviews] = useState<BannerPreview[]>([]);
+  const [schedulePreviews, setSchedulePreviews] = useState<SchedulePreview[]>([]);
   const [now, setNow] = useState(initialDate + "T" + initialTime);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
@@ -153,12 +172,39 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
     return () => request.abort();
   }, []);
   useEffect(() => {
-    const request = new AbortController();
-    fetch("/backend/banner-previews", { signal: request.signal })
-      .then(response => response.ok ? response.json() as Promise<BannerPreview[]> : [])
-      .then(items => { if (!request.signal.aborted) setBannerPreviews(items); })
-      .catch(() => { /* The verified calendar stays available. */ });
-    return () => request.abort();
+    let request: AbortController | undefined;
+    let confirmed: string | undefined;
+    const refresh = async () => {
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      try {
+        const response = await fetch("/backend/schedule-previews", { signal: current.signal, cache: "no-store" });
+        if (!response.ok) return;
+        const items: SchedulePreview[] = await response.json();
+        if (current.signal.aborted) return;
+        const next = items.filter(item => item.status === "confirmed")
+          .map(item => [item.id, item.event_id, item.url, item.starts_on, item.starts_at].join("|")).sort().join();
+        if (confirmed !== undefined && confirmed !== next) {
+          setAgendaAttempt(value => value + 1);
+          setListAttempt(value => value + 1);
+          setCalendarAttempt(value => value + 1);
+        }
+        confirmed = next;
+        setSchedulePreviews(items);
+      } catch {
+        // Keep the previous successful view while the request is unavailable.
+      }
+    };
+    const refreshVisible = () => { if (!document.hidden) void refresh(); };
+    void refresh();
+    const timer = window.setInterval(refreshVisible, 300_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, []);
   const hydrated = useRef(false);
   const listFrom = initialDate;
@@ -329,13 +375,13 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }
 
   const hasFilters = filtersActive(filters);
-  const allGames = [...new Set([...games, ...bannerPreviews.map(item => item.game)])].sort();
-  const visiblePreviews = bannerPreviews.filter(item => {
-    if (item.starts_on) {
-      return matchesSchedule({ ...item, kind: "banner", starts_on: item.starts_on }, filters, now);
-    }
+  const allGames = [...new Set([...games, ...schedulePreviews.map(item => item.game)])].sort();
+  const visiblePreviews = schedulePreviews.filter(item => {
+    if (item.status === "confirmed") return false;
+    const day = timelineDay(item, listFrom);
+    if (listEnd && (!day || day >= listEnd)) return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
-    return (!filters.kinds.length || filters.kinds.includes("banner"))
+    return (!filters.kinds.length || filters.kinds.includes(item.kind))
       && (!filters.timing || filters.timing === "upcoming")
       && (!filters.games.length || filters.games.includes(item.game))
       && !filters.hiddenGames.includes(item.game)
@@ -355,17 +401,23 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const upcoming = filteredAgenda?.filter(item => item.starts_on > initialDate)
     .sort((left, right) => left.starts_on.localeCompare(right.starts_on) || compareSchedulePriority(left, right));
   const displayed = agendaView === "today" ? today : upcoming;
-  const months = new Map<string, Map<string, Schedule[]>>();
-  const matchedList = listRows?.filter(item => matchesSchedule(item, filters, now))
+  const months = new Map<string, Map<string, TimelineItem[]>>();
+  const matchedList = listRows && [
+    ...listRows.filter(item => matchesSchedule(item, filters, now)),
+    ...visiblePreviews,
+  ]
     .sort((left, right) => {
-      const leftDay = left.starts_on < listFrom ? listFrom : left.starts_on;
-      const rightDay = right.starts_on < listFrom ? listFrom : right.starts_on;
-      return leftDay.localeCompare(rightDay) || compareSchedulePriority(left, right);
+      const leftDay = timelineDay(left, listFrom) || "9999-12-31";
+      const rightDay = timelineDay(right, listFrom) || "9999-12-31";
+      const byDay = leftDay.localeCompare(rightDay);
+      if (byDay) return byDay;
+      if ("evidence" in left && "evidence" in right) return compareSchedulePriority(left, right);
+      return Number("evidence" in right) - Number("evidence" in left);
     });
   for (const item of matchedList ?? []) {
-    const day = item.starts_on < listFrom ? listFrom : item.starts_on;
+    const day = timelineDay(item, listFrom);
     const month = day.slice(0, 7);
-    const days = months.get(month) ?? new Map<string, Schedule[]>();
+    const days = months.get(month) ?? new Map<string, TimelineItem[]>();
     const items = days.get(day) ?? [];
     items.push(item);
     days.set(day, items);
@@ -411,22 +463,6 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         <p className="agenda-empty">{hasFilters ? "这一时段没有符合条件的日程。" :
           agendaView === "today" ? "今天暂无日程。" : "未来 7 天暂无已公布的新增日程。"}</p>}
     </section>
-    {visiblePreviews.length > 0 && <details className="agenda-section banner-previews"
-      open={filters.kinds.includes("banner") || filters.games.length > 0 ? true : undefined}>
-      <summary>卡池预告 <span>{visiblePreviews.length} 条</span></summary>
-      <ul>
-        {visiblePreviews.map(item => <li key={item.game + item.version + item.phase + item.pool}>
-          <span className="banner-preview-phase">
-            {item.game} {item.version}{item.status === "confirmed" ? "" : " · " + item.phase}
-          </span>
-          <strong>{item.title}</strong>
-          <span className="banner-preview-timing">
-            {item.starts_on ? dateRange({ ...item, starts_on: item.starts_on }) : item.estimate || "卡池日期待公布"}
-          </span>
-          <a href={item.url} rel="noreferrer">{item.source}</a>
-        </li>)}
-      </ul>
-    </details>}
     <section className={"calendar-panel" + (view === "list" ? " calendar-panel-timeline" : "")}
       id="calendar" aria-labelledby="calendar-title">
       <div className="calendar-panel-head">
@@ -455,32 +491,47 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         {listError ? <p className="calendar-message" role="alert">列表暂时无法加载。 <button onClick={() => setListAttempt(value => value + 1)}>重试</button></p> :
           !matchedList ? <p className="calendar-message" role="status">正在加载日程…</p> :
           !matchedList.length ? <p className="calendar-message" role="status">所选日期内没有符合条件的日程。</p> :
-          <div className="schedule-months">{[...months].map(([month, days]) => <section key={month} aria-label={monthLabel(month)}>
-            <h3 className="timeline-month">
+          <div className="schedule-months">{[...months].map(([month, days]) => <section key={month} aria-label={month ? monthLabel(month) : "日期待公布"}>
+            {month && <h3 className="timeline-month">
               <span>{Number(month.slice(5))}月</span>
               <small>{monthAbbr.format(new Date(month + "-01T00:00:00Z"))} · {month.slice(0, 4)}</small>
-            </h3>
+            </h3>}
             <ol className="timeline-days">{[...days].map(([day, items]) => {
-              const weekday = weekdayLabel.format(new Date(day + "T00:00:00Z"));
+              const weekday = day && weekdayLabel.format(new Date(day + "T00:00:00Z"));
               return <li className="timeline-day" key={day}>
-                <time className="timeline-date" dateTime={day} aria-label={shortDate(day) + " " + weekday}>
+                {day ? <time className="timeline-date" dateTime={day} aria-label={shortDate(day) + " " + weekday}>
                   <strong>{day.slice(-2)}</strong><span>{weekday}</span>
-                </time>
+                </time> : <span className="timeline-date"><span>日期待公布</span></span>}
                 <ul className="timeline-cards">{items.map(item => {
-                  const href = sourceUrl(item.evidence.url);
                   const badge = gameBadge(item.game);
+                  if (!("evidence" in item)) {
+                    const href = sourceUrl(item.url);
+                    return <li key={item.id} className={"timeline-card timeline-preview " + badge.tone}>
+                      <a className="timeline-card-main" href={href || undefined} target="_blank" rel="noopener noreferrer">
+                        <TimelineIcon game={item.game} />
+                        <span className="timeline-card-copy">
+                          <span className="timeline-card-meta">
+                            <span>{item.game} {item.version}{item.phase && " · " + item.phase}</span>
+                            <span className={"timeline-kind" + (item.kind === "banner" ? " timeline-kind-banner" : "")}>
+                              {labels[item.kind]}
+                            </span>
+                            <span className={item.status === "forecast" ? "timeline-kind timeline-forecast" : "timeline-kind"}>
+                              {item.status === "forecast" ? "预测" : "官方预告"}
+                            </span>
+                          </span>
+                          <strong>{item.title}</strong>
+                          <span className="timeline-event-time">
+                            {item.announced_on ? shortDate(item.announced_on) : item.estimate || "日期待公布"} · {item.source}
+                          </span>
+                        </span>
+                      </a>
+                    </li>;
+                  }
+                  const href = sourceUrl(item.evidence.url);
                   const timing = timelineTiming(item, day);
                   return <li key={item.id} className={"timeline-card " + badge.tone}>
                     <button className="timeline-card-main" type="button" onClick={() => void selectEvent(item)}>
-                      <span className="timeline-game-icon" aria-hidden="true">
-                        {badge.short.slice(0, 2)}
-                        {item.icon_url ? <img src={item.icon_url} width={40} height={40} alt="" loading="lazy"
-                          referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> :
-                          badge.tone !== "game-other" && badge.tone !== "game-launch" && <Image
-                            src={"/game-icons/" + badge.tone.slice(5) + ".webp"}
-                            width={40} height={40} alt="" unoptimized
-                            onError={event => { event.currentTarget.hidden = true; }} />}
-                      </span>
+                      <TimelineIcon game={item.game} iconUrl={item.icon_url} />
                       <span className="timeline-card-copy">
                         <span className="timeline-card-meta">
                           <span>{item.game}</span>

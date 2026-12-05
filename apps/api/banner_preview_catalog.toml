@@ -1,0 +1,226 @@
+# Reviewed previews. earliest/latest bound matching and visibility; estimated_on is only for display ordering.
+
+[[preview]]
+id = "nte-nitsa"
+community_feed = "community-nte-taptap"
+estimated_on = "2026-12-17"
+game = "异环"
+version = "1.6"
+phase = "上半"
+pool = "role"
+title = "妮夏"
+aliases = ["妮夏"]
+earliest = "2026-12-14"
+latest = "2027-01-03"
+estimate = "预计 12 月 17 日后"
+source = "TapTap 社区预测"
+url = "https://www.taptap.cn/moment/877650513565322972"
+official = false
+
+[[preview]]
+id = "nte-hotori"
+community_feed = "community-nte-taptap"
+game = "异环"
+version = "1.6"
+phase = "下半"
+pool = "role"
+title = "绘莉"
+aliases = ["绘莉", "繪莉"]
+earliest = "2027-01-04"
+latest = "2027-01-29"
+source = "TapTap 社区预测"
+url = "https://www.taptap.cn/moment/877650513565322972"
+official = false
+
+[[preview]]
+id = "wuwa-anna"
+community_feed = "community-wuwa-build"
+estimated_on = "2026-12-22"
+game = "鸣潮"
+version = "4.0"
+phase = "上半"
+pool = "role"
+title = "安娜"
+aliases = ["安娜"]
+earliest = "2026-12-20"
+latest = "2027-01-08"
+estimate = "预计 12 月 22 日随版本开启"
+source = "鸣潮社区预测"
+url = "https://www.reddit.com/r/WutheringWavesLeaks/comments/1y8hxga/echo_crossing_new_horizons_weekly_questions/"
+official = false
+
+[[preview]]
+id = "wuwa-lucielle"
+community_feed = "community-wuwa-build"
+estimated_on = "2027-01-13"
+game = "鸣潮"
+version = "4.0"
+phase = "下半"
+pool = "role"
+title = "露希尔"
+aliases = ["露希尔", "露希爾"]
+earliest = "2027-01-09"
+latest = "2027-01-31"
+estimate = "预计 1 月 13 日前后"
+source = "鸣潮社区预测"
+url = "https://www.reddit.com/r/WutheringWavesLeaks/comments/1y8hxga/echo_crossing_new_horizons_weekly_questions/"
+official = false
+
+[[preview]]
+id = "silver-cinderella"
+game = "白银之城"
+version = "1.0"
+phase = "第一期"
+pool = "role"
+title = "灰姑娘 · 蝼蚁的复仇"
+aliases = ["灰姑娘", "蝼蚁的复仇"]
+earliest = "2026-12-14"
+latest = "2027-01-24"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true
+
+[[preview]]
+id = "silver-cinderella-motive"
+game = "白银之城"
+version = "1.0"
+phase = "第一期"
+pool = "weapon"
+title = "石中流火之谜 · 她心、炉芯"
+aliases = ["石中流火之谜", "她心、炉芯"]
+earliest = "2026-12-14"
+latest = "2027-01-24"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true
+
+[[preview]]
+id = "silver-red-rose"
+game = "白银之城"
+version = "1.0"
+phase = "第二期"
+pool = "role"
+title = "红蔷薇 · 血色圣像枝头的玫瑰"
+aliases = ["红蔷薇", "血色圣像枝头的玫瑰"]
+earliest = "2026-12-14"
+latest = "2027-01-24"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true
+
+[[preview]]
+id = "silver-red-rose-motive"
+game = "白银之城"
+version = "1.0"
+phase = "第二期"
+pool = "weapon"
+title = "血洗礼之谜 · 蔷薇战争"
+aliases = ["血洗礼之谜", "蔷薇战争"]
+earliest = "2026-12-14"
+latest = "2027-01-24"
+source = "官方公测前瞻"
+url = "https://www.taptap.cn/moment/878326657973223701"
+official = true
+
+[[preview]]
+id = "genshin-73-anastasia"
+game = "原神"
+version = "7.3"
+phase = "上半"
+pool = "role"
+title = "安娜丝塔夏 · 极夜初晓时"
+aliases = ["安娜丝塔夏", "冰之女皇", "极夜初晓时"]
+earliest = "2026-12-15"
+latest = "2026-12-31"
+estimate = "预计随 7.3 上线"
+estimated_on = "2026-12-16"
+source = "原神官方前瞻"
+url = "https://www.taptap.cn/moment/878017064449608613"
+official = true
+
+[[preview]]
+id = "genshin-73-danica"
+game = "原神"
+version = "7.3"
+phase = "上半"
+pool = "role"
+title = "达妮卡 · 奉星执仪"
+aliases = ["达妮卡", "奉星执仪"]
+earliest = "2026-12-15"
+latest = "2026-12-31"
+estimate = "预计随 7.3 上线"
+estimated_on = "2026-12-16"
+source = "原神官方前瞻"
+url = "https://www.taptap.cn/moment/878017064449608613"
+official = true
+
+[[preview]]
+id = "genshin-73-nicole"
+game = "原神"
+version = "7.3"
+phase = "下半"
+pool = "role"
+title = "尼可 · 炽天的默想曲"
+aliases = ["尼可", "炽天的默想曲"]
+earliest = "2027-01-01"
+latest = "2027-01-26"
+source = "原神官方前瞻"
+url = "https://www.taptap.cn/moment/878017064449608613"
+official = true
+
+[[preview]]
+id = "genshin-73-varka"
+game = "原神"
+version = "7.3"
+phase = "下半"
+pool = "role"
+title = "法尔伽 · 北风的凯旋歌"
+aliases = ["法尔伽", "北风的凯旋歌"]
+earliest = "2027-01-01"
+latest = "2027-01-26"
+source = "原神官方前瞻"
+url = "https://www.taptap.cn/moment/878017064449608613"
+official = true
+
+[[preview]]
+id = "version-genshin-73"
+kind = "version"
+game = "原神"
+version = "7.3"
+title = "7.3 版本「她所眷爱的世界」"
+aliases = ["她所眷爱的世界"]
+earliest = "2026-12-12"
+latest = "2027-01-03"
+announced_on = "2026-12-16"
+source = "原神官方前瞻"
+url = "https://www.taptap.cn/moment/878017064449608613"
+official = true
+
+[[preview]]
+id = "version-nte-16"
+community_feed = "community-nte-taptap"
+kind = "version"
+game = "异环"
+version = "1.6"
+title = "1.6 版本「绯愿的终幕曲」"
+aliases = ["绯愿的终幕曲"]
+earliest = "2026-12-12"
+latest = "2027-01-04"
+estimated_on = "2026-12-17"
+estimate = "预计 12 月 17 日前后"
+source = "TapTap 社区预测"
+url = "https://www.taptap.cn/moment/877650513565322972"
+
+[[preview]]
+id = "version-wuwa-40"
+kind = "version"
+game = "鸣潮"
+version = "4.0"
+title = "4.0 版本「永明的烬焰」"
+aliases = ["永明的烬焰", "永明的燼焰"]
+earliest = "2026-12-18"
+latest = "2027-01-08"
+announced_on = "2026-12-22"
+source = "鸣潮官方预告"
+url = "https://www.taptap.cn/moment/877876345030312995"
+official = true

@@ -24,7 +24,7 @@ def test_preview_replaces_title_schedule_and_link_from_verified_source(tmp_path,
 
     with TestClient(main.app) as client:
         initial = rows(client)
-        assert len(initial) == 8
+        assert len(initial) == 12
         assert all(item["starts_on"] is None for item in initial)
         assert next(item for item in initial if item["title"] == "安娜")["url"].startswith("https://www.reddit.com/")
         silver = [item for item in initial if item["game"] == "白银之城"]
@@ -83,6 +83,91 @@ def test_preview_replaces_title_schedule_and_link_from_verified_source(tmp_path,
         }
         assert all(item["estimate"] is None for item in confirmed)
         assert client.get("/banner-previews", params={"as_of": "2027-02-01"}).json() == []
+    engine.dispose()
+
+
+def test_another_game_uses_same_catalog_and_preserves_other_pools_in_same_phase(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'genshin.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="genshin-cn", game="原神", name="原神官网", url="https://example.test", region="CN"))
+        for index, title in (
+            (1, "7.3版本上半角色活动祈愿一览"),
+            (2, "7.3版本「安娜丝塔夏」角色活动祈愿"),
+            (3, "7.3版本「达妮卡的弓」武器活动祈愿"),
+            (4, "7.3版本「达妮卡娜」角色活动祈愿"),
+        ):
+            db.add(Announcement(id=index, source_key="genshin-cn", external_id=str(index), observed_at="2026-12-05",
+                                official_url=f"https://example.test/wish/{index}"))
+            db.flush()
+            db.add(AnnouncementRevision(id=index, announcement_id=index, title=title, url=f"https://example.test/{index}",
+                                        body="", digest=str(index), observed_at="2026-12-05"))
+            db.flush()
+            db.add(Event(announcement_id=index, evidence_id=index, event_key=str(index), title=title,
+                         kind="activity", starts_on=date(2026, 12, 16), active=True))
+    with TestClient(main.app) as client:
+        response = client.get("/banner-previews", params={"as_of": "2026-12-05"})
+        catalog = {row["id"]: row for row in response.json() if row["game"] == "原神"}
+        first = catalog["genshin-73-anastasia"]
+        assert (first["status"], first["url"], first["estimated_on"]) == (
+            "confirmed", "https://example.test/wish/2", None,
+        )
+        second = catalog["genshin-73-danica"]
+        assert (second["status"], second["estimated_on"]) == ("official_preview", "2026-12-16")
+    engine.dispose()
+
+
+def test_version_forecast_is_replaced_by_official_release_then_published_event(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'versions.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    url = "https://example.test/official"
+
+    def add_revision(announcement_id, title, body, *, kind=None):
+        with Session(engine) as db, db.begin():
+            db.add(Announcement(id=announcement_id, source_key="nte-cn", external_id=str(announcement_id),
+                                observed_at="2026-12-06", official_url=f"{url}/{announcement_id}"))
+            db.flush()
+            db.add(AnnouncementRevision(id=announcement_id, announcement_id=announcement_id, title=title,
+                                        body=body, url=url, observed_at="2026-12-06", digest=str(announcement_id),
+                                        content_kind="official_article"))
+            db.flush()
+            if kind:
+                db.add(Event(announcement_id=announcement_id, evidence_id=announcement_id, event_key="1",
+                             title=title, kind=kind, starts_on=date(2026, 12, 19), active=True))
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="nte-cn", game="异环", name="异环官网", url=url, region="CN"))
+    with TestClient(main.app) as client:
+        params = {"as_of": "2026-12-05", "kind": "version"}
+
+        def nte():
+            return next(row for row in client.get("/schedule-previews", params=params).json() if row["game"] == "异环")
+
+        forecast = nte()
+        assert (forecast["status"], forecast["estimated_on"], forecast["announced_on"]) == (
+            "forecast", "2026-12-17", None,
+        )
+        add_revision(1, "1.6版本前瞻特别节目", "1.6版本前瞻特别节目将于2026年12月15日19:30开启")
+        add_revision(2, "1.6版本下半阶段开启", "", kind="version")
+        assert nte() == forecast
+
+        add_revision(3, "版本更新预告", "1.6版本「绯愿的终幕曲」将于12月19日正式更新。")
+        official = nte()
+        assert (official["status"], official["url"], official["announced_on"], official["estimated_on"]) == (
+            "official_preview", f"{url}/3", "2026-12-19", None,
+        )
+        assert official["estimate"] is None
+
+        add_revision(4, "1.6版本「绯愿的终幕曲」更新公告", "", kind="version")
+        published = nte()
+        assert (published["status"], published["starts_on"], published["url"]) == (
+            "confirmed", "2026-12-19", f"{url}/4",
+        )
+        events = client.get("/events", params={"start": "2026-12-19", "kind": "version"}).json()
+        assert any(event["id"] == published["event_id"] for event in events)
+        assert all(row["kind"] == "banner" for row in client.get("/banner-previews", params=params).json())
     engine.dispose()
 
 

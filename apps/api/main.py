@@ -11,8 +11,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
-from apps.api.banner_previews import OFFICIAL_SOURCES, PREVIEWS, banner_previews
+from apps.api.banner_previews import OFFICIAL_SOURCES, schedule_previews, with_community_updates
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
+from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
@@ -169,19 +170,33 @@ def events(start: date, end: date | None = None,
 
 @app.get("/banner-previews")
 def upcoming_banners(as_of: date | None = None):
+    return upcoming_previews(as_of, kind="banner")
+
+
+@app.get("/schedule-previews")
+def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "version"] | None = None):
     today = as_of or datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    active = [preview for preview in PREVIEWS if today.isoformat() <= preview.latest]
-    if not active:
-        return []
-    sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
     with Session(engine) as db:
-        rows = db.execute(active_schedules().where(
-            Source.key.in_(sources), Event.kind == "activity",
-            Event.starts_on >= date.fromisoformat(min(preview.earliest for preview in PREVIEWS)),
-            Event.starts_on <= date.fromisoformat(max(preview.latest for preview in PREVIEWS)),
-        )).all()
-        earliest = date.fromisoformat(min(preview.earliest for preview in PREVIEWS))
         latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+        snapshots = db.execute(
+            select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
+            .join(Announcement).join(Source).where(
+                Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
+                AnnouncementRevision.id.in_(latest_revisions),
+            )
+        ).all()
+        catalog = with_community_updates(snapshots)
+        active = [preview for preview in catalog if today.isoformat() <= preview.latest
+                  and (kind is None or preview.kind == kind)]
+        if not active:
+            return []
+        sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
+        earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
+        latest = date.fromisoformat(max(preview.latest for preview in catalog))
+        rows = db.execute(active_schedules().where(
+            Source.key.in_(sources), Event.kind.in_({"activity" if row.kind == "banner" else "version" for row in active}),
+            Event.starts_on >= earliest, Event.starts_on <= latest,
+        )).all()
         announcements = db.execute(
             select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
             .join(Announcement).join(Source).where(
@@ -191,7 +206,7 @@ def upcoming_banners(as_of: date | None = None):
                 AnnouncementRevision.id.in_(latest_revisions),
             )
         ).all()
-        return banner_previews(rows, announcements, today)
+        return schedule_previews(rows, announcements, active, catalog)
 
 
 @app.get("/events/{event_id}/relations")
@@ -240,17 +255,19 @@ def collector_health():
 
     with Session(engine) as db:
         sources = list(db.scalars(select(Source).where(Source.region == "CN").order_by(Source.key)))
+        source_games = {source.key: source.game for source in sources}
+        source_games.update({key: feed.game for key, feed in FEEDS.items()})
         runs_summary = []
-        for src in sources:
+        for source_key, game in sorted(source_games.items()):
             last = db.scalar(
                 select(CollectionRun)
-                .where(CollectionRun.source_key == src.key)
+                .where(CollectionRun.source_key == source_key)
                 .order_by(CollectionRun.id.desc())
                 .limit(1)
             )
             runs_summary.append({
-                "source_key": src.key,
-                "game": src.game,
+                "source_key": source_key,
+                "game": game,
                 "status": last.status if last else "never",
                 "finished_at": last.finished_at if last else None,
                 "error_code": last.error_code if last else None,
@@ -264,7 +281,7 @@ def collector_health():
 @app.get("/games")
 def games() -> list[str]:
     with Session(engine) as db:
-        excluded_keys = (*MULTI_GAME_SOURCES, "silverpalace-cn-official")
+        excluded_keys = (*MULTI_GAME_SOURCES, *FEEDS, "silverpalace-cn-official")
         tracked = list(db.scalars(
             select(Source.game).where(
                 Source.region == "CN",

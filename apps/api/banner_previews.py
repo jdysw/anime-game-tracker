@@ -1,74 +1,180 @@
 import re
+import tomllib
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from apps.api.calendar_visibility import activity_type
+from apps.api.community_forecasts import FEEDS, date_window, read_forecast_snapshot
 from apps.api.game_identity import actual_game_name
+from workers.version_evidence import version_number, version_phase
 
 
 @dataclass(frozen=True)
-class BannerPreview:
+class SchedulePreview:
+    id: str
     game: str
     version: str
-    phase: str
-    pool: str
     title: str
     aliases: tuple[str, ...]
     earliest: str
     latest: str
-    estimate: str | None
     source: str
     url: str
+    kind: str = "banner"
+    phase: str = ""
+    pool: str = ""
+    estimate: str | None = None
+    estimated_on: str | None = None
+    announced_on: str | None = None
     official: bool = False
+    community_feed: str | None = None
+    source_checked_at: str | None = None
 
 
-NTE_COMMUNITY = "https://www.taptap.cn/moment/877650513565322972"
-WUWA_COMMUNITY = "https://www.reddit.com/r/WutheringWavesLeaks/comments/1y8hxga/echo_crossing_new_horizons_weekly_questions/"
-SILVER_PREVIEW = "https://www.taptap.cn/moment/878326657973223701"
+def load_catalog(path=Path(__file__).with_name("banner_preview_catalog.toml")):
+    with path.open("rb") as file:
+        rows = tuple(SchedulePreview(**entry) for entry in tomllib.load(file)["preview"])
+    if len({row.id for row in rows}) != len(rows):
+        raise ValueError("卡池预告 ID 重复")
+    for row in rows:
+        earliest, latest = map(date.fromisoformat, (row.earliest, row.latest))
+        parsed_url = urlsplit(row.url)
+        if (latest < earliest or row.game not in OFFICIAL_SOURCES or row.kind not in {"banner", "version"}
+                or (row.kind == "banner" and row.pool not in {"role", "weapon"})
+                or (row.announced_on and not row.official)
+                or (row.community_feed and (row.community_feed not in FEEDS
+                                            or FEEDS[row.community_feed].game != row.game or row.official))
+                or not row.aliases or not all(alias.strip() for alias in row.aliases)
+                or parsed_url.scheme != "https" or not parsed_url.hostname):
+            raise ValueError(f"卡池预告配置无效：{row.id}")
+        for published_day in (row.estimated_on, row.announced_on):
+            if published_day:
+                date.fromisoformat(published_day)
+    return rows
 
-# These are reviewed announcements and forecasts. The matching windows are internal bounds, not display dates.
-PREVIEWS = (
-    BannerPreview("异环", "1.6", "上半", "role", "妮夏", ("妮夏",), "2026-12-14", "2027-01-03",
-                  "预计 12 月 17 日后", "TapTap 社区预测", NTE_COMMUNITY),
-    BannerPreview("异环", "1.6", "下半", "role", "绘莉", ("绘莉", "繪莉"), "2027-01-04", "2027-01-29",
-                  None, "TapTap 社区预测", NTE_COMMUNITY),
-    BannerPreview("鸣潮", "4.0", "上半", "role", "安娜", ("安娜",), "2026-12-20", "2027-01-08",
-                  "预计 12 月 22 日随版本开启", "鸣潮社区预测", WUWA_COMMUNITY),
-    BannerPreview("鸣潮", "4.0", "下半", "role", "露希尔", ("露希尔", "露希爾"), "2027-01-09", "2027-01-31",
-                  "预计 1 月 13 日前后", "鸣潮社区预测", WUWA_COMMUNITY),
-    BannerPreview("白银之城", "1.0", "第一期", "role", "灰姑娘 · 蝼蚁的复仇",
-                  ("灰姑娘", "蝼蚁的复仇"), "2026-12-14", "2027-01-24", None, "官方公测前瞻", SILVER_PREVIEW, True),
-    BannerPreview("白银之城", "1.0", "第一期", "weapon", "石中流火之谜 · 她心、炉芯",
-                  ("石中流火之谜", "她心、炉芯"), "2026-12-14", "2027-01-24", None, "官方公测前瞻", SILVER_PREVIEW, True),
-    BannerPreview("白银之城", "1.0", "第二期", "role", "红蔷薇 · 血色圣像枝头的玫瑰",
-                  ("红蔷薇", "血色圣像枝头的玫瑰"), "2026-12-14", "2027-01-24", None, "官方公测前瞻", SILVER_PREVIEW, True),
-    BannerPreview("白银之城", "1.0", "第二期", "weapon", "血洗礼之谜 · 蔷薇战争",
-                  ("血洗礼之谜", "蔷薇战争"), "2026-12-14", "2027-01-24", None, "官方公测前瞻", SILVER_PREVIEW, True),
-)
 
 OFFICIAL_SOURCES = {
-    "异环": {"nte-cn", "nte-cn-bili"},
+    "原神": {"genshin-cn"},
+    "崩坏：星穹铁道": {"starrail-cn"},
+    "绝区零": {"zzz-cn"},
+    "明日方舟": {"arknights-cn"},
+    "明日方舟：终末地": {"endfield-cn"},
     "鸣潮": {"wuwa-cn"},
+    "重返未来：1999": {"re1999-cn", "re1999-cn-weibo", "re1999-cn-bili", "gacha-core-cn"},
+    "异环": {"nte-cn", "nte-cn-bili"},
     "白银之城": {"silverpalace-cn-launch"},
+    "蓝色星原：旅谣": {"promilia-cn"},
+    "最终幻想14": {"ffxiv-cn"},
 }
-WEAPON_TITLE = re.compile(r"武器活动唤取|弧盘研募|限时独白")
-MIXED_TITLE = re.compile(r"角色\s*[/／、与和]\s*武器")
+
+PREVIEWS = load_catalog()
+
+
+def with_community_updates(snapshots):
+    result = list(PREVIEWS)
+    for body, source, observed_at in snapshots:
+        feed = FEEDS[source.key]
+        if (source.game, source.url) != (feed.game, feed.url):
+            continue
+        try:
+            rows = read_forecast_snapshot(body)
+        except (TypeError, ValueError, KeyError):
+            continue
+        seeds = {(entry.id, entry.version): entry for entry in result if entry.community_feed == feed.key}
+        result = [entry for entry in result if entry.community_feed != feed.key]
+        for row in rows:
+            seed = seeds.get((row["id"], row["version"]))
+            day = row["estimated_on"]
+            if day:
+                earlier, later = date_window(day)
+                if seed:
+                    earlier, later = min(earlier, seed.earliest), max(later, seed.latest)
+                d = date.fromisoformat(day)
+                estimate = f"预计 {d.month} 月 {d.day} 日前后"
+            elif seed:
+                earlier, later, estimate = seed.earliest, seed.latest, None
+            else:
+                continue
+            seed_aliases = seed.aliases if seed and (row["kind"] == "version"
+                                                     or set(seed.aliases).intersection(row["aliases"])) else ()
+            result.append(SchedulePreview(
+                id=row["id"], game=feed.game, kind=row["kind"], version=row["version"], phase=row["phase"],
+                pool="role" if row["kind"] == "banner" else "", title=seed.title if seed and row["kind"] == "version" else row["title"],
+                aliases=tuple(dict.fromkeys([*row["aliases"], *seed_aliases])),
+                earliest=earlier, latest=later, source=feed.name, url=feed.url, estimate=estimate,
+                estimated_on=day, source_checked_at=observed_at, community_feed=feed.key,
+            ))
+    return result
+WEAPON_TITLE = re.compile(r"武器|弧盘|限时独白|光锥|音擎|神铸赋形|武库申领|羁点观测")
+MIXED_TITLE = re.compile(r"(?:角色|代理人|干员)\s*[/／、与和]\s*(?:武器|音擎|光锥)")
 PHASES = {
     "上半": ("上半", "第一期"), "下半": ("下半", "第二期"),
     "第一期": ("上半", "第一期"), "第二期": ("下半", "第二期"),
 }
 VERSION = re.compile(r"(?<![\d.])(\d+\.\d+)\s*版本")
 PUBLICATION_DAY = re.compile(r"^(?:发布日期：)?(\d{4}-\d{2}-\d{2})(?:[ T]|$)")
+VERSION_RELEASE = re.compile(
+    r"(?:将于|即将于|于)\s*(?:(20\d{2})年)?\s*(\d{1,2})月\s*(\d{1,2})日"
+    r"(?:\s*\d{1,2}[:：]\d{2})?\s*(?:正式)?(?:开启|上线|更新|实装)"
+)
 
 
-def _official_match(preview, row):
+def _official_source(preview, source, revision, announcement):
+    if source.key not in OFFICIAL_SOURCES[preview.game] or actual_game_name(source, revision) != preview.game:
+        return False
+    if source.key == "gacha-core-cn":
+        url = urlsplit(announcement.public_url(revision.url))
+        return (url.hostname == "notice.sl916.com" and url.path == "/noticecp/client/query"
+                and any(line.startswith("官方游戏内公告 #") for line in revision.body.splitlines()))
+    return True
+
+
+def _mentions(text, aliases):
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return any(re.search(rf"(?<!\w){re.escape(unicodedata.normalize('NFKC', alias).casefold())}(?!\w)", normalized)
+               for alias in aliases)
+
+
+def _same_version(preview, title):
+    number = version_number(title)
+    return number == preview.version if number else _mentions(title, preview.aliases)
+
+
+def _announced_release_day(preview, revision):
+    dates = set()
+    lower, upper = map(date.fromisoformat, (preview.earliest, preview.latest))
+    for line in (revision.title + "\n" + revision.body).splitlines():
+        for match in VERSION_RELEASE.finditer(line):
+            subject = re.split(r"[。；！\n]", line[:match.start()])[-1]
+            if (not _same_version(preview, subject)
+                    or re.search(r"直播|前瞻(?:特别)?节目|前瞻通讯|维护|卡池|活动|预约|预下载", subject)):
+                continue
+            year, month, day = match.groups()
+            for candidate_year in (int(year),) if year else range(lower.year, upper.year + 1):
+                try:
+                    candidate = date(candidate_year, int(month), int(day))
+                except ValueError:
+                    continue
+                if lower <= candidate <= upper:
+                    dates.add(candidate.isoformat())
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
+def _official_match(preview, row, edition, catalog):
     event, source, revision, announcement = row
-    if (source.key not in OFFICIAL_SOURCES[preview.game]
-            or actual_game_name(source, revision) != preview.game
-            or activity_type(preview.game, event.title, event.evidence_excerpt or "") != "banner"):
+    if not _official_source(preview, source, revision, announcement):
         return False
     title = event.title
+    starts = event.starts_on.isoformat()
+    if preview.kind == "version":
+        return (event.kind == "version" and preview.earliest <= starts <= preview.latest
+                and not version_phase(title) and not any(phase in title for phase in PHASES)
+                and _same_version(preview, title))
+    if event.kind != "activity" or activity_type(preview.game, title, event.evidence_excerpt or "") != "banner":
+        return False
     versions = set(VERSION.findall(title + "\n" + revision.title))
     if versions and versions != {preview.version}:
         return False
@@ -80,22 +186,33 @@ def _official_match(preview, row):
     excerpt = event.evidence_excerpt or ""
     # A combined announcement can still provide evidence for one role or weapon.
     words = title + "\n" + excerpt
-    starts = event.starts_on.isoformat()
-    edition = [item for item in PREVIEWS if (item.game, item.version) == (preview.game, preview.version)]
     if min(item.earliest for item in edition) <= starts <= max(item.latest for item in edition):
-        if any(alias in words for alias in preview.aliases):
+        reused = any(item.id != preview.id and item.pool == preview.pool
+                     and set(item.aliases).intersection(preview.aliases) for item in edition)
+        overlaps_other_version = not versions and any(
+            item.game == preview.game and item.kind == preview.kind and item.pool == preview.pool
+            and item.version != preview.version and item.earliest <= starts <= item.latest
+            and set(item.aliases).intersection(preview.aliases)
+            for item in catalog
+        )
+        if (_mentions(words, preview.aliases) and not overlaps_other_version
+                and (not reused or preview.earliest <= starts <= preview.latest)):
             return True
 
     # An explicit phase announcement can supersede a predicted lineup even when its names change.
     phases = {phase for phase in PHASES if phase in title}
+    slot_phases = set(PHASES.get(preview.phase, (preview.phase,)))
+    same_slot = [item for item in edition if item.phase in slot_phases and item.pool == preview.pool]
     return bool(versions and preview.earliest <= starts <= preview.latest and re.search(r"一览|汇总", title)
-                and phases and phases <= set(PHASES[preview.phase]))
+                and phases and phases <= slot_phases and len(same_slot) == 1)
 
 
 def _official_announcement(preview, row):
-    revision, source, _ = row
-    if source.key not in OFFICIAL_SOURCES[preview.game] or actual_game_name(source, revision) != preview.game:
+    revision, source, announcement = row
+    if not _official_source(preview, source, revision, announcement):
         return False
+    if preview.kind == "version":
+        return _announced_release_day(preview, revision) is not None
     title = revision.title
     if activity_type(preview.game, title) != "banner":
         return False
@@ -110,27 +227,32 @@ def _official_announcement(preview, row):
         earliest = date.fromisoformat(preview.earliest) - timedelta(days=14)
         if not stamp or not earliest.isoformat() <= stamp[1] <= preview.latest:
             return False
-    return any(alias in title for alias in preview.aliases)
+    return _mentions(title, preview.aliases)
 
 
-def banner_previews(rows, announcements, today: date):
-    active = [preview for preview in PREVIEWS if today.isoformat() <= preview.latest]
+def schedule_previews(rows, announcements, active, catalog):
     result = []
     for preview in active:
-        matches = [row for row in rows if _official_match(preview, row)]
+        edition = [item for item in catalog if (item.kind, item.game, item.version) == (
+            preview.kind, preview.game, preview.version,
+        )]
+        matches = [row for row in rows if _official_match(preview, row, edition, catalog)]
         event, source, revision, announcement = max(
             matches, key=lambda row: (row[2].observed_at, row[2].id), default=(None, None, None, None),
         )
-        common = {"game": preview.game, "version": preview.version, "phase": preview.phase, "pool": preview.pool}
+        common = {"id": preview.id, "game": preview.game, "version": preview.version, "kind": preview.kind,
+                  "phase": preview.phase, "pool": preview.pool}
         if event is not None:
             url = announcement.public_url(revision.url)
             if urlsplit(url).scheme not in ("http", "https"):
                 continue
             result.append({
                 **common, "title": event.title, "status": "confirmed", "estimate": None,
+                "estimated_on": None, "announced_on": None,
                 "starts_on": event.starts_on, "ends_on": event.ends_on,
                 "starts_at": event.starts_at, "ends_at": event.ends_at,
                 "source": source.name, "url": url, "event_id": event.id,
+                "source_checked_at": None,
             })
         else:
             verified = max(
@@ -147,7 +269,11 @@ def banner_previews(rows, announcements, today: date):
                     verified = None
             result.append({
                 **common, "title": title, "status": "official_preview" if preview.official or verified else "forecast",
-                "estimate": None if verified else preview.estimate, "starts_on": None, "ends_on": None,
+                "estimate": None if verified else preview.estimate,
+                "estimated_on": None if verified else preview.estimated_on, "starts_on": None, "ends_on": None,
+                "announced_on": (_announced_release_day(preview, verified[0])
+                                 if verified and preview.kind == "version" else preview.announced_on),
                 "starts_at": None, "ends_at": None, "source": source_name, "url": url, "event_id": None,
+                "source_checked_at": None if verified else preview.source_checked_at,
             })
     return result

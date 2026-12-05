@@ -8,6 +8,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
+from workers.collectors.community_forecasts import read_community_forecasts
 from workers.collectors.arknights import read_arknights_news
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES, read_bilibili_dynamics
 from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
@@ -52,11 +53,14 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
     }
     sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}
     bili_dyn_by_collector = {src["collector"]: gkey for gkey, src in BILIBILI_DYNAMIC_SOURCES.items()}
-    if collector in readers or collector in MIHOYO_SOURCES or collector in sra_by_collector or collector in bili_dyn_by_collector:
+    if (collector in readers or collector in MIHOYO_SOURCES or collector in sra_by_collector
+            or collector in bili_dyn_by_collector or collector == "community_forecasts"):
         if publish_structured:
             raise ValueError("真实公告应先归档")
         if collector in readers:
             items = asyncio.run(readers[collector]())
+        elif collector == "community_forecasts":
+            items = asyncio.run(read_community_forecasts(source_key))
         elif collector in sra_by_collector:
             items = asyncio.run(read_sra_activities(sra_by_collector[collector]))
         elif collector in bili_dyn_by_collector:

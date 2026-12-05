@@ -4,6 +4,7 @@ from uuid import uuid4
 from celery import Celery
 from celery.exceptions import Retry
 
+from apps.api.community_forecasts import FEEDS
 from apps.api.db import make_engine
 from workers.cn_games_review import run_cn_game_review
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
@@ -52,6 +53,7 @@ def scheduled_collections(
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
     taptap_launches_interval=0, bilibili_livestreams_interval=0,
     sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0, gacha_core_interval=0, ffxiv_interval=0,
+    community_forecast_interval=0,
 ):
     schedule = {}
     entries = [
@@ -76,6 +78,7 @@ def scheduled_collections(
         entries.append((source, sra_interval))
     for source in BILIBILI_DYNAMIC_SOURCES.values():
         entries.append((source, bilibili_dynamics_interval))
+    entries.extend((feed.source, community_forecast_interval) for feed in FEEDS.values())
     for source, seconds in entries:
         if seconds == 0:
             continue
@@ -110,6 +113,7 @@ schedule = scheduled_collections(
     promilia_interval=int(os.getenv("TRACKER_PROMILIA_INTERVAL_SECONDS", "1800")),
     gacha_core_interval=int(os.getenv("TRACKER_GACHA_CORE_INTERVAL_SECONDS", "3600")),
     ffxiv_interval=int(os.getenv("TRACKER_FFXIV_INTERVAL_SECONDS", "1800")),
+    community_forecast_interval=int(os.getenv("TRACKER_COMMUNITY_FORECAST_INTERVAL_SECONDS", "7200")),
 )
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {

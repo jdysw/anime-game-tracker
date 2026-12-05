@@ -1,6 +1,7 @@
 import argparse
 from uuid import uuid4
 
+from apps.api.community_forecasts import FEEDS
 from apps.api.db import make_engine
 from workers.collection_runs import CollectionFailed, collect, start_run
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
@@ -54,6 +55,8 @@ def main():
                           help="归档 B 站官方号前瞻直播预约")
     official.add_argument("--gacha-core", dest="official", action="store_const", const="gacha_core",
                           help="通过 gacha-calendar-core 引擎同步卡池并记录健康状态")
+    official.add_argument("--community-forecast", dest="official", choices=sorted(FEEDS),
+                          help="同步白名单社区预测及原文证据")
     for key, source in MIHOYO_SOURCES.items():
         official.add_argument("--" + key, dest="official", action="store_const", const=key,
                               help="归档" + source["source_name"] + "公告")
@@ -76,7 +79,7 @@ def main():
     source_fields = ("source_key", "source_name", "game", "source_url")
     if official:
         if location or args["publish_structured"] or any(args[key] is not None for key in source_fields):
-            parser.error("官网选项使用固定来源，来源参数和样例发布选项不可同时使用")
+            parser.error("固定来源选项不可与来源参数或样例发布选项同时使用")
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,
             "taptap_launches": TAPTAP_LAUNCH_SOURCE, "bilibili_livestreams": BILIBILI_LIVESTREAM_SOURCE,
@@ -86,6 +89,7 @@ def main():
             "nte": NTE_SOURCE, "ffxiv": FFXIV_SOURCE, "promilia": PROMILIA_SOURCE, **MIHOYO_SOURCES,
             **{"sra_" + k: v for k, v in SRA_SOURCES.items()},
             **{"bili_dyn_" + k: v for k, v in BILIBILI_DYNAMIC_SOURCES.items()},
+            **{key: feed.source for key, feed in FEEDS.items()},
         }
         args.update(sources[official])
     elif not location or not all(args[key] for key in source_fields):
