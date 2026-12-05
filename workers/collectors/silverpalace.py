@@ -1,5 +1,6 @@
 from workers.collectors.re1999_weibo import read_official_weibo
 from workers.launch_review import CORRECTION, launch_candidates
+from workers.silverpalace_banner_review import silverpalace_banner_candidates
 
 CERTIFICATION = "《白银之城》Silver Palace官方微博"
 SILVERPALACE_SOURCE = {
@@ -15,12 +16,15 @@ async def read_silverpalace_launch():
     source = SILVERPALACE_SOURCE
     rows = await read_official_weibo(source["source_url"], CERTIFICATION, limit=12)
     options = []
+    banners = []
     for row in rows:
+        if silverpalace_banner_candidates(row.title, row.body):
+            banners.append(row)
         candidates = launch_candidates(source["game"], row.title, row.body)
         if candidates:
             options.append((row, candidates[0]))
     if not options:
-        return []
+        return banners
     latest, newest = max(options, key=lambda option: option[0].body.splitlines()[0])
     if newest["start"] and not CORRECTION.search(newest["start"]["quote"]):
         # Keep a dated official announcement ahead of newer posts repeating the same date.
@@ -34,4 +38,5 @@ async def read_silverpalace_launch():
             "公测定档" in option[0].title,
             option[0].url,
         ))
-    return [latest.model_copy(update={"external_id": "cn-public-launch"})]
+    return [latest.model_copy(update={"external_id": "cn-public-launch"}),
+            *(row for row in banners if row.external_id != latest.external_id)]

@@ -37,6 +37,14 @@
 .site-bar nav a:hover { text-decoration: underline; }
 .public-calendar .site-main { margin: 0 auto; padding: 20px 0 60px; }
 .calendar-workspace { display: grid; gap: 18px; }
+.banner-previews summary { cursor: pointer; font-size: 17px; font-weight: 700; }
+.banner-previews summary span { margin-inline-start: 6px; font-size: .78rem; font-weight: 400; color: var(--muted); }
+.banner-previews[open] summary { margin-bottom: 10px; }
+.banner-previews ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
+.banner-previews li { display: grid; gap: 4px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; }
+.banner-preview-phase, .banner-preview-timing, .banner-previews a { font-size: .78rem; }
+.banner-preview-phase, .banner-preview-timing { color: var(--muted); }
+.banner-previews a { justify-self: start; }
 .agenda-section, .calendar-filter-bar, .public-calendar .calendar-panel { min-width: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); padding: 17px 20px; }
 .calendar-filter-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .calendar-filter-heading h2 { font-size: 17px; margin: 0; }

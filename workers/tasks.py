@@ -30,6 +30,7 @@ from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.ffxiv_review import run_ffxiv_review
 from workers.gacha_core_review import run_gacha_core_review
+from workers.silverpalace_banner_review import review_silverpalace_banners
 from workers.genshin_review import run_genshin_review
 from workers.genshin_links import sync_genshin_links as resolve_genshin_links
 from workers.launch_review import review_launch_source
@@ -297,7 +298,9 @@ def complete_review():
 def review_silverpalace():
     engine = make_engine()
     try:
-        return review_launch_source(engine, SILVERPALACE_SOURCE)
+        result = review_launch_source(engine, SILVERPALACE_SOURCE)
+        banners = review_silverpalace_banners(engine, SILVERPALACE_SOURCE)
+        return {key: value + banners[key] for key, value in result.items()}
     finally:
         engine.dispose()
 
