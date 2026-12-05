@@ -4,6 +4,7 @@ BANNER_TERMS = re.compile(r"卡池|寻访|祈愿|活动跃迁|限时频段|独�
 BANNER_NAMES = {
     "重返未来：1999": re.compile(r"角色征集|活动征集|轮换征集|限时征集|常驻征集"),
     "异环": re.compile(r"限定棋盘|弧盘研募|角色研募"),
+    "白银之城": re.compile(r"限时剧目|限时独白"),
 }
 NOT_A_BANNER = re.compile(
     r"预抽卡|创作征集|(?:乐评|作品|意见|攻略|同人|视频)征集|征集(?:测试|问卷)|"

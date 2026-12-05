@@ -18,6 +18,12 @@ type Schedule = {
   activity_type?: "banner" | "other" | null;
 };
 type Relations = { version: Schedule | null; activities: Schedule[]; phases: Schedule[]; sources: Evidence[] };
+type BannerPreview = {
+  game: string; version: string; phase: string; pool: "role" | "weapon"; title: string;
+  status: "forecast" | "official_preview" | "confirmed"; estimate: string | null;
+  starts_on: string | null; ends_on: string | null; starts_at: string | null; ends_at: string | null;
+  source: string; url: string;
+};
 type ScheduleChange = Omit<Schedule, "game"> & {
   related_sources: (Evidence & { id: number; source: string })[];
 };
@@ -121,6 +127,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   const [listError, setListError] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
   const [games, setGames] = useState<string[]>([]);
+  const [bannerPreviews, setBannerPreviews] = useState<BannerPreview[]>([]);
   const [now, setNow] = useState(initialDate + "T" + initialTime);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
@@ -143,6 +150,14 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         if (!request.signal.aborted) setGames([...new Set(catalog)].sort());
       })
       .catch(() => { /* Keep empty if the directory is unavailable. */ });
+    return () => request.abort();
+  }, []);
+  useEffect(() => {
+    const request = new AbortController();
+    fetch("/backend/banner-previews", { signal: request.signal })
+      .then(response => response.ok ? response.json() as Promise<BannerPreview[]> : [])
+      .then(items => { if (!request.signal.aborted) setBannerPreviews(items); })
+      .catch(() => { /* The verified calendar stays available. */ });
     return () => request.abort();
   }, []);
   const hydrated = useRef(false);
@@ -314,6 +329,18 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }
 
   const hasFilters = filtersActive(filters);
+  const allGames = [...new Set([...games, ...bannerPreviews.map(item => item.game)])].sort();
+  const visiblePreviews = bannerPreviews.filter(item => {
+    if (item.starts_on) {
+      return matchesSchedule({ ...item, kind: "banner", starts_on: item.starts_on }, filters, now);
+    }
+    const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
+    return (!filters.kinds.length || filters.kinds.includes("banner"))
+      && (!filters.timing || filters.timing === "upcoming")
+      && (!filters.games.length || filters.games.includes(item.game))
+      && !filters.hiddenGames.includes(item.game)
+      && filters.query.normalize("NFKC").toLowerCase().trim().split(/\s+/).every(term => searchable.includes(term));
+  });
   const events = useMemo(() => (calendarRows ?? []).filter(item => matchesSchedule(item, filters, now))
     .map(item => ({
       id: String(item.id), title: displayTitle(item.title), start: item.starts_on, allDay: true,
@@ -362,7 +389,7 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
   }
 
   return <div className="calendar-workspace">
-    <CalendarFilters filters={filters} games={games} onChange={changeFilters} />
+    <CalendarFilters filters={filters} games={allGames} onChange={changeFilters} />
     <section className="agenda-section" aria-label="近期日程">
       <div className="agenda-heading">
         <div className="agenda-tabs" aria-label="日程范围">
@@ -384,6 +411,22 @@ export default function Calendar({ initialDate, initialTime }: { initialDate: st
         <p className="agenda-empty">{hasFilters ? "这一时段没有符合条件的日程。" :
           agendaView === "today" ? "今天暂无日程。" : "未来 7 天暂无已公布的新增日程。"}</p>}
     </section>
+    {visiblePreviews.length > 0 && <details className="agenda-section banner-previews"
+      open={filters.kinds.includes("banner") || filters.games.length > 0 ? true : undefined}>
+      <summary>卡池预告 <span>{visiblePreviews.length} 条</span></summary>
+      <ul>
+        {visiblePreviews.map(item => <li key={item.game + item.version + item.phase + item.pool}>
+          <span className="banner-preview-phase">
+            {item.game} {item.version}{item.status === "confirmed" ? "" : " · " + item.phase}
+          </span>
+          <strong>{item.title}</strong>
+          <span className="banner-preview-timing">
+            {item.starts_on ? dateRange({ ...item, starts_on: item.starts_on }) : item.estimate || "卡池日期待公布"}
+          </span>
+          <a href={item.url} rel="noreferrer">{item.source}</a>
+        </li>)}
+      </ul>
+    </details>}
     <section className={"calendar-panel" + (view === "list" ? " calendar-panel-timeline" : "")}
       id="calendar" aria-labelledby="calendar-title">
       <div className="calendar-panel-head">

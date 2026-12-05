@@ -1,8 +1,9 @@
 import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select
@@ -10,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
+from apps.api.banner_previews import OFFICIAL_SOURCES, PREVIEWS, banner_previews
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
@@ -163,6 +165,33 @@ def events(start: date, end: date | None = None,
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
+
+
+@app.get("/banner-previews")
+def upcoming_banners(as_of: date | None = None):
+    today = as_of or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    active = [preview for preview in PREVIEWS if today.isoformat() <= preview.latest]
+    if not active:
+        return []
+    sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
+    with Session(engine) as db:
+        rows = db.execute(active_schedules().where(
+            Source.key.in_(sources), Event.kind == "activity",
+            Event.starts_on >= date.fromisoformat(min(preview.earliest for preview in PREVIEWS)),
+            Event.starts_on <= date.fromisoformat(max(preview.latest for preview in PREVIEWS)),
+        )).all()
+        earliest = date.fromisoformat(min(preview.earliest for preview in PREVIEWS))
+        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+        announcements = db.execute(
+            select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
+            .join(Announcement).join(Source).where(
+                Source.key.in_(sources), Source.region == "CN",
+                AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
+                AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
+                AnnouncementRevision.id.in_(latest_revisions),
+            )
+        ).all()
+        return banner_previews(rows, announcements, today)
 
 
 @app.get("/events/{event_id}/relations")
