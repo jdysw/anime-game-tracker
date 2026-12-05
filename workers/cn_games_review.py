@@ -200,6 +200,45 @@ GAME_REVIEW_CONFIG = {
 }
 
 
+WEIBO_BANNER_HEAD = re.compile(r"[「【『]([^」】』\n]{2,30})[」】』]\s*(活动征集|限时征集|轮换征集|角色征集|征集)")
+WEIBO_STAR_LINE = re.compile(r"^★+[：:]\s*(.+)$")
+
+
+def _re1999_weibo_banner(title: str, body: str):
+    if "▶▶征集开放时间◀◀" not in body:
+        return []
+    head_match = WEIBO_BANNER_HEAD.search(body)
+    if not head_match:
+        return []
+    pool_name, pool_kind = head_match.group(1).strip(), head_match.group(2).strip()
+    schedule_section = body.split("▶▶征集开放时间◀◀", 1)[1].split("▶▶", 1)[0].strip()
+
+    roles: list[str] = []
+    if "▶▶UP角色◀◀" in body:
+        up_section = body.split("▶▶UP角色◀◀", 1)[1].split("▶▶", 1)[0]
+        for line in up_section.splitlines():
+            m = WEIBO_STAR_LINE.match(line.strip())
+            if not m:
+                continue
+            for part in re.split(r"[、,，/／]", m.group(1)):
+                clean = re.sub(r"[（(][^）)]*[）)]", "", part).strip()
+                if clean and clean not in roles:
+                    roles.append(clean)
+
+    formatted_title = f"「{pool_name}」{pool_kind}"
+    if roles:
+        formatted_title += " · " + " / ".join(roles)
+
+    quote_line = next((line.strip() for line in body.splitlines() if head_match.group(0) in line), head_match.group(0))
+    candidates = cn_official_candidates(quote_line, body, schedule_text=schedule_section, kind="activity")
+    if not candidates or not candidates[0].get("start"):
+        return candidates
+    candidate = dict(candidates[0])
+    candidate["title"] = formatted_title
+    candidate["title_quote"] = quote_line
+    return [candidate]
+
+
 def re1999_weibo_candidates(title: str, body: str):
     match = WEIBO_RELEASE.search(body)
     if match:
@@ -221,6 +260,8 @@ def re1999_weibo_candidates(title: str, body: str):
             return ground_proposals(Proposals.model_validate({"events": [entry]}), body, title)
         except ValueError:
             return [{**entry, "start": None}]
+    if banner := _re1999_weibo_banner(title, body):
+        return banner
     if "活动" in title and "▶▶活动时间◀◀" in body and len(title) <= 200:
         section = body.split("▶▶活动时间◀◀", 1)[1].split("▶▶", 1)[0].strip()
         named = [re.fullmatch(r"(【[^】]+】)\s*(.+)", line) for line in section.splitlines()]

@@ -92,3 +92,24 @@ def test_cross_source_review_keeps_one_event_and_all_evidence(tmp_path, monkeypa
         assert {row["url"].rsplit("/", 1)[-1] for row in all_evidence} == set(order)
         assert all(row["excerpt"] for row in all_evidence)
     engine.dispose()
+
+
+def test_re1999_weibo_banner_extracts_pool_name_and_up_roles():
+    from workers.cn_games_review import re1999_weibo_candidates
+
+    body = (
+        "2026-11-26 10:00\n"
+        "#重返未来1999[超话]# #重返未来4.1版本#\n"
+        "▶▶活动征集公告◀◀\n"
+        "【证据列队舞】活动征集现已开启，六星兽灵感角色【伊芙琳】受邀概率UP！\n"
+        "▶▶征集开放时间◀◀\n"
+        "11/26 5:00-12/10 4:59\n"
+        "▶▶UP角色◀◀\n"
+        "★★★★★★：伊芙琳（兽）\n"
+        "★★★★★：帕米埃（兽）、玛丽莲（兽）\n"
+    )
+    items = re1999_weibo_candidates("▶▶活动征集公告◀◀", body)
+    assert len(items) == 1
+    assert items[0]["title"] == "「证据列队舞」活动征集 · 伊芙琳 / 帕米埃 / 玛丽莲"
+    assert items[0]["start"]["day"] == "2026-11-26"
+    assert items[0]["end"]["day"] == "2026-12-10"
