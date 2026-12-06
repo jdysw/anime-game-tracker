@@ -17,6 +17,20 @@ import {
 } from "./calendar-types";
 import type { Schedule, TimelineItem } from "./calendar-types";
 
+function isTwoColumnKind(kind: TimelineItem["kind"]) {
+  return kind === "banner" || kind === "activity";
+}
+
+function shouldSpanFullWidth(items: TimelineItem[], index: number) {
+  if (!isTwoColumnKind(items[index].kind)) return true;
+  let start = index;
+  while (start > 0 && isTwoColumnKind(items[start - 1].kind)) start -= 1;
+  let end = index;
+  while (end < items.length - 1 && isTwoColumnKind(items[end + 1].kind)) end += 1;
+  const runLength = end - start + 1;
+  return index === end && runLength % 2 === 1;
+}
+
 export default function TimelineList({
   months,
   onSelectEvent,
@@ -65,8 +79,9 @@ export default function TimelineList({
                   )}
 
                   <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                    {items.map((item) => {
+                    {items.map((item, index) => {
                       const badge = gameBadge(item.game);
+                      const fullWidth = shouldSpanFullWidth(items, index);
 
                       if (!("evidence" in item)) {
                         const href = sourceUrl(item.url);
@@ -74,7 +89,8 @@ export default function TimelineList({
                           <li
                             key={item.id}
                             className={cn(
-                              "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2",
+                              "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35",
+                              fullWidth && "md:col-span-2",
                               badge.tone,
                             )}
                           >
@@ -134,7 +150,8 @@ export default function TimelineList({
                         <li
                           key={item.id}
                           className={cn(
-                            "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2",
+                            "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35",
+                            fullWidth && "md:col-span-2",
                             badge.tone,
                           )}
                         >
