@@ -31,8 +31,8 @@ export default function Page() {
             <span>{dateLabel} {weekday}</span>
           </time>
           <nav className="site-nav" aria-label="站点导航">
-            <a href="#calendar" aria-current="page">日程</a>
-            <Link href="/admin">审核后台</Link>
+            <a href="#calendar" aria-current="page">主页</a>
+            <Link href="/admin">后台</Link>
           </nav>
         </div>
       </div>

@@ -312,7 +312,7 @@ export default function ReviewDesk() {
             </svg>
           </span>
           <div>
-            <h1>登录审核后台</h1>
+            <h1>登录后台</h1>
             <p>管理公告自动审核、采集运行状态与社区预测候选。</p>
           </div>
         </div>
@@ -339,7 +339,7 @@ export default function ReviewDesk() {
           </div>
         </label>
         <button className="login-submit" type="submit" disabled={busy || !token.trim()}>
-          {busy ? "正在验证…" : "进入审核后台"}
+          {busy ? "正在验证…" : "进入后台"}
         </button>
         <p className="login-footnote">密钥仅暂存于当前标签页会话中，关闭页面后自动清除。</p>
       </form>
