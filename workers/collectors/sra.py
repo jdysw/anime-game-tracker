@@ -4,6 +4,7 @@ from hashlib import sha256
 import httpx
 
 from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.official_pages import ArchiveUnavailable
 
 SRA_API_BASE = "https://starrailassistant.top/api/v1/activity"
 SRA_DOC_URL = "https://starrailassistant.top/reference/public-api/"
@@ -33,8 +34,8 @@ def _fmt_iso(raw: str | None) -> str | None:
 
 
 def parse_sra_payload(game_id: str, payload: dict) -> list[CollectedAnnouncement]:
-    if not isinstance(payload, dict):
-        return []
+    if not isinstance(payload, dict) or not any(k in payload for k in ("version", "pools", "activities")):
+        raise ArchiveUnavailable(f"SRA 活动接口({game_id})响应结构异常")
     url = f"{SRA_API_BASE}/{game_id}.json"
     items: list[CollectedAnnouncement] = []
 
@@ -120,4 +121,8 @@ async def read_sra_activities(game_id: str) -> list[CollectedAnnouncement]:
     async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport) as client:
         resp = await client.get(url)
         resp.raise_for_status()
-        return parse_sra_payload(game_id, resp.json())
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise ArchiveUnavailable(f"SRA 活动接口({game_id})返回非有效 JSON") from exc
+        return parse_sra_payload(game_id, payload)

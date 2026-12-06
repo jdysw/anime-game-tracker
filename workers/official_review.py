@@ -1,5 +1,6 @@
 import inspect
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,13 +17,36 @@ from workers.publishers.review_view import current_revisions
 from workers.version_evidence import version_number, version_phase
 
 
-def _parse_observed_day(raw: str | None) -> date | None:
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def shanghai_observed_day(raw: str | date | datetime | None) -> date | None:
     if not raw:
         return None
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+        return dt.astimezone(SHANGHAI_TZ).date()
+    if isinstance(raw, date):
+        return raw
+    text = str(raw).strip()
+    if not text:
+        return None
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
     try:
-        return date.fromisoformat(str(raw)[:10])
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(SHANGHAI_TZ).date()
+
+
+def _parse_observed_day(raw: str | None) -> date | None:
+    return shanghai_observed_day(raw)
 
 
 def _call_extract(extract, title, body, versions, *, observed_day: date | None = None):

@@ -1,8 +1,8 @@
 import re
 from datetime import date, timedelta
 
-from workers.official_review import review_official_source
-from workers.publishers.event_matching import R1999_TIME_CHANGE
+from workers.official_review import review_official_source, shanghai_observed_day
+from workers.publishers.event_matching import ORIGINAL_WINDOW, R1999_TIME_CHANGE
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.version_evidence import phase_candidates, version_number, version_phase
 
@@ -14,7 +14,15 @@ ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 FULL_RANGE = re.compile(rf"{FULL_DT}{ZONE}\s*(?:~|～|-|—|至)\s*(?:{FULL_DT}|{CLOCK_ONLY}){ZONE}")
 SHORT_RANGE = re.compile(rf"{SHORT_DT}{ZONE}\s*(?:~|～|-|—|至)\s*(?:{SHORT_DT}|{CLOCK_ONLY}){ZONE}")
 REL_RANGE = re.compile(rf"(?:(\d+\.\d+)\s*)?版本更新后\s*(?:~|～|-|—|至)\s*{FULL_DT}{ZONE}")
-PUB_DATE = re.compile(r"(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})日?")
+PUB_LABEL_LINE = re.compile(
+    r"^(?:发布日期|发布时间|公告日期|发表于)[：:]\s*"
+    r"(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})日?"
+    r"(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$"
+)
+PUB_STANDALONE_LINE = re.compile(
+    r"^(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})日?"
+    r"(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$"
+)
 CANCEL = re.compile(r"延期至|时间调整为|取消(?:本次|该)活动")
 WEIBO_RELEASE = re.compile(
     r"(?P<title>\d+\.\d+\s*版本\s*[「【][^」】\n]+[」】])\s*(?:将于|于)\s*"
@@ -51,15 +59,43 @@ def _wuwa_banner_details(title: str, body: str) -> tuple[str, str]:
     return merged_title, quote_line
 
 
-def _pub_reference(body: str, fallback_day: date | None = None) -> date | None:
-    for line in body.splitlines()[:8]:
-        m = PUB_DATE.search(line)
-        if m:
+def _explicit_pub_date(body: str) -> date | None:
+    lines = [line.strip() for line in body.splitlines()[:8]]
+    for line in lines:
+        if m := PUB_LABEL_LINE.fullmatch(line):
             try:
                 return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
             except ValueError:
                 continue
-    return fallback_day
+    for line in lines[:5]:
+        if m := PUB_STANDALONE_LINE.fullmatch(line):
+            try:
+                return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            except ValueError:
+                continue
+    return None
+
+
+def _original_window_start_day(body: str) -> date | None:
+    matches = ORIGINAL_WINDOW.findall(body)
+    if len(matches) != 1:
+        return None
+    m = re.match(r"(\d{4})年(\d{1,2})月(\d{1,2})日", matches[0][0].replace(" ", ""))
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _pub_reference(body: str, fallback_day: date | str | None = None, *, confirmed_adjustment: bool = False) -> date | None:
+    if explicit := _explicit_pub_date(body):
+        return explicit
+    if confirmed_adjustment:
+        if orig_start := _original_window_start_day(body):
+            return orig_start
+    return shanghai_observed_day(fallback_day)
 
 
 def _infer_date(month: int, day: int, ref: date) -> date:
@@ -73,6 +109,17 @@ def _infer_date(month: int, day: int, ref: date) -> date:
     if not ref - timedelta(days=2) <= best <= ref + timedelta(days=90):
         raise ValueError("推断日期与发布日期相隔过远")
     return best
+
+
+def _infer_end_date(month: int, day: int, start_day: date) -> date:
+    for y in (start_day.year, start_day.year + 1):
+        try:
+            candidate = date(y, month, day)
+        except ValueError:
+            continue
+        if start_day <= candidate <= start_day + timedelta(days=90):
+            return candidate
+    raise ValueError("推断结束日期与开始日期相隔过远")
 
 
 def _anchor_version(version_num, versions):
@@ -198,7 +245,7 @@ def cn_official_candidates(
                     pass
 
     # 3. Yearless month/day ranges anchored by article publication date (common in NTE maintenance notices)
-    ref = _pub_reference(body, fallback_day=observed_day)
+    ref = _pub_reference(body, fallback_day=observed_day, confirmed_adjustment=confirmed_adjustment)
     if ref is not None:
         short_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := SHORT_RANGE.search(line))))
         if len(short_matches) == 1:
@@ -212,7 +259,7 @@ def cn_official_candidates(
                     "quote": quote, "year_inferred": True,
                 }
                 if g[4]:
-                    end_day = _infer_date(int(g[4]), int(g[5]), ref)
+                    end_day = _infer_end_date(int(g[4]), int(g[5]), start_day)
                     end = {
                         "day": end_day, "clock": _pad_clock(g[6], g[7]),
                         "quote": quote, "year_inferred": True,
@@ -291,7 +338,7 @@ def re1999_official_candidates(title: str, body: str, versions=(), *, observed_d
     return cn_official_candidates(title, body, versions, observed_day=observed_day)
 
 
-def re1999_weibo_candidates(title: str, body: str):
+def re1999_weibo_candidates(title: str, body: str, *, observed_day: date | None = None):
     match = WEIBO_RELEASE.search(body)
     if match:
         version_title = match["title"]
@@ -299,7 +346,7 @@ def re1999_weibo_candidates(title: str, body: str):
             "kind": "version", "title": version_title, "title_quote": version_title,
             "start": None, "end": None,
         }
-        ref = _pub_reference(body)
+        ref = _pub_reference(body, fallback_day=observed_day)
         if CANCEL.search(body) or (not match["year"] and ref is None):
             return [entry]
         try:
@@ -312,7 +359,7 @@ def re1999_weibo_candidates(title: str, body: str):
             return ground_proposals(Proposals.model_validate({"events": [entry]}), body, title)
         except ValueError:
             return [{**entry, "start": None}]
-    if banner := _re1999_banner(title, body):
+    if banner := _re1999_banner(title, body, observed_day=observed_day):
         return banner
     if "活动" in title and "▶▶活动时间◀◀" in body and len(title) <= 200:
         section = body.split("▶▶活动时间◀◀", 1)[1].split("▶▶", 1)[0].strip()
@@ -321,7 +368,9 @@ def re1999_weibo_candidates(title: str, body: str):
             entries = []
             for part in named:
                 heading, schedule = part.groups()
-                candidate, = cn_official_candidates(heading, body, schedule_text=schedule, kind="activity")
+                candidate, = cn_official_candidates(
+                    heading, body, schedule_text=schedule, kind="activity", observed_day=observed_day,
+                )
                 if not candidate["start"]:
                     break
                 if "签到" in title:
@@ -329,28 +378,27 @@ def re1999_weibo_candidates(title: str, body: str):
                 entries.append(candidate)
             if len(entries) == len(named) and len({item["title"] for item in entries}) == len(entries):
                 return entries
-            return cn_official_candidates(title, body, schedule_text="", kind="activity")
-        return cn_official_candidates(title, body, schedule_text=section, kind="activity")
+            return cn_official_candidates(title, body, schedule_text="", kind="activity", observed_day=observed_day)
+        return cn_official_candidates(title, body, schedule_text=section, kind="activity", observed_day=observed_day)
     return []
 
 
 def run_cn_game_review(engine, game_key: str):
     source_key, extractor, reviewer = GAME_REVIEW_CONFIG[game_key]
     extract = cn_official_candidates
-    if game_key in {"re1999", "re1999_weibo"}:
-        def extract(title, body, versions):
+    if game_key == "re1999":
+        extract = re1999_official_candidates
+    elif game_key == "re1999_weibo":
+        def extract(title, body, versions, *, observed_day=None):
             adjustments = R1999_TIME_CHANGE.findall(body)
             if adjustments and not re.search(r"取消(?:本次|该)活动", body):
                 return cn_official_candidates(
                     title, body, versions, schedule_text="\n".join(adjustments), kind="activity",
-                    confirmed_adjustment=True,
+                    confirmed_adjustment=True, observed_day=observed_day,
                 )
-            if game_key == "re1999_weibo":
-                if candidates := re1999_weibo_candidates(title, body):
-                    return candidates
-            if banner := _re1999_banner(title, body):
-                return banner
-            return cn_official_candidates(title, body, versions)
+            if candidates := re1999_weibo_candidates(title, body, observed_day=observed_day):
+                return candidates
+            return re1999_official_candidates(title, body, versions, observed_day=observed_day)
     result = review_official_source(
         engine, source_key, extractor, reviewer, extract,
         match_version_number=True,
@@ -362,7 +410,7 @@ def run_cn_game_review(engine, game_key: str):
     return result
 
 
-def wuwa_version_activities(title: str, body: str, versions=()):
+def wuwa_version_activities(title: str, body: str, versions=(), *, observed_day: date | None = None):
     if _classify(title) != "version" or "【版本活动】" not in body or CANCEL.search(body):
         return []
     section = body.split("【版本活动】", 1)[1]
@@ -375,7 +423,7 @@ def wuwa_version_activities(title: str, body: str, versions=()):
             heading = match[1]
         elif heading and (match := re.fullmatch(r"✦活动时间[：:]\s*(.+)", line)):
             result.extend(cn_official_candidates(
-                heading, body, versions, schedule_text=match[1], kind="activity",
+                heading, body, versions, schedule_text=match[1], kind="activity", observed_day=observed_day,
             ))
             heading = ""
     return result

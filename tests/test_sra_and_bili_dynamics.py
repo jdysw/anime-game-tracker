@@ -239,3 +239,127 @@ def test_wuwa_and_re1999_bili_banner_auto_extraction_without_pub_date():
     assert re_items[0]["title"] == "「碎裂品」轮换征集 · 阿莱夫 / 阿夫西维 / X"
     assert re_items[0]["start"]["day"] == "2026-12-08"
     assert re_items[0]["end"]["day"] == "2026-12-22"
+
+
+def test_collector_silent_failures_trigger_retry_and_alerts(tmp_path, monkeypatch):
+    import asyncio
+
+    import httpx
+    import pytest
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from apps.api.db import make_engine
+    from apps.api.models import CollectionRun
+    from workers import collection_runs
+    from workers.collection_status import collection_status
+    from workers.collectors import bilibili_dynamics, bilibili_livestreams, sra
+    from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
+    from workers.collectors.official_pages import ArchiveUnavailable
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'runs.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+
+    def _patch_client(module, handler):
+        real_async_client = httpx.AsyncClient
+
+        async def noop_sleep(_):
+            return None
+
+        monkeypatch.setattr(module.asyncio, "sleep", noop_sleep)
+
+        def fake_client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_async_client(*args, **kwargs)
+
+        monkeypatch.setattr(module.httpx, "AsyncClient", fake_client)
+
+    try:
+        source = BILIBILI_DYNAMIC_SOURCES["wuwa"]
+        scenario = {"mode": "empty_ok"}
+
+        def bili_dyn_handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path.endswith("/spi"):
+                return httpx.Response(200, json={"code": 0, "data": {"b_3": "b3", "b_4": "b4"}})
+            if path.endswith("/nav"):
+                if scenario["mode"] == "missing_wbi":
+                    return httpx.Response(200, json={"code": -101, "data": {"wbi_img": {}}})
+                # Unauthenticated /nav legitimately returns code=-101 with valid wbi_img
+                return httpx.Response(200, json={
+                    "code": -101,
+                    "data": {
+                        "wbi_img": {
+                            "img_url": "https://i0.hdslb.com/bfs/wbi/" + ("a" * 32) + ".png",
+                            "sub_url": "https://i0.hdslb.com/bfs/wbi/" + ("b" * 32) + ".png",
+                        }
+                    },
+                })
+            if scenario["mode"] == "empty_ok":
+                return httpx.Response(200, json={"code": 0, "data": {"items": []}})
+            if scenario["mode"] == "biz_err":
+                return httpx.Response(200, json={"code": -352, "message": "风控校验失败"})
+            return httpx.Response(200, json={"code": 0, "data": {"items": None}})
+
+        _patch_client(bilibili_dynamics, bili_dyn_handler)
+
+        # 1. Valid empty feed (even with nav code=-101) -> succeeded with 0 announcements, no alert
+        run1 = collection_runs.start_run(engine, source["source_key"], "dyn-1", 1, "manual")
+        counts = collection_runs.collect(engine, run1, None, source, can_retry=True)
+        assert counts == {"announcements": 0, "events": 0, "rejected": 0}
+        with Session(engine) as db:
+            assert collection_status(db)["alerts"] == []
+
+        # 2. API business error (-352) -> retryable source_unavailable, then failed with active alert
+        scenario["mode"] = "biz_err"
+        run2 = collection_runs.start_run(engine, source["source_key"], "dyn-2", 1, "scheduled")
+        with pytest.raises(collection_runs.CollectionFailed) as exc2:
+            collection_runs.collect(engine, run2, None, source, can_retry=True)
+        assert (exc2.value.code, exc2.value.retryable) == ("source_unavailable", True)
+
+        run3 = collection_runs.start_run(engine, source["source_key"], "dyn-2", 4, "scheduled")
+        with pytest.raises(collection_runs.CollectionFailed) as exc3:
+            collection_runs.collect(engine, run3, None, source, can_retry=False)
+        assert exc3.value.code == "source_unavailable"
+        with Session(engine) as db:
+            alerts = collection_status(db)["alerts"]
+            assert len(alerts) == 1 and alerts[0]["error_code"] == "source_unavailable"
+
+        # 3. Missing WBI signing params -> fails as source_unavailable and preserves existing alert
+        scenario["mode"] = "missing_wbi"
+        run4 = collection_runs.start_run(engine, source["source_key"], "dyn-3", 1, "scheduled")
+        with pytest.raises(collection_runs.CollectionFailed) as exc4:
+            collection_runs.collect(engine, run4, None, source, can_retry=False)
+        assert exc4.value.code == "source_unavailable"
+        with Session(engine) as db:
+            assert len(collection_status(db)["alerts"]) == 1
+
+        # 4. Malformed response structure (items is None) -> fails as source_unavailable
+        scenario["mode"] = "bad_shape"
+        run5 = collection_runs.start_run(engine, source["source_key"], "dyn-4", 1, "scheduled")
+        with pytest.raises(collection_runs.CollectionFailed) as exc5:
+            collection_runs.collect(engine, run5, None, source, can_retry=False)
+        assert exc5.value.code == "source_unavailable"
+        with Session(engine) as db:
+            statuses = [r.status for r in db.scalars(select(CollectionRun).order_by(CollectionRun.id)).all()]
+            assert statuses == ["succeeded", "retrying", "failed", "failed", "failed"]
+
+        # 5. Bilibili livestreams & SRA silent failure guards
+        assert bilibili_livestreams.parse_bilibili_reservations("原神", 401742377, {"code": 0, "data": None}) == []
+        with pytest.raises(ArchiveUnavailable):
+            bilibili_livestreams.parse_bilibili_reservations("原神", 401742377, {"code": -400, "message": "err"})
+
+        _patch_client(
+            bilibili_livestreams,
+            lambda _req: httpx.Response(200, json={"code": -412, "message": "request rejected"}),
+        )
+        with pytest.raises(ArchiveUnavailable):
+            asyncio.run(bilibili_livestreams.read_bilibili_livestreams())
+
+        with pytest.raises(ArchiveUnavailable):
+            sra.parse_sra_payload("nte", {"unexpected": True})
+    finally:
+        engine.dispose()

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.official_pages import ArchiveUnavailable
 
 BILIBILI_RESERVATION_API = "https://api.bilibili.com/x/space/reservation"
 BILIBILI_LIVESTREAM_SOURCE = {
@@ -34,9 +35,17 @@ PREFIX = re.compile(r"^直播预约[：:]\s*")
 
 
 def parse_bilibili_reservations(game: str, uid: int, payload: dict) -> list[CollectedAnnouncement]:
+    if not isinstance(payload, dict):
+        raise ArchiveUnavailable("B站直播预约接口响应格式异常")
     if payload.get("code") != 0:
+        msg = str(payload.get("message") or "").strip()
+        raise ArchiveUnavailable(f"B站直播预约接口返回业务错误 code={payload.get('code')}: {msg}")
+    raw_data = payload.get("data")
+    if raw_data is None:
         return []
-    entries = payload.get("data") or []
+    if not isinstance(raw_data, list):
+        raise ArchiveUnavailable("B站直播预约接口 data 字段结构异常")
+    entries = raw_data
     items: list[CollectedAnnouncement] = []
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("type") != 2:
@@ -73,6 +82,8 @@ async def read_bilibili_livestreams() -> list[CollectedAnnouncement]:
     }
     transport = httpx.AsyncHTTPTransport(retries=2)
     items: list[CollectedAnnouncement] = []
+    succeeded = 0
+    last_error: Exception | None = None
     async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport) as client:
         for index, (game, uid) in enumerate(OFFICIAL_BILIBILI_ACCOUNTS):
             if index > 0:
@@ -80,7 +91,17 @@ async def read_bilibili_livestreams() -> list[CollectedAnnouncement]:
             try:
                 resp = await client.get(BILIBILI_RESERVATION_API, params={"vmid": uid})
                 resp.raise_for_status()
-                items.extend(parse_bilibili_reservations(game, uid, resp.json()))
-            except Exception:
+                try:
+                    payload = resp.json()
+                except ValueError as exc:
+                    raise ArchiveUnavailable("B站直播预约接口返回非有效 JSON") from exc
+                items.extend(parse_bilibili_reservations(game, uid, payload))
+                succeeded += 1
+            except Exception as exc:
+                last_error = exc
                 continue
+    if succeeded == 0 and last_error is not None:
+        if isinstance(last_error, (ArchiveUnavailable, httpx.TransportError, httpx.HTTPStatusError)):
+            raise last_error
+        raise ArchiveUnavailable("B站官方直播预约全部账号采集失败") from last_error
     return items

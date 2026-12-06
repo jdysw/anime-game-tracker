@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.official_pages import ArchiveUnavailable
 
 BILIBILI_SPI_API = "https://api.bilibili.com/x/frontend/finger/spi"
 BILIBILI_NAV_API = "https://api.bilibili.com/x/web-interface/nav"
@@ -89,10 +90,26 @@ def _extract_title(opus_title: str, text: str) -> str:
     return text.splitlines()[0].strip()[:120] if text.strip() else ""
 
 
+def _read_json(response: httpx.Response, label: str) -> dict:
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ArchiveUnavailable(f"{label}返回非有效 JSON") from exc
+    if not isinstance(payload, dict):
+        raise ArchiveUnavailable(f"{label}响应结构异常")
+    return payload
+
+
 def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
+    if not isinstance(payload, dict):
+        raise ArchiveUnavailable("B站动态接口响应格式异常（非 JSON 对象）")
     if payload.get("code") != 0:
-        return []
-    raw_items = (payload.get("data") or {}).get("items") or []
+        msg = str(payload.get("message") or "").strip()
+        raise ArchiveUnavailable(f"B站动态接口返回业务错误 code={payload.get('code')}: {msg}")
+    data = payload.get("data")
+    if not isinstance(data, dict) or "items" not in data or not isinstance(data.get("items"), list):
+        raise ArchiveUnavailable("B站动态接口响应缺少有效的 items 列表")
+    raw_items = data["items"]
     results: list[CollectedAnnouncement] = []
     for item in raw_items:
         if not isinstance(item, dict) or item.get("type") == "DYNAMIC_TYPE_FORWARD":
@@ -154,7 +171,10 @@ async def read_bilibili_dynamics(game_key: str) -> list[CollectedAnnouncement]:
     async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport, follow_redirects=True) as client:
         spi_resp = await client.get(BILIBILI_SPI_API)
         spi_resp.raise_for_status()
-        spi = (spi_resp.json().get("data") or {})
+        spi_payload = _read_json(spi_resp, "B站 SPI 接口")
+        if spi_payload.get("code") != 0 or not isinstance(spi_payload.get("data"), dict):
+            raise ArchiveUnavailable(f"B站 SPI 接口返回异常 code={spi_payload.get('code')}")
+        spi = spi_payload["data"]
         if spi.get("b_3"):
             client.cookies.set("buvid3", spi["b_3"], domain=".bilibili.com")
         if spi.get("b_4"):
@@ -162,15 +182,17 @@ async def read_bilibili_dynamics(game_key: str) -> list[CollectedAnnouncement]:
         await asyncio.sleep(0.3)
         nav_resp = await client.get(BILIBILI_NAV_API)
         nav_resp.raise_for_status()
-        wbi = (nav_resp.json().get("data") or {}).get("wbi_img") or {}
-        img_url = wbi.get("img_url") or ""
-        sub_url = wbi.get("sub_url") or ""
-        if not img_url or not sub_url:
-            return []
+        nav_payload = _read_json(nav_resp, "B站 WBI 导航接口")
+        nav_data = nav_payload.get("data")
+        wbi = nav_data.get("wbi_img") if isinstance(nav_data, dict) else None
+        img_url = wbi.get("img_url") if isinstance(wbi, dict) else None
+        sub_url = wbi.get("sub_url") if isinstance(wbi, dict) else None
+        if not isinstance(img_url, str) or not img_url or not isinstance(sub_url, str) or not sub_url:
+            raise ArchiveUnavailable("B站 WBI 签名参数缺失")
         img_key = img_url.rsplit("/", 1)[-1].split(".")[0]
         sub_key = sub_url.rsplit("/", 1)[-1].split(".")[0]
         params = sign_wbi({"host_mid": uid, "features": "itemOpusStyle"}, img_key, sub_key)
         await asyncio.sleep(0.3)
         feed_resp = await client.get(BILIBILI_DYNAMIC_API, params=params)
         feed_resp.raise_for_status()
-        return parse_bilibili_dynamics(feed_resp.json())
+        return parse_bilibili_dynamics(_read_json(feed_resp, "B站动态接口"))
