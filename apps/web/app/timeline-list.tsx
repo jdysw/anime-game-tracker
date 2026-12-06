@@ -64,7 +64,7 @@ export default function TimelineList({
                     </span>
                   )}
 
-                  <ul className="space-y-2">
+                  <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
                     {items.map((item) => {
                       const badge = gameBadge(item.game);
 
@@ -74,7 +74,7 @@ export default function TimelineList({
                           <li
                             key={item.id}
                             className={cn(
-                              "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35",
+                              "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2",
                               badge.tone,
                             )}
                           >
@@ -112,7 +112,7 @@ export default function TimelineList({
                                     {item.status === "forecast" ? "预测" : "官方预告"}
                                   </Badge>
                                 </span>
-                                <strong className="block truncate text-sm font-bold text-foreground">
+                                <strong className="block break-words text-sm leading-snug font-bold text-foreground">
                                   {item.title}
                                 </strong>
                                 <span className="block text-xs text-muted-foreground tabular-nums">
@@ -134,7 +134,7 @@ export default function TimelineList({
                         <li
                           key={item.id}
                           className={cn(
-                            "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35",
+                            "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2",
                             badge.tone,
                           )}
                         >
@@ -165,7 +165,7 @@ export default function TimelineList({
                                   </span>
                                 )}
                               </span>
-                              <strong className="block truncate text-sm font-bold text-foreground">
+                              <strong className="block break-words text-sm leading-snug font-bold text-foreground">
                                 {item.title}
                               </strong>
                               {timing && (
