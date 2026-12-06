@@ -27,11 +27,18 @@ GAME_EXTRACTORS = {
 }
 
 
-def bilibili_dynamic_candidates(game_key: str, title: str, body: str, versions=()):
+def bilibili_dynamic_candidates(game_key: str, title: str, body: str, versions=(), *, observed_day=None):
     game = BILIBILI_DYNAMIC_SOURCES[game_key]["game"]
     extractor = GAME_EXTRACTORS.get(game_key, cn_official_candidates)
     params = inspect.signature(extractor).parameters
-    raw_candidates = extractor(title, body, versions) if len(params) >= 3 else extractor(title, body)
+    kwargs = {"observed_day": observed_day} if "observed_day" in params else {}
+    positional = [
+        p for p in params.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    raw_candidates = (
+        extractor(title, body, versions, **kwargs) if len(positional) >= 3 else extractor(title, body, **kwargs)
+    )
     checked = []
     for candidate in raw_candidates:
         if (
@@ -60,6 +67,8 @@ def run_bilibili_dynamics_review(engine, game_key: str):
         source["source_key"],
         "bilibili-dynamic-v1",
         "自动审核 · B站动态 " + source["game"],
-        lambda title, body, versions=(): bilibili_dynamic_candidates(game_key, title, body, versions),
+        lambda title, body, versions=(), *, observed_day=None: bilibili_dynamic_candidates(
+            game_key, title, body, versions, observed_day=observed_day,
+        ),
         match_version_number=True,
     )

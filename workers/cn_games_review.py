@@ -27,7 +27,31 @@ def _pad_clock(hour: str, minute: str) -> str:
     return f"{int(hour):02d}:{minute}"
 
 
-def _pub_reference(body: str) -> date | None:
+WUWA_ROLE_CONVENES = re.compile(
+    r"((?:[\[「【][^\]」】\n]{2,20}[\]」】][ \t]*[、，,]?[ \t]*)+)角色活动唤取"
+)
+WUWA_POOL_NAME = re.compile(r"[\[「【]([^\]」】\n]{2,20})[\]」】]")
+
+
+def _wuwa_banner_details(title: str, body: str) -> tuple[str, str]:
+    if "唤取" not in title and "唤取" not in body:
+        return title, title
+    if " · " in title:
+        return title, title
+    m = WUWA_ROLE_CONVENES.search(body)
+    if not m:
+        return title, title
+    pools = list(dict.fromkeys(p.strip() for p in WUWA_POOL_NAME.findall(m.group(1)) if p.strip()))
+    if not pools:
+        return title, title
+    merged_title = f"角色活动唤取 · {' / '.join(f'「{p}」' for p in pools)}"
+    quote_line = next((line.strip() for line in body.splitlines() if m.group(0) in line), m.group(0))
+    if len(quote_line) > 400:
+        quote_line = m.group(0)
+    return merged_title, quote_line
+
+
+def _pub_reference(body: str, fallback_day: date | None = None) -> date | None:
     for line in body.splitlines()[:8]:
         m = PUB_DATE.search(line)
         if m:
@@ -35,7 +59,7 @@ def _pub_reference(body: str) -> date | None:
                 return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
             except ValueError:
                 continue
-    return None
+    return fallback_day
 
 
 def _infer_date(month: int, day: int, ref: date) -> date:
@@ -74,7 +98,16 @@ def _classify(title: str) -> str | None:
     return None
 
 
-def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=None, kind=None, confirmed_adjustment=False):
+def cn_official_candidates(
+    title: str,
+    body: str,
+    versions=(),
+    *,
+    schedule_text=None,
+    kind=None,
+    confirmed_adjustment=False,
+    observed_day: date | None = None,
+):
     if kind is None and (phase := phase_candidates(title, body)) is not None:
         return phase
     kind = kind or _classify(title)
@@ -124,8 +157,14 @@ def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=
                     line.strip() for line in body.splitlines()
                     if line.strip().startswith(("角色活动唤取：", "武器活动唤取："))
                 )
-                title_quote = banner_summary if banner_summary and len(banner_summary) <= 400 else title
-                data = {"kind": kind, "title": title, "title_quote": title_quote, "start": start, "end": end}
+                event_title, wuwa_quote = _wuwa_banner_details(title, body)
+                if banner_summary and len(banner_summary) <= 400:
+                    title_quote = banner_summary
+                elif wuwa_quote != title:
+                    title_quote = wuwa_quote
+                else:
+                    title_quote = title
+                data = {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
                 return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
         except ValueError:
             pass
@@ -159,7 +198,7 @@ def cn_official_candidates(title: str, body: str, versions=(), *, schedule_text=
                     pass
 
     # 3. Yearless month/day ranges anchored by article publication date (common in NTE maintenance notices)
-    ref = _pub_reference(body)
+    ref = _pub_reference(body, fallback_day=observed_day)
     if ref is not None:
         short_matches = list(dict.fromkeys(m.group(0) for line in lines if (m := SHORT_RANGE.search(line))))
         if len(short_matches) == 1:
@@ -204,7 +243,7 @@ WEIBO_BANNER_HEAD = re.compile(r"[「【『]([^」】』\n]{2,30})[」】』]\s*
 WEIBO_STAR_GROUP = re.compile(r"★+[：:]\s*([^★\n]+)")
 
 
-def _re1999_banner(title: str, body: str):
+def _re1999_banner(title: str, body: str, *, observed_day: date | None = None):
     if "▶▶征集开放时间◀◀" not in body:
         return []
     head_match = WEIBO_BANNER_HEAD.search(body) or WEIBO_BANNER_HEAD.search(title)
@@ -229,7 +268,9 @@ def _re1999_banner(title: str, body: str):
     quote_line = next((line.strip() for line in body.splitlines() if head_match.group(0) in line), head_match.group(0))
     if len(quote_line) > 400:
         quote_line = head_match.group(0)
-    candidates = cn_official_candidates(quote_line, body, schedule_text=schedule_section, kind="activity")
+    candidates = cn_official_candidates(
+        quote_line, body, schedule_text=schedule_section, kind="activity", observed_day=observed_day,
+    )
     if not candidates or not candidates[0].get("start"):
         return candidates
     candidate = dict(candidates[0])
@@ -238,16 +279,16 @@ def _re1999_banner(title: str, body: str):
     return [candidate]
 
 
-def re1999_official_candidates(title: str, body: str, versions=()):
+def re1999_official_candidates(title: str, body: str, versions=(), *, observed_day: date | None = None):
     adjustments = R1999_TIME_CHANGE.findall(body)
     if adjustments and not re.search(r"取消(?:本次|该)活动", body):
         return cn_official_candidates(
             title, body, versions, schedule_text="\n".join(adjustments), kind="activity",
-            confirmed_adjustment=True,
+            confirmed_adjustment=True, observed_day=observed_day,
         )
-    if banner := _re1999_banner(title, body):
+    if banner := _re1999_banner(title, body, observed_day=observed_day):
         return banner
-    return cn_official_candidates(title, body, versions)
+    return cn_official_candidates(title, body, versions, observed_day=observed_day)
 
 
 def re1999_weibo_candidates(title: str, body: str):

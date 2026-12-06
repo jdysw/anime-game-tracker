@@ -120,8 +120,12 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
         if not title:
             continue
         pub_line = ""
-        if isinstance(pub_ts, int) and pub_ts > 1_700_000_000:
-            pub_day = datetime.fromtimestamp(pub_ts, TZ_SHANGHAI).strftime("%Y-%m-%d")
+        try:
+            pub_ts_int = int(pub_ts) if pub_ts is not None else 0
+        except (TypeError, ValueError):
+            pub_ts_int = 0
+        if pub_ts_int > 1_700_000_000:
+            pub_day = datetime.fromtimestamp(pub_ts_int, TZ_SHANGHAI).strftime("%Y-%m-%d")
             pub_line = f"发布日期：{pub_day}"
         has_date_in_text = bool(DATE_HINT_RE.search(text))
         is_summary_post = bool(SUMMARY_PIC_RE.search(combined))

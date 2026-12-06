@@ -201,3 +201,41 @@ def test_bilibili_dynamics_enforces_banner_spec_and_cross_source_dedup(tmp_path)
         assert len(events) == 2
         assert {e.title for e in events} == {"「位面分裂」 · 位面饰品限时双倍掉落", "「梦野寻奇」"}
     engine.dispose()
+
+
+def test_wuwa_and_re1999_bili_banner_auto_extraction_without_pub_date():
+    from datetime import date
+
+    from workers.bilibili_dynamics_review import bilibili_dynamic_candidates
+
+    # WuWa Bilibili dynamic with [pool]角色活动唤取 format
+    wuwa_body = (
+        "#鸣潮# #鸣潮3.8版本#\n"
+        "【3.8版本】[角色/武器活动唤取・第二期]\n"
+        "[牵翎祈万声]、[斟雨祝荷风]、[雪色所映千般未来]角色活动唤取，「天之苍苍」、「栖霞饮露」、「灼霜」武器活动唤取限时开启！\n"
+        "✦活动时间：2026年12月3日10:00 ~ 2026年12月21日11:59（服务器时间）"
+    )
+    wuwa_items = bilibili_dynamic_candidates("wuwa", "【3.8版本】[角色/武器活动唤取・第二期]", wuwa_body)
+    assert len(wuwa_items) == 1
+    assert wuwa_items[0]["title"] == "角色活动唤取 · 「牵翎祈万声」 / 「斟雨祝荷风」 / 「雪色所映千般未来」"
+    assert wuwa_items[0]["start"]["day"] == "2026-12-03"
+    assert wuwa_items[0]["end"]["day"] == "2026-12-21"
+
+    # RE1999 Bilibili dynamic without 发布日期 line falls back to observed_day
+    re1999_body = (
+        "#重返未来1999#\n"
+        "▶▶轮换征集更新预告◀◀\n"
+        "「碎裂品」轮换征集将于「鸿羽若有凌云志」轮换征集结束后开启，六星智灵感角色【阿莱夫】受邀概率UP！\n"
+        "▶▶征集开放时间◀◀\n"
+        "12/8 5:00 - 12/22 4:59\n"
+        "▶▶UP角色◀◀\n"
+        "★★★★★★：阿莱夫（智）\n"
+        "★★★★★：阿夫西维（木）、X（智）"
+    )
+    re_items = bilibili_dynamic_candidates(
+        "re1999", "▶▶轮换征集更新预告◀◀", re1999_body, observed_day=date(2026, 12, 6),
+    )
+    assert len(re_items) == 1
+    assert re_items[0]["title"] == "「碎裂品」轮换征集 · 阿莱夫 / 阿夫西维 / X"
+    assert re_items[0]["start"]["day"] == "2026-12-08"
+    assert re_items[0]["end"]["day"] == "2026-12-22"

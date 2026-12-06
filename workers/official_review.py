@@ -16,11 +16,25 @@ from workers.publishers.review_view import current_revisions
 from workers.version_evidence import version_number, version_phase
 
 
-def _call_extract(extract, title, body, versions):
+def _parse_observed_day(raw: str | None) -> date | None:
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return None
+
+
+def _call_extract(extract, title, body, versions, *, observed_day: date | None = None):
     params = inspect.signature(extract).parameters
-    if len(params) >= 3:
-        return extract(title, body, versions)
-    return extract(title, body)
+    kwargs = {"observed_day": observed_day} if "observed_day" in params else {}
+    positional = [
+        p for p in params.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    if len(positional) >= 3:
+        return extract(title, body, versions, **kwargs)
+    return extract(title, body, **kwargs)
 
 
 def _same_candidate_schedule(event, candidate):
@@ -50,7 +64,10 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     for revision in revisions:
         keys = {"announcement_revision_id": revision.id, "extractor": extractor, "model": "official-structure"}
-        candidates = _call_extract(extract, revision.title, revision.body, versions)
+        candidates = _call_extract(
+            extract, revision.title, revision.body, versions,
+            observed_day=_parse_observed_day(revision.observed_at),
+        )
         if not candidates:
             continue
         with Session(engine) as db, db.begin():
