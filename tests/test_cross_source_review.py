@@ -113,3 +113,51 @@ def test_re1999_weibo_banner_extracts_pool_name_and_up_roles():
     assert items[0]["title"] == "「证据列队舞」活动征集 · 伊芙琳 / 帕米埃 / 玛丽莲"
     assert items[0]["start"]["day"] == "2026-11-26"
     assert items[0]["end"]["day"] == "2026-12-10"
+
+
+def test_re1999_xiaomi_single_line_rotation_banner_normalizes_and_dedups(tmp_path):
+    from sqlalchemy import select
+    from apps.api.models import Event
+
+    engine = create_engine(f"sqlite:///{tmp_path / 're1999_rot.db'}")
+    Base.metadata.create_all(engine)
+    weibo_body = (
+        "2026-12-06 10:00\n"
+        "▶▶轮换征集更新预告◀◀\n"
+        "「碎裂品」轮换征集将于「鸿羽若有凌云志」轮换征集结束后开启，六星智灵感角色【阿莱夫】受邀概率UP！\n"
+        "▶▶征集开放时间◀◀\n"
+        "12/8 5:00 - 12/22 4:59\n"
+        "▶▶UP角色◀◀\n"
+        "★★★★★★：阿莱夫（智）\n"
+        "★★★★★：阿夫西维（木）、X（智）\n"
+    )
+    xiaomi_body = (
+        "发布日期：2026-12-06\n"
+        "▶▶轮换征集更新预告◀◀「碎裂品」轮换征集将于「鸿羽若有凌云志」轮换征集结束后开启，"
+        "六星智灵感角色【阿莱夫】受邀概率UP！▶▶征集开放时间◀◀12/8 5:00 - 12/22 4:59"
+        "▶▶UP角色◀◀★★★★★★：阿莱夫（智）★★★★★：阿夫西维（木）、X（智）▶▶征集说明◀◀"
+    )
+    with Session(engine) as db, db.begin():
+        db.add_all([
+            Source(key="re1999-cn-weibo", name="重返未来：1999官方微博", game="重返未来：1999", url="https://weibo.com", region="CN"),
+            Source(key="re1999-cn", name="重返未来：1999国服官网", game="重返未来：1999", url="https://re.bluepoch.com", region="CN"),
+        ])
+        for key, ext_id, title, body in [
+            ("re1999-cn-weibo", "wb-1", "▶▶轮换征集更新预告◀◀", weibo_body),
+            ("re1999-cn", "xm-1", "「碎裂品」轮换征集即将开启，【阿莱夫】受邀概率UP！", xiaomi_body),
+        ]:
+            ann = Announcement(source_key=key, external_id=ext_id, observed_at="2026-12-06")
+            db.add(ann)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=ann.id, title=title, body=body, digest=ext_id,
+                observed_at="2026-12-06", url=f"https://example.test/{ext_id}", content_kind="official_article",
+            ))
+
+    assert run_cn_game_review(engine, "re1999_weibo") == {"published": 1, "needs_review": 0}
+    assert run_cn_game_review(engine, "re1999") == {"published": 1, "needs_review": 0}
+    with Session(engine) as db:
+        events = db.scalars(select(Event)).all()
+        assert len(events) == 1
+        assert events[0].title == "「碎裂品」轮换征集 · 阿莱夫 / 阿夫西维 / X"
+    engine.dispose()

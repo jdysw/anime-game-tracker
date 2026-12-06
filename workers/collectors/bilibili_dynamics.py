@@ -81,7 +81,9 @@ def _extract_title(opus_title: str, text: str) -> str:
     if opus_title and opus_title.strip():
         return opus_title.strip()[:120]
     for line in text.splitlines():
-        cleaned = HASHTAG_RE.sub("", line).strip(" \t|｜·【】")
+        cleaned = HASHTAG_RE.sub("", line).strip(" \t|｜·")
+        if cleaned.startswith("【") and cleaned.endswith("】") and "】" not in cleaned[1:-1]:
+            cleaned = cleaned[1:-1].strip(" \t|｜·")
         if len(cleaned) >= 4:
             return cleaned[:120]
     return text.splitlines()[0].strip()[:120] if text.strip() else ""

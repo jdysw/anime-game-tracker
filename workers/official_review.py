@@ -1,14 +1,16 @@
 import inspect
 from datetime import date, datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from apps.api.calendar_visibility import activity_type
 from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
-from workers.publishers.event_matching import R1999_SOURCES, game_event_rows, possible_duplicates
+from apps.api.title_normalization import normalize_event_title
+from workers.publishers.event_matching import R1999_SOURCES, bracketed_lead_name, game_event_rows
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 from workers.version_evidence import version_number, version_phase
@@ -120,9 +122,10 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     if match_version_number and candidate["kind"] == "version" else None
                 )
                 with Session(engine) as db:
-                    matches = possible_duplicates(
-                        db, source, revision, candidate["kind"], date.fromisoformat(start["day"]), start.get("clock"),
-                    )
+                    dup_criteria = [Event.kind == candidate["kind"], Event.starts_on == date.fromisoformat(start["day"])]
+                    if start.get("clock"):
+                        dup_criteria.append(or_(Event.starts_at.is_(None), Event.starts_at == start["clock"]))
+                    match_rows = game_event_rows(db, source, revision, *dup_criteria)[:10]
                     same_version = [
                         event for event, _, _ in game_event_rows(db, source, revision, Event.kind == "version")
                         if event.announcement_id != revision.announcement_id
@@ -137,17 +140,68 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                         continue
                     request_kwargs["link_event_id"] = canonical.id
                     request_kwargs["reason"] = "已核对版本号和日期，关联同一版本的官方公告"
-                elif matches:
+                elif match_rows:
+                    game_name = actual_game_name(source, revision) or source.game
+                    cand_norm_title = normalize_event_title(
+                        game_name, candidate["kind"], candidate["title"], excerpt=candidate.get("title_quote") or "",
+                    )
+                    cand_act_type = (
+                        activity_type(game_name, cand_norm_title, candidate.get("title_quote") or "")
+                        if candidate["kind"] == "activity" else None
+                    )
                     same_title = next((
-                        item for item in matches
+                        item for item, _, _ in match_rows
                         if item.announcement_id != revision.announcement_id
-                        and item.title == candidate["title"]
+                        and (
+                            item.title == candidate["title"]
+                            or normalize_event_title(game_name, item.kind, item.title, excerpt=item.evidence_excerpt or "") == cand_norm_title
+                        )
                         and _same_candidate_schedule(item, candidate)
                     ), None)
+                    cross_same_schedule = [
+                        (item, existing_source)
+                        for item, existing_source, _ in match_rows
+                        if item.announcement_id != revision.announcement_id
+                        and existing_source.key != source_key
+                        and _same_candidate_schedule(item, candidate)
+                        and (
+                            candidate["kind"] != "activity"
+                            or activity_type(game_name, item.title, item.evidence_excerpt or "") == cand_act_type
+                        )
+                    ]
+                    cand_lead = bracketed_lead_name(cand_norm_title) or bracketed_lead_name(candidate["title"])
+                    lead_matches = [
+                        item for item, _ in cross_same_schedule
+                        if cand_lead and (
+                            bracketed_lead_name(item.title) == cand_lead
+                            or bracketed_lead_name(
+                                normalize_event_title(game_name, item.kind, item.title, excerpt=item.evidence_excerpt or "")
+                            ) == cand_lead
+                        )
+                    ]
+                    bili_banner_matches = [
+                        item for item, existing_source in cross_same_schedule
+                        if source_key.endswith("-cn-bili")
+                        and cand_act_type == "banner"
+                        and not existing_source.key.endswith("-cn-bili")
+                    ]
                     if same_title is not None:
                         request_kwargs["link_event_id"] = same_title.id
                         request_kwargs["reason"] = "已核对官网北京时间证据，关联已有日程"
-                    elif all(item.title != candidate["title"] for item in matches):
+                    elif len(lead_matches) == 1:
+                        request_kwargs["link_event_id"] = lead_matches[0].id
+                        request_kwargs["reason"] = "已核对跨来源同名活动与北京时间，关联已有日程"
+                    elif len(bili_banner_matches) == 1:
+                        request_kwargs["link_event_id"] = bili_banner_matches[0].id
+                        request_kwargs["reason"] = "已核对同期官方卡池与北京时间，关联已有日程"
+                    elif source_key.endswith("-cn-bili") and cross_same_schedule:
+                        result["needs_review"] += 1
+                        continue
+                    elif all(
+                        item.title != candidate["title"]
+                        and normalize_event_title(game_name, item.kind, item.title, excerpt=item.evidence_excerpt or "") != cand_norm_title
+                        for item, _, _ in match_rows
+                    ):
                         request_kwargs["distinct"] = True
                         request_kwargs["reason"] = "已核对官网北京时间证据，为独立活动"
             try:

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from apps.api.banner_previews import OFFICIAL_SOURCES
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
 from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, ManualPreview, Source
+from apps.api.title_normalization import normalize_event_title, validate_event_title
 from workers.collection_status import collection_status
 from workers.publishers.review_view import batch_details, list_review_batches
 
@@ -212,7 +213,10 @@ def review_router(get_engine):
         parsed_url = urlsplit(payload.url.strip())
         if parsed_url.scheme != "https" or not parsed_url.hostname:
             raise HTTPException(422, "来源链接必须为有效的 https 地址", headers={"Cache-Control": "no-store"})
-        clean_title = payload.title.strip()
+        clean_title = normalize_event_title(payload.game, payload.kind, payload.title)
+        title_errors = validate_event_title(payload.game, payload.kind, clean_title, strict_banner_up=False)
+        if title_errors:
+            raise HTTPException(422, "；".join(title_errors), headers={"Cache-Control": "no-store"})
         clean_aliases = [a.strip() for a in (payload.aliases or []) if a.strip()]
         if clean_title not in clean_aliases:
             clean_aliases.insert(0, clean_title)

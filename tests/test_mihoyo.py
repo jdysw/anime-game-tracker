@@ -79,3 +79,11 @@ def test_zzz_banner_merges_agents_and_engines_into_title_and_excerpt():
     assert item["title"] == "3.4版本限时频段 · 挽昼 / 知更鸟"
     assert "限定S级代理人[挽昼(燎源·锋御)]" in item["title_quote"]
     assert "限定S级音擎[蜃炎梦火(锋御))]" in item["title_quote"]
+
+
+def test_starrail_warp_without_up_characters_is_not_auto_published():
+    body = "【活动时间】\n2026/12/02 12:00 - 2026/12/22 15:00\n详情请查看游戏内公告。"
+    items = official_candidates("4.7版本活动跃迁（其二）", body)
+    assert len(items) == 1
+    assert items[0]["start"] is None
+    assert "UP" in items[0]["automation_note"]

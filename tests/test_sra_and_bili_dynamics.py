@@ -111,3 +111,93 @@ def test_bilibili_dynamics_parser_and_wbi_sign():
     assert "发布日期：" in items[0].body
     assert items[1].content_kind == "official_media"
     assert "https://i0.hdslb.com/bfs/new_dyn/poster.png" in items[1].body
+
+
+def test_bilibili_extract_title_keeps_balanced_brackets():
+    payload = {
+        "code": 0,
+        "data": {
+            "items": [{
+                "id_str": "2001",
+                "type": "DYNAMIC_TYPE_DRAW",
+                "modules": {
+                    "module_author": {"pub_ts": 1796300000},
+                    "module_dynamic": {
+                        "major": {
+                            "opus": {
+                                "title": "",
+                                "summary": {
+                                    "text": "【#鸣潮#3.8版本】[角色/武器活动唤取・第二期]\n2026年12月3日10:00 ~ 2026年12月21日11:59"
+                                },
+                                "pics": [],
+                            }
+                        }
+                    },
+                },
+            }],
+        },
+    }
+    items = parse_bilibili_dynamics(payload)
+    assert len(items) == 1
+    assert items[0].title == "【3.8版本】[角色/武器活动唤取・第二期]"
+
+
+def test_bilibili_dynamics_enforces_banner_spec_and_cross_source_dedup(tmp_path):
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from apps.api.db import Base
+    from apps.api.models import Announcement, AnnouncementRevision, Event, Source
+    from workers.bilibili_dynamics_review import bilibili_dynamic_candidates, run_bilibili_dynamics_review
+    from workers.cn_games_review import run_cn_game_review
+    from workers.mihoyo_review import run_mihoyo_review
+
+    # 1. Generic banner titles without UP roles must not auto-publish from Bilibili dynamics
+    hsr_bare = bilibili_dynamic_candidates(
+        "starrail",
+        "4.7版本活动跃迁（其二）",
+        "发布日期：2026-12-01\n2026/12/02 12:00 - 2026/12/22 15:00",
+    )
+    assert len(hsr_bare) == 1 and hsr_bare[0]["start"] is None
+
+    wuwa_bare = bilibili_dynamic_candidates(
+        "wuwa",
+        "【3.8版本】[角色/武器活动唤取・第二期]",
+        "发布日期：2026-12-02\n2026年12月3日10:00 ~ 2026年12月21日11:59（服务器时间）",
+    )
+    assert len(wuwa_bare) == 1 and wuwa_bare[0]["start"] is None
+
+    # 2. Cross-source activity with same leading bracketed name links to official event instead of duplicating
+    engine = create_engine(f"sqlite:///{tmp_path / 'bili.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db, db.begin():
+        db.add_all([
+            Source(key="starrail-cn", name="星穹铁道国服官网", game="崩坏：星穹铁道", url="https://sr.mihoyo.com/news", region="CN"),
+            Source(key="starrail-cn-bili", name="B站官方动态 · 崩坏：星穹铁道", game="崩坏：星穹铁道", url="https://space.bilibili.com/1340190821/dynamic", region="CN"),
+            Source(key="wuwa-cn", name="鸣潮国服官网", game="鸣潮", url="https://mc.kurogames.com/main/news", region="CN"),
+            Source(key="wuwa-cn-bili", name="B站官方动态 · 鸣潮", game="鸣潮", url="https://space.bilibili.com/1955897084/dynamic", region="CN"),
+        ])
+        for src_key, ext_id, title, body in [
+            ("starrail-cn", "sr-1", "「位面分裂」活动：位面饰品限时双倍掉落", "【活动时间】\n2026/11/23 04:00 - 2026/12/07 03:59"),
+            ("starrail-cn-bili", "bili-sr-1", "「位面分裂」活动说明", "发布日期：2026-11-22\n【活动时间】\n2026/11/23 04:00 - 2026/12/07 03:59"),
+            ("wuwa-cn", "ww-1", "[梦野寻奇]活动", "活动时间：2026年12月3日10:00 ~ 2026年12月21日03:59（服务器时间）"),
+            ("wuwa-cn-bili", "bili-ww-1", "[梦野寻奇]战斗活动", "发布日期：2026-12-02\n2026年12月3日10:00 ~ 2026年12月21日03:59（服务器时间）"),
+        ]:
+            ann = Announcement(source_key=src_key, external_id=ext_id, observed_at="2026-12-05")
+            db.add(ann)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=ann.id, title=title, body=body, digest=ext_id,
+                observed_at="2026-12-05", url=f"https://example.test/{ext_id}", content_kind="official_article",
+            ))
+
+    assert run_mihoyo_review(engine, "starrail") == {"published": 1, "needs_review": 0}
+    assert run_bilibili_dynamics_review(engine, "starrail") == {"published": 1, "needs_review": 0}
+    assert run_cn_game_review(engine, "wuwa") == {"published": 1, "needs_review": 0}
+    assert run_bilibili_dynamics_review(engine, "wuwa") == {"published": 1, "needs_review": 0}
+
+    with Session(engine) as db:
+        events = db.scalars(select(Event).order_by(Event.id)).all()
+        assert len(events) == 2
+        assert {e.title for e in events} == {"「位面分裂」 · 位面饰品限时双倍掉落", "「梦野寻奇」"}
+    engine.dispose()

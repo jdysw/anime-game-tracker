@@ -201,13 +201,13 @@ GAME_REVIEW_CONFIG = {
 
 
 WEIBO_BANNER_HEAD = re.compile(r"[「【『]([^」】』\n]{2,30})[」】』]\s*(活动征集|限时征集|轮换征集|角色征集|征集)")
-WEIBO_STAR_LINE = re.compile(r"^★+[：:]\s*(.+)$")
+WEIBO_STAR_GROUP = re.compile(r"★+[：:]\s*([^★\n]+)")
 
 
-def _re1999_weibo_banner(title: str, body: str):
+def _re1999_banner(title: str, body: str):
     if "▶▶征集开放时间◀◀" not in body:
         return []
-    head_match = WEIBO_BANNER_HEAD.search(body)
+    head_match = WEIBO_BANNER_HEAD.search(body) or WEIBO_BANNER_HEAD.search(title)
     if not head_match:
         return []
     pool_name, pool_kind = head_match.group(1).strip(), head_match.group(2).strip()
@@ -216,10 +216,7 @@ def _re1999_weibo_banner(title: str, body: str):
     roles: list[str] = []
     if "▶▶UP角色◀◀" in body:
         up_section = body.split("▶▶UP角色◀◀", 1)[1].split("▶▶", 1)[0]
-        for line in up_section.splitlines():
-            m = WEIBO_STAR_LINE.match(line.strip())
-            if not m:
-                continue
+        for m in WEIBO_STAR_GROUP.finditer(up_section):
             for part in re.split(r"[、,，/／]", m.group(1)):
                 clean = re.sub(r"[（(][^）)]*[）)]", "", part).strip()
                 if clean and clean not in roles:
@@ -230,6 +227,8 @@ def _re1999_weibo_banner(title: str, body: str):
         formatted_title += " · " + " / ".join(roles)
 
     quote_line = next((line.strip() for line in body.splitlines() if head_match.group(0) in line), head_match.group(0))
+    if len(quote_line) > 400:
+        quote_line = head_match.group(0)
     candidates = cn_official_candidates(quote_line, body, schedule_text=schedule_section, kind="activity")
     if not candidates or not candidates[0].get("start"):
         return candidates
@@ -237,6 +236,18 @@ def _re1999_weibo_banner(title: str, body: str):
     candidate["title"] = formatted_title
     candidate["title_quote"] = quote_line
     return [candidate]
+
+
+def re1999_official_candidates(title: str, body: str, versions=()):
+    adjustments = R1999_TIME_CHANGE.findall(body)
+    if adjustments and not re.search(r"取消(?:本次|该)活动", body):
+        return cn_official_candidates(
+            title, body, versions, schedule_text="\n".join(adjustments), kind="activity",
+            confirmed_adjustment=True,
+        )
+    if banner := _re1999_banner(title, body):
+        return banner
+    return cn_official_candidates(title, body, versions)
 
 
 def re1999_weibo_candidates(title: str, body: str):
@@ -260,7 +271,7 @@ def re1999_weibo_candidates(title: str, body: str):
             return ground_proposals(Proposals.model_validate({"events": [entry]}), body, title)
         except ValueError:
             return [{**entry, "start": None}]
-    if banner := _re1999_weibo_banner(title, body):
+    if banner := _re1999_banner(title, body):
         return banner
     if "活动" in title and "▶▶活动时间◀◀" in body and len(title) <= 200:
         section = body.split("▶▶活动时间◀◀", 1)[1].split("▶▶", 1)[0].strip()
@@ -296,6 +307,8 @@ def run_cn_game_review(engine, game_key: str):
             if game_key == "re1999_weibo":
                 if candidates := re1999_weibo_candidates(title, body):
                     return candidates
+            if banner := _re1999_banner(title, body):
+                return banner
             return cn_official_candidates(title, body, versions)
     result = review_official_source(
         engine, source_key, extractor, reviewer, extract,

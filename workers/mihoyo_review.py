@@ -105,17 +105,18 @@ def _warp_candidates(title, body):
         if end["day"] - start["day"] > timedelta(days=120):
             continue
         chars_match = FIVE_STAR.search(line)
-        if chars_match:
-            names = list(dict.fromkeys(
-                re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
-                for raw in re.findall(r"「([^」]+)」", chars_match.group(1))
-                if raw.strip()
-            ))
-            lead = " / ".join(names)
-            suffix = " 返场" if "返场" in line else ""
-            item_title = f"{base_title} · {lead}{suffix}"
-        else:
-            item_title = title
+        if not chars_match:
+            continue
+        names = list(dict.fromkeys(
+            re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
+            for raw in re.findall(r"「([^」]+)」", chars_match.group(1))
+            if raw.strip()
+        ))
+        if not names:
+            continue
+        lead = " / ".join(names)
+        suffix = " 返场" if "返场" in line else ""
+        item_title = f"{base_title} · {lead}{suffix}"
         if item_title in seen_titles:
             continue
         seen_titles.add(item_title)
@@ -143,7 +144,10 @@ def official_candidates(title, body, versions=()):
             warps = _warp_candidates(title, body)
             if warps:
                 return warps
-        quotes = time_quotes(body, {"活动时间", "开放时间"})
+        return [{
+            "kind": kind, "title": title, "title_quote": title, "start": None, "end": None,
+            "automation_note": "活动跃迁公告未提取到具体 UP 5星角色与跃迁时间，转人工复核。",
+        }]
     elif any(marker in title for marker in ("活动说明", "活动：", "活动:", "限时频段")):
         kind = "activity"
         quotes = time_quotes(body, {"活动时间", "开放时间"})

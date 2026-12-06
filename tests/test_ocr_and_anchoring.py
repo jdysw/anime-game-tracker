@@ -130,7 +130,8 @@ def test_end_to_end_version_anchored_and_multi_banner_auto_review(tmp_path, monk
                     "102",
                     "3.4版本限时频段",
                     "https://zzz.mihoyo.com/news/102",
-                    "亲爱的绳匠：\n本期代理人与音擎调频活动时间为：3.4版本更新后 ~ 2027/01/12 14:59，包含如下内容：",
+                    "亲爱的绳匠：\n本期代理人与音擎调频活动时间为：3.4版本更新后 ~ 2027/01/12 14:59，包含如下内容：\n"
+                    "活动期间，限定S级代理人[挽昼(燎源·锋御)]的调频获取概率将大幅提升！",
                     "official_article",
                 ),
             ],

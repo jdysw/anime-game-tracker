@@ -82,7 +82,7 @@ function agendaTiming(item: Schedule, today: string) {
 }
 
 function displayTitle(title: string) {
-  return title.replace(/^\[(?:明日方舟|活动预告)\]/, "");
+  return title;
 }
 
 function sourceUrl(value: string) {

@@ -38,9 +38,11 @@ def same_schedule(event, proposal):
     return all(before is None or after is None or before == after for before, after in fields)
 
 
-R1999_SOURCES = {"re1999-cn", "re1999-cn-weibo", "gacha-core-cn"}
+R1999_SOURCES = {"re1999-cn", "re1999-cn-weibo", "re1999-cn-bili", "gacha-core-cn"}
 BRACKETED = re.compile(r"^[「【『]([^」】』]+)[」】』](.*)$")
+LEAD_BRACKETED = re.compile(r"^[「【『\[]([^」】』\]]{2,40})[」】』\]]")
 ACTIVITY_SUFFIX = re.compile(r"\s*(?:活动)?(?:即将开启|现已开启|限时开启|时间调整公告)[！!。\s]*$")
+BANNER_TRAILING_PROMO = re.compile(r"(?:即将开启|现已开启|限时开启).*$")
 R1999_TIME_CHANGE = re.compile(r"(?:活动|征集)时间(?:调整为|延期至)[：:]?\s*([^\n。]+)")
 ORIGINAL_WINDOW = re.compile(
     r"原定(?:活动时间|征集时间|时间)?[：:]?\s*"
@@ -49,9 +51,21 @@ ORIGINAL_WINDOW = re.compile(
 )
 
 
+def bracketed_lead_name(title: str) -> str | None:
+    match = LEAD_BRACKETED.match((title or "").strip())
+    if not match:
+        return None
+    name = match.group(1).strip()
+    if re.fullmatch(r"\d+\.\d+\s*版本", name):
+        return None
+    return name
+
+
 def r1999_priority(source, revision):
     if source.key in {"re1999-cn", "re1999-cn-weibo"}:
         return 3 if R1999_TIME_CHANGE.search(revision.body) else 2
+    if source.key == "re1999-cn-bili":
+        return 1
     if any(line.startswith(("官方游戏内公告 #", "官方 TapTap 公告："))
            for line in revision.body.splitlines()):
         return 1
@@ -68,8 +82,10 @@ def _r1999_identity(title, revision, excerpt=""):
     if match := BRACKETED.fullmatch(name):
         label, suffix = match.groups()
         suffix = suffix.strip()
+        if kind == "banner":
+            suffix = BANNER_TRAILING_PROMO.sub("", suffix).strip()
         if (not suffix or signup and suffix in {"签到活动", "签到奖励活动"}
-                or kind == "banner" and suffix in {"征集", "限时征集", "角色征集", "活动征集"}):
+                or kind == "banner" and suffix in {"征集", "限时征集", "角色征集", "活动征集", "轮换征集", "常驻征集"}):
             name = label.strip()
     return kind, signup, name
 

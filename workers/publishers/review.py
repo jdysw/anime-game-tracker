@@ -10,6 +10,7 @@ from apps.api.game_identity import actual_game_name
 from apps.api.models import (
     Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
 )
+from apps.api.title_normalization import normalize_event_title, validate_event_title
 from workers.processors.proposals import LocalDateTime, Proposals
 from workers.publishers.event_history import record
 from workers.publishers.event_matching import game_event_rows, match_r1999_activity, possible_duplicates, r1999_priority, same_schedule
@@ -166,7 +167,13 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                     raise ValueError("此日历事件已由当前公告版本审核发布")
 
             if linked_revision_id is None:
-                event.title = review.title or proposal.title
+                raw_title = review.title or proposal.title
+                game_name = actual_game_name(source, revision) or source.game
+                normalized_title = normalize_event_title(game_name, kind, raw_title, excerpt=excerpt)
+                title_errors = validate_event_title(game_name, kind, normalized_title, excerpt=excerpt)
+                if title_errors:
+                    raise ValueError("；".join(title_errors))
+                event.title = normalized_title
                 event.kind = kind
                 event.starts_on, event.starts_at = proposal.start.day, proposal.start.clock
                 event.ends_on, event.ends_at = (
