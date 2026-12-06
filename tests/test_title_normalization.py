@@ -60,6 +60,7 @@ from workers.publishers.review import ReviewRequest, review_candidate
         ("重返未来：1999", "activity", "「众声漫游夜」现场原声专辑和主题音乐活动现已正式上线", "「众声漫游夜」现场原声专辑和主题音乐活动"),
         ("最终幻想14", "activity", "【季节活动】守护天节与奇妙的捉迷藏", "守护天节与奇妙的捉迷藏"),
         ("最终幻想14", "activity", "《FF14》x《FF16》联动复刻限时开启！", "《FF14》x《FF16》联动复刻"),
+        ("重返未来：1999", "version", "《重返未来：1999》×《原子之心》联动版本更新维护公告", "《重返未来：1999》×《原子之心》联动版本更新维护"),
     ],
 )
 def test_normalize_event_title_is_consistent_and_idempotent(game, kind, raw, expected):

@@ -15,7 +15,7 @@ GAME_ALIAS_MAP = {
     "蓝色星原：旅谣": ("蓝色星原：旅谣", "蓝色星原:旅谣", "蓝色星原"),
     "最终幻想14": ("最终幻想14", "FF14"),
 }
-COLLAB_MARKER = re.compile(r"^[《\[【]?(?:FF14|最终幻想14)[^》\]】]*[》\]】]?\s*[xX×]\s*")
+COLLAB_FOLLOW = re.compile(r"^\s*[xX×]\s*")
 
 QUOTED_SEGMENT = re.compile(r"[「【『\[]([^」】』\]]+)[」】』\]]")
 OUTER_BRACKET_WRAP = re.compile(r"^([【『\[])([^】』\]]+)([】』\]])(.*)$")
@@ -62,7 +62,7 @@ def _normalize_interpunct(text: str) -> str:
 
 
 def _strip_game_prefix(game: str, text: str) -> str:
-    if not game or COLLAB_MARKER.match(text):
+    if not game:
         return text
     variants = GAME_ALIAS_MAP.get(game, (game,))
     for name in sorted(variants, key=len, reverse=True):
@@ -71,7 +71,7 @@ def _strip_game_prefix(game: str, text: str) -> str:
         match = pattern.match(text)
         if match:
             remainder = text[match.end():].strip()
-            if remainder:
+            if remainder and not COLLAB_FOLLOW.match(remainder):
                 return remainder
     return text
 
