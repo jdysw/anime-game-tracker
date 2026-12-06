@@ -158,6 +158,7 @@ def test_version_forecast_is_replaced_by_official_release_then_published_event(t
         assert (official["status"], official["url"], official["announced_on"], official["estimated_on"]) == (
             "official_preview", f"{url}/3", "2026-12-19", None,
         )
+        assert official["title"] == "1.6版本「绯愿的终幕曲」"
         assert official["estimate"] is None
 
         add_revision(4, "1.6版本「绯愿的终幕曲」更新公告", "", kind="version")
@@ -290,4 +291,31 @@ def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
         # Deleting manual preview removes it cleanly
         deleted = client.delete(f"/admin/previews/{created['id']}", headers=headers)
         assert deleted.status_code == 200
+    engine.dispose()
+
+
+def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'genshin_ver.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    url = "https://www.bilibili.com/opus/123456"
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="genshin-cn-bili", game="原神", name="B站官方动态 · 原神", url=url, region="CN"))
+        db.add(Announcement(id=1, source_key="genshin-cn-bili", external_id="opus-1",
+                            observed_at="2026-12-06", official_url=url))
+        db.flush()
+        db.add(AnnouncementRevision(
+            id=1, announcement_id=1, digest="opus-1",
+            title="《原神》7.3版本「她所眷爱的世界」前瞻特别节目回顾长图",
+            body="7.3版本「她所眷爱的世界」将于12月16日正式上线。",
+            url=url, observed_at="2026-12-06", content_kind="official_article",
+        ))
+
+    with TestClient(main.app) as client:
+        rows = client.get("/schedule-previews", params={"as_of": "2026-12-06", "kind": "version"}).json()
+        genshin = next(row for row in rows if row["game"] == "原神" and row["version"] == "7.3")
+        assert genshin["status"] == "official_preview"
+        assert genshin["title"] == "7.3版本「她所眷爱的世界」"
+        assert genshin["announced_on"] == "2026-12-16"
     engine.dispose()

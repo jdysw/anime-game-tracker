@@ -14,6 +14,7 @@ from apps.api.community_forecasts import (
     read_forecast_snapshot_full,
 )
 from apps.api.game_identity import actual_game_name
+from apps.api.title_normalization import normalize_event_title
 from workers.version_evidence import version_number, version_phase
 
 
@@ -346,6 +347,18 @@ def _edition_anchors(rows, announcements, catalog):
     return anchors
 
 
+def _preview_title(preview: SchedulePreview, verified_title: str | None) -> str:
+    fallback = normalize_event_title(preview.game, preview.kind, preview.title) or preview.title
+    if not verified_title:
+        return fallback
+    normalized = normalize_event_title(preview.game, preview.kind, verified_title)
+    if not normalized:
+        return fallback
+    if preview.kind == "version" and preview.version and version_number(normalized) != preview.version:
+        return fallback
+    return normalized
+
+
 def schedule_previews(rows, announcements, active, catalog):
     anchors = _edition_anchors(rows, announcements, catalog)
     result = []
@@ -376,14 +389,16 @@ def schedule_previews(rows, announcements, active, catalog):
                 (row for row in announcements if _official_announcement(preview, row)),
                 key=lambda row: (row[0].observed_at, row[0].id), default=None,
             )
-            title, source_name, url = preview.title, preview.source, preview.url
+            source_name, url = preview.source, preview.url
+            verified_title: str | None = None
             if verified:
                 revision, source, announcement = verified
                 official_url = announcement.public_url(revision.url)
                 if urlsplit(official_url).scheme in ("http", "https"):
-                    title, source_name, url = revision.title, source.name, official_url
+                    verified_title, source_name, url = revision.title, source.name, official_url
                 else:
                     verified = None
+            title = _preview_title(preview, verified_title)
             announced_on = (_announced_release_day(preview, verified[0])
                             if verified and preview.kind == "version" else preview.announced_on)
             estimate = None if verified else preview.estimate
