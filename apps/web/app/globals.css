@@ -1,0 +1,104 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #f2f5ee;
+  --foreground: #1d3129;
+  --card: #fbfcf8;
+  --card-foreground: #1d3129;
+  --popover: #fbfcf8;
+  --popover-foreground: #1d3129;
+  --primary: #245846;
+  --primary-foreground: #fbfcf8;
+  --secondary: #e9f1e8;
+  --secondary-foreground: #1d3129;
+  --muted: #eef3ec;
+  --muted-foreground: #596960;
+  --accent: #e9f1e8;
+  --accent-foreground: #245846;
+  --destructive: #9e3824;
+  --destructive-foreground: #fbfcf8;
+  --border: #dce5da;
+  --input: #dce5da;
+  --ring: #287454;
+  --radius: 0.75rem;
+
+  /* 星历 domain semantic tokens */
+  --status-ok-bg: #e5f2e6;
+  --status-ok-fg: #1e563c;
+  --status-warn-bg: #fbf0dc;
+  --status-warn-fg: #754416;
+  --status-danger-bg: #fdf0ed;
+  --status-danger-fg: #9e3824;
+
+  --kind-launch-fg: #754416;
+  --kind-launch-bg: #faeacd;
+  --kind-version-fg: #4a477d;
+  --kind-version-bg: #ebe8fa;
+  --kind-livestream-fg: #9b2247;
+  --kind-livestream-bg: #fce4ec;
+  --kind-banner-fg: #1d5b8a;
+  --kind-banner-bg: #dff0fc;
+  --kind-activity-fg: #235d46;
+  --kind-activity-bg: #dcefe1;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/* Per-game accent & tint custom properties */
+.game-arknights { --game-accent: #1d6f7a; --game-bg: #e2f2f4; }
+.game-endfield { --game-accent: #7a5c14; --game-bg: #f6eed6; }
+.game-starrail { --game-accent: #4c4696; --game-bg: #eae8fa; }
+.game-zzz { --game-accent: #9c3b28; --game-bg: #fae9e4; }
+.game-genshin { --game-accent: #2d6a4f; --game-bg: #dff2e8; }
+.game-wuwa { --game-accent: #205b8a; --game-bg: #e1eef9; }
+.game-re1999 { --game-accent: #7f4320; --game-bg: #f6e7dc; }
+.game-nte { --game-accent: #8a2c64; --game-bg: #f8e3f0; }
+.game-ffxiv { --game-accent: #9a302e; --game-bg: #f7e8e6; }
+.game-launch { --game-accent: #9a5112; --game-bg: #fcedd6; }
+.game-silverpalace { --game-accent: #8b434a; --game-bg: #f9e9e9; }
+.game-promilia { --game-accent: #256ba3; --game-bg: #e1effb; }
+.game-other { --game-accent: #35594a; --game-bg: #e8f0ea; }
+

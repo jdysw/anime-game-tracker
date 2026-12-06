@@ -1,7 +1,9 @@
-export default function BrandMark({ size = 32 }: { size?: number }) {
+import { cn } from "@/lib/utils";
+
+export default function BrandMark({ size = 32, className }: { size?: number; className?: string }) {
   return (
     <svg
-      className="brand-mark-svg"
+      className={cn("brand-mark-svg", className)}
       width={size}
       height={size}
       viewBox="0 0 36 36"

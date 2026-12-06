@@ -1,25 +1,63 @@
 "use client";
 
 import { useState } from "react";
+import { AlertTriangle, ExternalLink, RefreshCw, Search, ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 const statuses = {
-  running: "采集中", retrying: "等待重试", failed: "已失败",
-  succeeded: "已完成", skipped: "跳过重复", interrupted: "运行中断",
+  running: "采集中",
+  retrying: "等待重试",
+  failed: "已失败",
+  succeeded: "已完成",
+  skipped: "跳过重复",
+  interrupted: "运行中断",
 };
+
+const statusBadgeStyles: Record<keyof typeof statuses, string> = {
+  succeeded: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
+  running: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
+  retrying: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
+  failed: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
+  interrupted: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
+  skipped: "border-border bg-muted text-muted-foreground",
+};
+
 const triggers = { manual: "手动", queued: "手动入队", scheduled: "定时" };
+
 const formatter = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short",
+  timeZone: "Asia/Shanghai",
+  dateStyle: "medium",
+  timeStyle: "short",
 });
 
 type LaunchLead = { game_id: string; name: string; hint: string; url: string };
 
 type Run = {
-  id: number; source_key: string; trigger: keyof typeof triggers; attempt: number;
-  status: keyof typeof statuses; started_at: string; finished_at: string | null;
+  id: number;
+  source_key: string;
+  trigger: keyof typeof triggers;
+  attempt: number;
+  status: keyof typeof statuses;
+  started_at: string;
+  finished_at: string | null;
   error_message: string | null;
   counts: { announcements: number; events: number; rejected: number; launch_leads?: LaunchLead[] } | null;
 };
+
 type CoverageGap = { game: string; reason: string; hint: string };
+
 export type CollectionStatus = {
   runs: Run[];
   alerts: Run[];
@@ -55,15 +93,21 @@ function sourceLabel(key: string) {
   return SOURCE_LABELS[key] ?? key;
 }
 
-export default function CollectionMonitor({ status, error, refresh }: {
-  status: CollectionStatus | null; error: boolean; refresh: () => void;
+export default function CollectionMonitor({
+  status,
+  error,
+  refresh,
+}: {
+  status: CollectionStatus | null;
+  error: boolean;
+  refresh: () => void;
 }) {
   const [filter, setFilter] = useState<"all" | "issues" | "running">("all");
   const [query, setQuery] = useState("");
   const leads = status?.launch_discovery?.counts?.launch_leads;
   const normalized = query.normalize("NFKC").trim().toLowerCase();
 
-  const runs = (status?.runs ?? []).filter(run => {
+  const runs = (status?.runs ?? []).filter((run) => {
     if (filter === "issues" && !["failed", "retrying", "interrupted"].includes(run.status)) return false;
     if (filter === "running" && run.status !== "running") return false;
     if (!normalized) return true;
@@ -71,97 +115,239 @@ export default function CollectionMonitor({ status, error, refresh }: {
     return text.includes(normalized);
   });
 
-  const issueCount = (status?.runs ?? []).filter(run => ["failed", "retrying", "interrupted"].includes(run.status)).length;
-  const runningCount = (status?.runs ?? []).filter(run => run.status === "running").length;
+  const issueCount = (status?.runs ?? []).filter((run) =>
+    ["failed", "retrying", "interrupted"].includes(run.status),
+  ).length;
+  const runningCount = (status?.runs ?? []).filter((run) => run.status === "running").length;
 
-  return <section className="admin-card collection-monitor" aria-label="采集运行与告警">
-    <div className="panel-header">
-      <div>
-        <h2>采集运行监控</h2>
-        <p>实时追踪各游戏官方接口、聚合引擎与社区预测源的抓取记录。</p>
-      </div>
-      <button type="button" className="secondary" onClick={refresh}>刷新记录</button>
-    </div>
+  const filterPills: { key: "all" | "issues" | "running"; label: string; count: number }[] = [
+    { key: "all", label: "全部", count: status?.runs.length ?? 0 },
+    { key: "issues", label: "异常", count: issueCount },
+    { key: "running", label: "采集中", count: runningCount },
+  ];
 
-    {error && <p className="review-message error" role="status">采集记录暂时无法刷新，请稍后重试。</p>}
-    {!status && !error && <p className="review-empty" role="status">正在加载采集记录…</p>}
-
-    {status && <>
-      {status.alerts.length > 0 && <section className="collection-alerts" aria-label="未恢复的告警">
-        <h3>未恢复的告警（{status.alerts.length}）</h3>
-        <ul>{status.alerts.map(run => <li key={run.id}>
-          <strong>{sourceLabel(run.source_key)}</strong>
-          <span>{run.error_message || "采集失败"} · {formatter.format(new Date(run.finished_at ?? run.started_at))}</span>
-        </li>)}</ul>
-      </section>}
-
-      {status.coverage_gaps && status.coverage_gaps.length > 0 && <section className="coverage-gaps" aria-label="版本缺口巡检">
-        <h3>版本排期缺口提醒（{status.coverage_gaps.length}）</h3>
-        <ul>{status.coverage_gaps.map(gap => <li key={gap.game}>
-          <strong>{gap.game}</strong>
-          <span>{gap.reason} · {gap.hint}</span>
-        </li>)}</ul>
-      </section>}
-
-      <div className="panel-toolbar">
-        <div className="pill-group" role="group" aria-label="状态筛选">
-          <button type="button" className="pill-btn" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-            全部 <span>{status.runs.length}</span>
-          </button>
-          <button type="button" className="pill-btn" aria-pressed={filter === "issues"} onClick={() => setFilter("issues")}>
-            异常 <span>{issueCount}</span>
-          </button>
-          <button type="button" className="pill-btn" aria-pressed={filter === "running"} onClick={() => setFilter("running")}>
-            采集中 <span>{runningCount}</span>
-          </button>
+  return (
+    <Card className="gap-4 py-5 shadow-xs" aria-label="采集运行与告警">
+      <CardHeader className="flex flex-col gap-3 px-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
+          <CardTitle className="text-lg font-bold tracking-tight">采集运行监控</CardTitle>
+          <CardDescription>实时追踪各游戏官方接口、聚合引擎与社区预测源的抓取记录。</CardDescription>
         </div>
-        <input
-          type="search"
-          className="toolbar-search"
-          value={query}
-          placeholder="筛选来源名称或错误信息…"
-          onChange={event => setQuery(event.target.value)}
-        />
-      </div>
+        <Button type="button" variant="outline" size="sm" onClick={refresh}>
+          <RefreshCw className="size-3.5" />
+          刷新记录
+        </Button>
+      </CardHeader>
 
-      {leads && <details className="leads-box">
-        <summary>最新新游线索（{leads.length} 条）</summary>
-        {leads.length > 0 ? <ul>{leads.map(lead => <li key={lead.game_id}>
-          <a href={lead.url} target="_blank" rel="noreferrer">{lead.name} ↗</a>
-          <span>{lead.hint}</span>
-        </li>)}</ul> : <p className="review-empty">本轮暂无新游线索。</p>}
-      </details>}
+      <CardContent className="space-y-4 px-5">
+        {error && (
+          <p
+            className="rounded-lg border border-[#ecc7bf] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-sm font-medium text-[var(--status-danger-fg)]"
+            role="status"
+          >
+            采集记录暂时无法刷新，请稍后重试。
+          </p>
+        )}
 
-      {runs.length === 0 ? <p className="review-empty">{normalized || filter !== "all" ? "没有符合筛选条件的采集记录。" : "暂无采集记录。"}</p> :
-        <div className="collection-table" tabIndex={0} role="region" aria-label="最近采集记录">
-          <table>
-            <thead>
-              <tr>
-                <th>采集来源</th>
-                <th>开始时间（北京时间）</th>
-                <th>触发方式</th>
-                <th>状态</th>
-                <th>结果详情</th>
-              </tr>
-            </thead>
-            <tbody>{runs.map(run => <tr key={run.id}>
-              <td>
-                <div className="source-cell">
-                  <strong>{sourceLabel(run.source_key)}</strong>
-                  <code>{run.source_key}</code>
-                </div>
-              </td>
-              <td><time className="mono-time" dateTime={run.started_at}>{formatter.format(new Date(run.started_at))}</time></td>
-              <td><span className="muted-cell">{triggers[run.trigger]} · 第 {run.attempt} 次</span></td>
-              <td><span className={"run-pill run-" + run.status}>{statuses[run.status]}</span></td>
-              <td className="detail-cell">{run.error_message ? <span className="error-text">{run.error_message}</span> : (run.counts?.launch_leads
-                ? `新游线索 ${run.counts.launch_leads.length}`
-                : run.counts
-                  ? `公告 ${run.counts.announcements} · 日程 ${run.counts.events} · 拒收 ${run.counts.rejected}`
-                  : "—")}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>}
-    </>}
-  </section>;
+        {!status && !error && (
+          <p className="py-8 text-center text-sm text-muted-foreground" role="status">
+            正在加载采集记录…
+          </p>
+        )}
+
+        {status && (
+          <>
+            {status.alerts.length > 0 && (
+              <section
+                className="rounded-xl border border-[#ecc7bf] bg-[var(--status-danger-bg)] p-4 text-[var(--status-danger-fg)]"
+                aria-label="未恢复的告警"
+              >
+                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold">
+                  <ShieldAlert className="size-4" />
+                  未恢复的告警（{status.alerts.length}）
+                </h3>
+                <ul className="space-y-1.5 text-xs sm:text-sm">
+                  {status.alerts.map((run) => (
+                    <li key={run.id} className="flex flex-wrap items-baseline justify-between gap-2">
+                      <strong className="font-semibold">{sourceLabel(run.source_key)}</strong>
+                      <span className="opacity-90">
+                        {run.error_message || "采集失败"} ·{" "}
+                        {formatter.format(new Date(run.finished_at ?? run.started_at))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {status.coverage_gaps && status.coverage_gaps.length > 0 && (
+              <section
+                className="rounded-xl border border-[#ead6b2] bg-[var(--status-warn-bg)] p-4 text-[var(--status-warn-fg)]"
+                aria-label="版本缺口巡检"
+              >
+                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold">
+                  <AlertTriangle className="size-4" />
+                  版本排期缺口提醒（{status.coverage_gaps.length}）
+                </h3>
+                <ul className="space-y-1.5 text-xs sm:text-sm">
+                  {status.coverage_gaps.map((gap) => (
+                    <li key={gap.game} className="flex flex-wrap items-baseline justify-between gap-2">
+                      <strong className="font-semibold">{gap.game}</strong>
+                      <span className="opacity-90">
+                        {gap.reason} · {gap.hint}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="状态筛选">
+                {filterPills.map((pill) => {
+                  const active = filter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFilter(pill.key)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition",
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-card text-muted-foreground hover:border-[#b7ccb9] hover:bg-secondary/60 hover:text-foreground",
+                      )}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 py-0.2 text-[11px] tabular-nums",
+                          active ? "bg-white/20 text-primary-foreground" : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  value={query}
+                  placeholder="筛选来源名称或错误信息…"
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="h-8 bg-card pl-8 text-xs sm:text-sm"
+                />
+              </div>
+            </div>
+
+            {leads && (
+              <details className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm">
+                <summary className="cursor-pointer font-semibold text-foreground select-none">
+                  最新新游线索（{leads.length} 条）
+                </summary>
+                {leads.length > 0 ? (
+                  <ul className="mt-2.5 space-y-1.5 border-t border-border/70 pt-2.5 text-xs sm:text-sm">
+                    {leads.map((lead) => (
+                      <li key={lead.game_id} className="flex flex-wrap items-center justify-between gap-2">
+                        <a
+                          href={lead.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                        >
+                          {lead.name}
+                          <ExternalLink className="size-3" />
+                        </a>
+                        <span className="text-muted-foreground">{lead.hint}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">本轮暂无新游线索。</p>
+                )}
+              </details>
+            )}
+
+            {runs.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
+                {normalized || filter !== "all" ? "没有符合筛选条件的采集记录。" : "暂无采集记录。"}
+              </p>
+            ) : (
+              <div
+                className="overflow-hidden rounded-xl border border-border bg-card"
+                tabIndex={0}
+                role="region"
+                aria-label="最近采集记录"
+              >
+                <Table>
+                  <TableHeader className="bg-muted/60">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="px-3.5 text-xs font-semibold text-muted-foreground">采集来源</TableHead>
+                      <TableHead className="px-3.5 text-xs font-semibold text-muted-foreground">
+                        开始时间（北京时间）
+                      </TableHead>
+                      <TableHead className="px-3.5 text-xs font-semibold text-muted-foreground">触发方式</TableHead>
+                      <TableHead className="px-3.5 text-xs font-semibold text-muted-foreground">状态</TableHead>
+                      <TableHead className="px-3.5 text-xs font-semibold text-muted-foreground">结果详情</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {runs.map((run) => (
+                      <TableRow key={run.id} className="hover:bg-secondary/35">
+                        <TableCell className="px-3.5 py-2.5 whitespace-normal">
+                          <div className="flex flex-col gap-0.5">
+                            <strong className="text-sm font-semibold text-foreground">
+                              {sourceLabel(run.source_key)}
+                            </strong>
+                            <code className="text-[11px] text-muted-foreground">{run.source_key}</code>
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5">
+                          <time className="text-xs text-foreground tabular-nums" dateTime={run.started_at}>
+                            {formatter.format(new Date(run.started_at))}
+                          </time>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5">
+                          <span className="text-xs text-muted-foreground">
+                            {triggers[run.trigger]} · 第 {run.attempt} 次
+                          </span>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5">
+                          <Badge
+                            variant="outline"
+                            className={cn("font-semibold", statusBadgeStyles[run.status])}
+                          >
+                            {statuses[run.status]}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="max-w-[340px] px-3.5 py-2.5 text-xs whitespace-normal">
+                          {run.error_message ? (
+                            <span className="font-medium text-[var(--status-danger-fg)]">{run.error_message}</span>
+                          ) : run.counts?.launch_leads ? (
+                            <span className="text-muted-foreground">
+                              新游线索 {run.counts.launch_leads.length}
+                            </span>
+                          ) : run.counts ? (
+                            <span className="text-muted-foreground tabular-nums">
+                              公告 {run.counts.announcements} · 日程 {run.counts.events} · 拒收 {run.counts.rejected}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import "./theme.css";
+import { Toaster } from "@/components/ui/sonner";
+import "./globals.css";
 
 export const metadata: Metadata = {
   title: "星历 · 国服二游日历",
@@ -7,5 +8,12 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <html lang="zh-CN"><body>{children}</body></html>;
+  return (
+    <html lang="zh-CN">
+      <body>
+        {children}
+        <Toaster position="top-right" richColors />
+      </body>
+    </html>
+  );
 }

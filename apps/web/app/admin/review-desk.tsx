@@ -1,31 +1,110 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Lock,
+  LogOut,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import CollectionMonitor from "./collection-monitor";
 import type { CollectionStatus } from "./collection-monitor";
 import ForecastManager from "./forecast-manager";
 import type { ForecastCandidate, ForecastList, NewManualPreview } from "./forecast-manager";
 
-const kinds = { launch: "开服", version: "版本", livestream: "前瞻直播", activity: "活动" };
-const states = {
-  pending: "自动处理中", withheld: "暂不发布", approved: "已通过", rejected: "已排除", outdated: "公告已更新",
+const kinds = {
+  launch: "开服",
+  version: "版本",
+  livestream: "前瞻直播",
+  banner: "卡池",
+  activity: "活动",
 };
+
+const states = {
+  pending: "自动处理中",
+  withheld: "暂不发布",
+  approved: "已通过",
+  rejected: "已排除",
+  outdated: "公告已更新",
+};
+
+const candidateBorderStyles: Record<keyof typeof states, string> = {
+  pending: "border-l-[#3b768c]",
+  withheld: "border-l-[var(--status-warn-fg)]",
+  approved: "border-l-primary",
+  rejected: "border-l-[var(--status-danger-fg)]",
+  outdated: "border-l-muted-foreground/50",
+};
+
+const candidateBadgeStyles: Record<keyof typeof states, string> = {
+  pending: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
+  withheld: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
+  approved: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
+  rejected: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
+  outdated: "border-border bg-muted text-muted-foreground",
+};
+
+const queueBadgeStyles = {
+  muted: "border-border bg-muted text-muted-foreground",
+  pending: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
+  warn: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
+  ok: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
+};
+
 type Point = { day: string; clock: string | null; quote: string };
+
 type Candidate = {
-  number: number; title: string; title_quote: string; kind: keyof typeof kinds; start: Point | null; end: Point | null;
+  number: number;
+  title: string;
+  title_quote: string;
+  kind: keyof typeof kinds;
+  start: Point | null;
+  end: Point | null;
   automation_note?: string;
   review: {
-    status: keyof typeof states; reviewer?: string; reason?: string; linked?: boolean;
+    status: keyof typeof states;
+    reviewer?: string;
+    reason?: string;
+    linked?: boolean;
     schedule?: { start: Point; end: Point | null } | null;
   };
 };
+
 type Batch = {
-  batch_id: number; title: string; game: string; source_url: string; content_kind?: string;
-  candidates: Candidate[]; body?: string; ocr_text?: string | null;
+  batch_id: number;
+  title: string;
+  game: string;
+  source_url: string;
+  content_kind?: string;
+  candidates: Candidate[];
+  body?: string;
+  ocr_text?: string | null;
 };
+
 type BatchPage = {
   batches: {
-    id: number; title: string; game: string; source: string; current: boolean; remaining: number; withheld: number;
+    id: number;
+    title: string;
+    game: string;
+    source: string;
+    current: boolean;
+    remaining: number;
+    withheld: number;
   }[];
   next_before: number | null;
 };
@@ -34,7 +113,9 @@ const SESSION_KEY = "tracker_admin_token";
 
 async function adminRequest<T>(token: string, route: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch("/backend/admin" + route, {
-    cache: "no-store", signal, ...init,
+    cache: "no-store",
+    signal,
+    ...init,
     headers: {
       Authorization: "Bearer " + token,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -53,33 +134,85 @@ function CandidateResult({ candidate }: { candidate: Candidate }) {
   const start = review.schedule?.start ?? candidate.start;
   const end = review.schedule ? review.schedule.end : candidate.end;
   const quotes = [candidate.title_quote, start?.quote, end?.quote].filter(Boolean);
+  const uniqueQuotes = [...new Set(quotes)];
   const label = (point: Point) => [point.day, point.clock].filter(Boolean).join(" ");
-  return <article className={"candidate tone-" + review.status}>
-    <div className="candidate-heading">
-      <h3>{candidate.title}</h3>
-      <span className={"review-status status-" + review.status}>{review.linked ? "已关联" : states[review.status]}</span>
-    </div>
-    <dl className="candidate-evidence">
-      <div><dt>类别</dt><dd>{kinds[candidate.kind]}</dd></div>
-      <div><dt>开始（北京时间）</dt><dd>{start ? label(start) : "未核实"}</dd></div>
-      {end && <div><dt>结束（北京时间）</dt><dd>{label(end)}</dd></div>}
-      {review.reviewer && <div><dt>处理记录</dt><dd>{review.reviewer}{review.reason ? " · " + review.reason : ""}</dd></div>}
-    </dl>
-    {(review.status === "pending" || review.status === "withheld") && candidate.automation_note &&
-      <p className="review-attention">{candidate.automation_note}</p>}
-    {quotes.length > 0 && <details className="quote-details">
-      <summary>公告引文（{[...new Set(quotes)].length}）</summary>
-      {[...new Set(quotes)].map(quote => <blockquote key={quote}>{quote}</blockquote>)}
-    </details>}
-  </article>;
+
+  return (
+    <Card className={cn("gap-3 border-l-4 py-4 shadow-none", candidateBorderStyles[review.status])}>
+      <CardContent className="space-y-3 px-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h3 className="text-sm font-bold text-foreground sm:text-base">{candidate.title}</h3>
+          <Badge variant="outline" className={cn("font-semibold", candidateBadgeStyles[review.status])}>
+            {review.linked ? "已关联" : states[review.status]}
+          </Badge>
+        </div>
+
+        <dl className="grid gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 text-xs sm:grid-cols-2">
+          <div>
+            <dt className="text-[11px] font-medium text-muted-foreground">类别</dt>
+            <dd className="mt-0.5 font-medium text-foreground">{kinds[candidate.kind] ?? candidate.kind}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-medium text-muted-foreground">开始（北京时间）</dt>
+            <dd className="mt-0.5 font-medium text-foreground tabular-nums">
+              {start ? label(start) : "未核实"}
+            </dd>
+          </div>
+          {end && (
+            <div>
+              <dt className="text-[11px] font-medium text-muted-foreground">结束（北京时间）</dt>
+              <dd className="mt-0.5 font-medium text-foreground tabular-nums">{label(end)}</dd>
+            </div>
+          )}
+          {review.reviewer && (
+            <div>
+              <dt className="text-[11px] font-medium text-muted-foreground">处理记录</dt>
+              <dd className="mt-0.5 font-medium text-foreground">
+                {review.reviewer}
+                {review.reason ? " · " + review.reason : ""}
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        {(review.status === "pending" || review.status === "withheld") && candidate.automation_note && (
+          <p className="rounded-lg border border-[#ead6b2] bg-[var(--status-warn-bg)] px-3 py-2 text-xs font-medium text-[var(--status-warn-fg)]">
+            {candidate.automation_note}
+          </p>
+        )}
+
+        {uniqueQuotes.length > 0 && (
+          <details className="rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-semibold text-muted-foreground select-none">
+              公告引文（{uniqueQuotes.length}）
+            </summary>
+            <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
+              {uniqueQuotes.map((quote) => (
+                <blockquote
+                  key={quote}
+                  className="border-l-2 border-[#b7ccb9] pl-2.5 leading-relaxed text-muted-foreground"
+                >
+                  {quote}
+                </blockquote>
+              ))}
+            </div>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 function Archive({ batch }: { batch: Batch }) {
   const [copied, setCopied] = useState(false);
   const isMedia = batch.content_kind === "official_media";
-  const images = isMedia ? (batch.body ?? "").split(/\r?\n/).map(line => line.trim()).filter(line =>
-    /^https?:\/\/\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$/i.test(line),
-  ) : [];
+  const images = isMedia
+    ? (batch.body ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^https?:\/\/\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$/i.test(line))
+    : [];
+
   if (!batch.body && !batch.ocr_text) return null;
 
   async function copyBody() {
@@ -87,30 +220,68 @@ function Archive({ batch }: { batch: Batch }) {
     try {
       await navigator.clipboard.writeText(content);
       setCopied(true);
+      toast.success("已复制归档原文");
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard unavailable.
+      toast.error("无法访问剪贴板，请手动复制");
     }
   }
 
-  return <section className="review-original" aria-label="归档正文">
-    <div className="original-head">
-      <h3>{isMedia ? "归档图片" : "归档正文"}</h3>
-      {!isMedia && <button type="button" className="mini-btn" onClick={() => void copyBody()}>
-        {copied ? "已复制" : "复制原文"}
-      </button>}
-    </div>
-    {isMedia && images.length > 0 && <div className="media-gallery">{images.map((url, index) =>
-      <a key={url} href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={batch.title + " 图片 " + (index + 1)} loading="lazy" />
-      </a>,
-    )}</div>}
-    {!isMedia && batch.body && <div className="original-lines" tabIndex={0}>{batch.body}</div>}
-    {batch.ocr_text && <>
-      <h4>本地 OCR 识别文本</h4>
-      <div className="original-lines" tabIndex={0}>{batch.ocr_text}</div>
-    </>}
-  </section>;
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-muted/30 p-4" aria-label="归档正文">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-foreground">{isMedia ? "归档图片" : "归档正文"}</h3>
+        {!isMedia && (
+          <Button type="button" variant="outline" size="xs" onClick={() => void copyBody()}>
+            {copied ? <Check className="size-3 text-[var(--status-ok-fg)]" /> : <Copy className="size-3" />}
+            {copied ? "已复制" : "复制原文"}
+          </Button>
+        )}
+      </div>
+
+      {isMedia && images.length > 0 && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {images.map((url, index) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="group overflow-hidden rounded-lg border border-border bg-card transition hover:border-primary/50"
+            >
+              <img
+                src={url}
+                alt={batch.title + " 图片 " + (index + 1)}
+                loading="lazy"
+                className="aspect-[4/3] w-full object-cover transition group-hover:scale-[1.02]"
+              />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {!isMedia && batch.body && (
+        <div
+          className="max-h-96 overflow-y-auto rounded-lg border border-border bg-card p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90"
+          tabIndex={0}
+        >
+          {batch.body}
+        </div>
+      )}
+
+      {batch.ocr_text && (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-semibold text-muted-foreground">本地 OCR 识别文本</h4>
+          <div
+            className="max-h-72 overflow-y-auto rounded-lg border border-border bg-card p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90"
+            tabIndex={0}
+          >
+            {batch.ocr_text}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function ReviewDesk() {
@@ -149,7 +320,7 @@ export default function ReviewDesk() {
     setToken(saved);
     setBusy(true);
     adminRequest<BatchPage>(saved, "/batches")
-      .then(async data => {
+      .then(async (data) => {
         setPage(data);
         if (data.batches[0]) {
           try {
@@ -159,31 +330,40 @@ export default function ReviewDesk() {
           }
         }
       })
-      .catch(() => { window.sessionStorage.removeItem(SESSION_KEY); setToken(""); })
+      .catch(() => {
+        window.sessionStorage.removeItem(SESSION_KEY);
+        setToken("");
+      })
       .finally(() => setBusy(false));
   }, []);
 
-  const refreshCollection = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const result = await adminRequest<CollectionStatus>(token, "/collection", signal);
-      if (signal?.aborted) return;
-      setCollection(result);
-      setCollectionError(false);
-    } catch {
-      if (!signal?.aborted) setCollectionError(true);
-    }
-  }, [token]);
+  const refreshCollection = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const result = await adminRequest<CollectionStatus>(token, "/collection", signal);
+        if (signal?.aborted) return;
+        setCollection(result);
+        setCollectionError(false);
+      } catch {
+        if (!signal?.aborted) setCollectionError(true);
+      }
+    },
+    [token],
+  );
 
-  const refreshForecasts = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const result = await adminRequest<ForecastList>(token, "/forecasts", signal);
-      if (signal?.aborted) return;
-      setForecasts(result);
-      setForecastsError(false);
-    } catch {
-      if (!signal?.aborted) setForecastsError(true);
-    }
-  }, [token]);
+  const refreshForecasts = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const result = await adminRequest<ForecastList>(token, "/forecasts", signal);
+        if (signal?.aborted) return;
+        setForecasts(result);
+        setForecastsError(false);
+      } catch {
+        if (!signal?.aborted) setForecastsError(true);
+      }
+    },
+    [token],
+  );
 
   useEffect(() => {
     if (!authenticated) return;
@@ -194,7 +374,10 @@ export default function ReviewDesk() {
       void refreshCollection(controller.signal);
       void refreshForecasts(controller.signal);
     }, 30000);
-    return () => { controller.abort(); window.clearInterval(interval); };
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
   }, [authenticated, refreshCollection, refreshForecasts]);
 
   async function decideForecast(
@@ -237,9 +420,13 @@ export default function ReviewDesk() {
   async function load(task: () => Promise<void>) {
     setBusy(true);
     setError("");
-    try { await task(); }
-    catch (issue) { setError(issue instanceof Error ? issue.message : "读取失败。"); }
-    finally { setBusy(false); }
+    try {
+      await task();
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "读取失败。");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function browse(onlyWithheld: boolean, nextCursors: (number | null)[] = [null]) {
@@ -268,18 +455,19 @@ export default function ReviewDesk() {
   }
 
   const normalized = query.normalize("NFKC").trim().toLowerCase();
-  const pageGames = [...new Set((page?.batches ?? []).map(item => item.game))].sort();
-  const queue = (page?.batches ?? []).filter(item =>
-    (!gameFilter || item.game === gameFilter)
-    && (item.title + " " + item.game + " " + item.source).normalize("NFKC").toLowerCase().includes(normalized),
+  const pageGames = [...new Set((page?.batches ?? []).map((item) => item.game))].sort();
+  const queue = (page?.batches ?? []).filter(
+    (item) =>
+      (!gameFilter || item.game === gameFilter) &&
+      (item.title + " " + item.game + " " + item.source).normalize("NFKC").toLowerCase().includes(normalized),
   );
-  const currentIndex = batch ? queue.findIndex(item => item.id === batch.batch_id) : -1;
+  const currentIndex = batch ? queue.findIndex((item) => item.id === batch.batch_id) : -1;
 
   useEffect(() => {
     if (!authenticated || view !== "review" || queue.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
       if (event.key === "ArrowDown" || event.key === "j") {
         event.preventDefault();
         const nextIdx = currentIndex < 0 ? 0 : Math.min(queue.length - 1, currentIndex + 1);
@@ -298,191 +486,501 @@ export default function ReviewDesk() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authenticated, view, queue, currentIndex, batch, token, openBatch]);
 
-  const withheldInPage = (page?.batches ?? []).filter(item => item.withheld > 0).length;
-  const succeededRuns = (collection?.runs ?? []).filter(run => run.status === "succeeded").length;
+  const withheldInPage = (page?.batches ?? []).filter((item) => item.withheld > 0).length;
+  const succeededRuns = (collection?.runs ?? []).filter((run) => run.status === "succeeded").length;
 
-  return <>
-    {!page ? <div className="admin-auth-stage">
-      <form className="review-login-card" onSubmit={event => { event.preventDefault(); browse(false); }}>
-        <div className="login-card-head">
-          <span className="login-emblem" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-          </span>
-          <div>
-            <h1>登录后台</h1>
-            <p>管理公告自动审核、采集运行状态与社区预测候选。</p>
-          </div>
-        </div>
-        {error && <p className="login-error" role="alert">{error}</p>}
-        <label className="login-field">
-          <span>访问密钥</span>
-          <div className="login-input-wrap">
-            <input
-              required
-              type={showToken ? "text" : "password"}
-              autoComplete="current-password"
-              placeholder="输入管理员访问密钥"
-              value={token}
-              onChange={event => setToken(event.target.value)}
-            />
-            <button
-              type="button"
-              className="login-toggle"
-              aria-label={showToken ? "隐藏密钥" : "显示密钥"}
-              onClick={() => setShowToken(value => !value)}
+  if (!page) {
+    return (
+      <div className="flex min-h-[calc(100vh-140px)] items-center justify-center py-8">
+        <Card className="w-full max-w-md shadow-sm">
+          <CardHeader className="flex flex-row items-start gap-3.5 pb-2">
+            <span
+              className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#cde0cd] bg-secondary text-primary"
+              aria-hidden="true"
             >
-              {showToken ? "隐藏" : "显示"}
-            </button>
-          </div>
-        </label>
-        <button className="login-submit" type="submit" disabled={busy || !token.trim()}>
-          {busy ? "正在验证…" : "进入后台"}
-        </button>
-        <p className="login-footnote">密钥仅暂存于当前标签页会话中，关闭页面后自动清除。</p>
-      </form>
-    </div> : <div className="admin-workspace">
-      {error && <p className="review-message error" role="alert">{error}</p>}
+              <Lock className="size-5" />
+            </span>
+            <div className="space-y-1">
+              <CardTitle className="text-xl font-bold">登录后台</CardTitle>
+              <CardDescription>管理公告自动审核、采集运行状态与社区预测候选。</CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                browse(false);
+              }}
+            >
+              {error && (
+                <p
+                  className="rounded-lg border border-[#ecc7bf] bg-[var(--status-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--status-danger-fg)]"
+                  role="alert"
+                >
+                  {error}
+                </p>
+              )}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-foreground">访问密钥</span>
+                <div className="relative">
+                  <Input
+                    required
+                    type={showToken ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="输入管理员访问密钥"
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    className="bg-background pr-14"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={showToken ? "隐藏密钥" : "显示密钥"}
+                    onClick={() => setShowToken((value) => !value)}
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {showToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    {showToken ? "隐藏" : "显示"}
+                  </Button>
+                </div>
+              </label>
+              <Button className="w-full" type="submit" disabled={busy || !token.trim()}>
+                {busy ? "正在验证…" : "进入后台"}
+              </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                密钥仅暂存于当前标签页会话中，关闭页面后自动清除。
+              </p>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
-      <section className="admin-kpi-grid" aria-label="后台概览">
-        <button type="button" className="kpi-card" onClick={() => { setView("review"); if (!withheld) browse(true); }}>
-          <span className="kpi-label">本页暂不发布</span>
-          <strong className={"kpi-value" + (withheldInPage ? " is-warn" : "")}>{withheldInPage}</strong>
-          <span className="kpi-sub">本页共 {page.batches.length} 条公告</span>
+  return (
+    <div className="space-y-4">
+      {error && (
+        <p
+          className="rounded-lg border border-[#ecc7bf] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-sm font-medium text-[var(--status-danger-fg)]"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="后台概览">
+        <button
+          type="button"
+          onClick={() => {
+            setView("review");
+            if (!withheld) browse(true);
+          }}
+          className="flex flex-col gap-1 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm"
+        >
+          <span className="text-xs font-medium text-muted-foreground">本页暂不发布</span>
+          <strong
+            className={cn(
+              "text-2xl font-extrabold tracking-tight tabular-nums",
+              withheldInPage ? "text-[var(--status-warn-fg)]" : "text-foreground",
+            )}
+          >
+            {withheldInPage}
+          </strong>
+          <span className="text-xs text-muted-foreground">本页共 {page.batches.length} 条公告</span>
         </button>
-        <button type="button" className="kpi-card" onClick={() => setView("forecasts")}>
-          <span className="kpi-label">预测待核名</span>
-          <strong className={"kpi-value" + ((forecasts?.pending_count ?? 0) > 0 ? " is-warn" : " is-ok")}>
+
+        <button
+          type="button"
+          onClick={() => setView("forecasts")}
+          className="flex flex-col gap-1 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm"
+        >
+          <span className="text-xs font-medium text-muted-foreground">预测待核名</span>
+          <strong
+            className={cn(
+              "text-2xl font-extrabold tracking-tight tabular-nums",
+              (forecasts?.pending_count ?? 0) > 0
+                ? "text-[var(--status-warn-fg)]"
+                : "text-[var(--status-ok-fg)]",
+            )}
+          >
             {forecasts ? forecasts.pending_count : "—"}
           </strong>
-          <span className="kpi-sub">共 {forecasts ? forecasts.items.length : "—"} 条社区候选</span>
+          <span className="text-xs text-muted-foreground">
+            共 {forecasts ? forecasts.items.length : "—"} 条社区候选
+          </span>
         </button>
-        <button type="button" className="kpi-card" onClick={() => setView("collection")}>
-          <span className="kpi-label">采集未恢复告警</span>
-          <strong className={"kpi-value" + ((collection?.alerts.length ?? 0) > 0 ? " is-danger" : " is-ok")}>
+
+        <button
+          type="button"
+          onClick={() => setView("collection")}
+          className="flex flex-col gap-1 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm"
+        >
+          <span className="text-xs font-medium text-muted-foreground">采集未恢复告警</span>
+          <strong
+            className={cn(
+              "text-2xl font-extrabold tracking-tight tabular-nums",
+              (collection?.alerts.length ?? 0) > 0
+                ? "text-[var(--status-danger-fg)]"
+                : "text-[var(--status-ok-fg)]",
+            )}
+          >
             {collection ? collection.alerts.length : "—"}
           </strong>
-          <span className="kpi-sub">{collection?.alerts.length ? "点击查看异常详情" : "全部采集源运行正常"}</span>
+          <span className="text-xs text-muted-foreground">
+            {collection?.alerts.length ? "点击查看异常详情" : "全部采集源运行正常"}
+          </span>
         </button>
-        <button type="button" className="kpi-card" onClick={() => setView("collection")}>
-          <span className="kpi-label">最近采集成功</span>
-          <strong className="kpi-value">{collection ? `${succeededRuns}/${collection.runs.length}` : "—"}</strong>
-          <span className="kpi-sub">每 30 秒自动同步状态</span>
+
+        <button
+          type="button"
+          onClick={() => setView("collection")}
+          className="flex flex-col gap-1 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm"
+        >
+          <span className="text-xs font-medium text-muted-foreground">最近采集成功</span>
+          <strong className="text-2xl font-extrabold tracking-tight text-foreground tabular-nums">
+            {collection ? `${succeededRuns}/${collection.runs.length}` : "—"}
+          </strong>
+          <span className="text-xs text-muted-foreground">每 30 秒自动同步状态</span>
         </button>
       </section>
 
-      <nav className="admin-views" aria-label="管理后台">
-        <div className="admin-tabs">
-          <button type="button" className="tab-btn" aria-pressed={view === "review"}
-            onClick={() => setView("review")}>
-            审核记录
-          </button>
-          <button type="button" className="tab-btn" aria-pressed={view === "forecasts"}
-            onClick={() => setView("forecasts")}>
-            预测候选
-            {(forecasts?.pending_count ?? 0) > 0 && <span className="tab-badge warn">{forecasts?.pending_count}</span>}
-          </button>
-          <button type="button" className="tab-btn" aria-pressed={view === "collection"}
-            onClick={() => setView("collection")}>
-            采集运行
-            {(collection?.alerts.length ?? 0) > 0 && <span className="tab-badge danger">{collection?.alerts.length}</span>}
-          </button>
-        </div>
-        <div className="admin-bar-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={refreshAll}>刷新全部</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => {
-            window.sessionStorage.removeItem(SESSION_KEY);
-            setPage(null); setBatch(null); setToken(""); setError(""); setQuery(""); setGameFilter("");
-            setCursors([null]); setCollection(null); setCollectionError(false);
-            setForecasts(null); setForecastsError(false); setView("review");
-          }}>退出登录</button>
-        </div>
-      </nav>
-
-      {view === "collection" ? <CollectionMonitor status={collection} error={collectionError}
-        refresh={() => void refreshCollection()} /> :
-        view === "forecasts" ? <ForecastManager data={forecasts} error={forecastsError} busy={busy}
-          refresh={() => void refreshForecasts()} onDecide={decideForecast}
-          onCreateManual={createManualPreview} onDeleteManual={deleteManualPreview} /> :
-        <div className="review-layout" aria-busy={busy}>
-          <aside className="review-queue" aria-label="审核批次">
-            <div className="queue-head">
-              <h2>公告队列</h2>
-              <span className="queue-hint">↑↓ 快捷切换</span>
-            </div>
-            <div className="pill-group queue-filter-row">
-              <button type="button" className="pill-btn" aria-pressed={!withheld} disabled={busy}
-                onClick={() => browse(false)}>全部</button>
-              <button type="button" className="pill-btn" aria-pressed={withheld} disabled={busy}
-                onClick={() => browse(true)}>仅暂不发布</button>
-            </div>
-            <input
-              type="search"
-              className="queue-search-input"
-              value={query}
-              placeholder="筛选公告标题、游戏或来源…"
-              onChange={event => setQuery(event.target.value)}
-            />
-            {pageGames.length > 1 && <div className="queue-games" aria-label="按游戏筛选">
-              <button type="button" className="game-chip-btn" aria-pressed={!gameFilter}
-                onClick={() => setGameFilter("")}>全部游戏</button>
-              {pageGames.map(game => <button key={game} type="button" className="game-chip-btn"
-                aria-pressed={gameFilter === game}
-                onClick={() => setGameFilter(prev => prev === game ? "" : game)}>{game}</button>)}
-            </div>}
-            {queue.length === 0 && <p className="review-empty">{normalized || gameFilter ? "本页没有匹配的公告。" : "暂无公告记录。"}</p>}
-            <ul className="queue-list">{queue.map(item => {
-              const badgeTone = !item.current ? "muted" : item.remaining ? "pending" : item.withheld ? "warn" : "ok";
-              const badgeText = !item.current ? "已更新" : item.remaining ? `${item.remaining} 处理中`
-                : item.withheld ? `${item.withheld} 暂不发布` : "已处理";
-              return <li key={item.id}><button type="button" className="queue-item"
-                aria-pressed={batch?.batch_id === item.id} disabled={busy}
-                onClick={() => void openBatch(token, item.id)}>
-                <strong>{item.title}</strong>
-                <span className="queue-meta">
-                  <span>{item.game}</span>
-                  <span className={"queue-badge tone-" + badgeTone}>{badgeText}</span>
+      <Tabs
+        value={view}
+        onValueChange={(next) => setView(next as "review" | "collection" | "forecasts")}
+        className="gap-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList className="h-10 rounded-xl border border-border bg-card p-1 shadow-xs" aria-label="管理后台">
+            <TabsTrigger
+              value="review"
+              className="rounded-lg px-3.5 text-xs font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground sm:text-sm"
+            >
+              审核记录
+            </TabsTrigger>
+            <TabsTrigger
+              value="forecasts"
+              className="rounded-lg px-3.5 text-xs font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground sm:text-sm"
+            >
+              预测候选
+              {(forecasts?.pending_count ?? 0) > 0 && (
+                <span className="ml-1 rounded-full bg-[var(--status-warn-bg)] px-1.5 py-0 text-[11px] font-bold text-[var(--status-warn-fg)] tabular-nums">
+                  {forecasts?.pending_count}
                 </span>
-              </button></li>;
-            })}</ul>
-            {(cursors.length > 1 || page.next_before) && <div className="review-pages">
-              <button type="button" className="secondary" disabled={busy || cursors.length < 2}
-                onClick={() => browse(withheld, cursors.slice(0, -1))}>上一页</button>
-              <span>第 {cursors.length} 页</span>
-              <button type="button" className="secondary" disabled={busy || !page.next_before}
-                onClick={() => browse(withheld, [...cursors, page.next_before])}>下一页</button>
-            </div>}
-          </aside>
+              )}
+            </TabsTrigger>
+            <TabsTrigger
+              value="collection"
+              className="rounded-lg px-3.5 text-xs font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground sm:text-sm"
+            >
+              采集运行
+              {(collection?.alerts.length ?? 0) > 0 && (
+                <span className="ml-1 rounded-full bg-[var(--status-danger-bg)] px-1.5 py-0 text-[11px] font-bold text-[var(--status-danger-fg)] tabular-nums">
+                  {collection?.alerts.length}
+                </span>
+              )}
+            </TabsTrigger>
+          </TabsList>
 
-          <section className="review-sheet" aria-label="审核详情">
-            {!batch ? <div className="review-empty review-empty-sheet"><h2>选择一条公告</h2><p>在左侧队列选择公告查看自动审核结果、提取日程与原文证据。</p></div> : <>
-              <div className="review-sheet-heading">
-                <div className="sheet-title-block">
-                  <span className="game-pill">{batch.game}</span>
-                  <h2>{batch.title}</h2>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={refreshAll}>
+              <RefreshCw className="size-3.5" />
+              刷新全部
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                window.sessionStorage.removeItem(SESSION_KEY);
+                setPage(null);
+                setBatch(null);
+                setToken("");
+                setError("");
+                setQuery("");
+                setGameFilter("");
+                setCursors([null]);
+                setCollection(null);
+                setCollectionError(false);
+                setForecasts(null);
+                setForecastsError(false);
+                setView("review");
+              }}
+            >
+              <LogOut className="size-3.5" />
+              退出登录
+            </Button>
+          </div>
+        </div>
+
+        <TabsContent value="collection">
+          <CollectionMonitor status={collection} error={collectionError} refresh={() => void refreshCollection()} />
+        </TabsContent>
+
+        <TabsContent value="forecasts">
+          <ForecastManager
+            data={forecasts}
+            error={forecastsError}
+            busy={busy}
+            refresh={() => void refreshForecasts()}
+            onDecide={decideForecast}
+            onCreateManual={createManualPreview}
+            onDeleteManual={deleteManualPreview}
+          />
+        </TabsContent>
+
+        <TabsContent value="review">
+          <div
+            className="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[370px_minmax(0,1fr)]"
+            aria-busy={busy}
+          >
+            <Card className="gap-3 py-4 shadow-xs lg:sticky lg:top-[74px]" aria-label="审核批次">
+              <CardHeader className="flex flex-row items-center justify-between px-4 pb-0">
+                <CardTitle className="text-base font-bold">公告队列</CardTitle>
+                <span className="text-[11px] font-medium text-muted-foreground">↑↓ 快捷切换</span>
+              </CardHeader>
+
+              <CardContent className="space-y-3 px-4">
+                <div className="inline-flex w-full rounded-lg border border-border bg-muted/60 p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={!withheld}
+                    disabled={busy}
+                    onClick={() => browse(false)}
+                    className={cn(
+                      "flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition",
+                      !withheld
+                        ? "bg-card text-primary shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    全部
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={withheld}
+                    disabled={busy}
+                    onClick={() => browse(true)}
+                    className={cn(
+                      "flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition",
+                      withheld
+                        ? "bg-card text-primary shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    仅暂不发布
+                  </button>
                 </div>
-                <div className="sheet-actions">
-                  {queue.length > 1 && currentIndex >= 0 && <div className="sheet-stepper">
-                    <button type="button" className="secondary mini-btn" disabled={busy || currentIndex <= 0}
-                      onClick={() => void openBatch(token, queue[currentIndex - 1].id)}>上一条</button>
-                    <span>{currentIndex + 1}/{queue.length}</span>
-                    <button type="button" className="secondary mini-btn" disabled={busy || currentIndex >= queue.length - 1}
-                      onClick={() => void openBatch(token, queue[currentIndex + 1].id)}>下一条</button>
-                  </div>}
-                  <a className="sheet-source-link" href={batch.source_url} target="_blank" rel="noreferrer">打开官方公告 ↗</a>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    value={query}
+                    placeholder="筛选公告标题、游戏或来源…"
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="h-8 bg-background pl-8 text-xs sm:text-sm"
+                  />
                 </div>
-              </div>
-              <div className="review-inspector">
-                <div>{batch.candidates.map(candidate => <CandidateResult key={candidate.number} candidate={candidate} />)}
-                  {!batch.candidates.length && <p className="review-empty">此公告没有提取出候选日程。</p>}
-                </div>
-                <Archive batch={batch} />
-              </div>
-            </>}
-          </section>
-        </div>}
-    </div>}
-  </>;
+
+                {pageGames.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5" aria-label="按游戏筛选">
+                    <button
+                      type="button"
+                      aria-pressed={!gameFilter}
+                      onClick={() => setGameFilter("")}
+                      className={cn(
+                        "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition",
+                        !gameFilter
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                      )}
+                    >
+                      全部游戏
+                    </button>
+                    {pageGames.map((game) => {
+                      const active = gameFilter === game;
+                      return (
+                        <button
+                          key={game}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setGameFilter((prev) => (prev === game ? "" : game))}
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                          )}
+                        >
+                          {game}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {queue.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                    {normalized || gameFilter ? "本页没有匹配的公告。" : "暂无公告记录。"}
+                  </p>
+                ) : (
+                  <ul className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-310px)]">
+                    {queue.map((item) => {
+                      const badgeTone: keyof typeof queueBadgeStyles = !item.current
+                        ? "muted"
+                        : item.remaining
+                          ? "pending"
+                          : item.withheld
+                            ? "warn"
+                            : "ok";
+                      const badgeText = !item.current
+                        ? "已更新"
+                        : item.remaining
+                          ? `${item.remaining} 处理中`
+                          : item.withheld
+                            ? `${item.withheld} 暂不发布`
+                            : "已处理";
+                      const selected = batch?.batch_id === item.id;
+
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={busy}
+                            onClick={() => void openBatch(token, item.id)}
+                            className={cn(
+                              "flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition",
+                              selected
+                                ? "border-primary/50 bg-secondary/75 shadow-xs"
+                                : "border-border/80 bg-background/70 hover:border-primary/30 hover:bg-secondary/40",
+                            )}
+                          >
+                            <strong className="line-clamp-2 text-xs leading-snug font-semibold text-foreground sm:text-[13px]">
+                              {item.title}
+                            </strong>
+                            <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                              <span>{item.game}</span>
+                              <Badge
+                                variant="outline"
+                                className={cn("px-1.5 py-0 text-[10px] font-semibold", queueBadgeStyles[badgeTone])}
+                              >
+                                {badgeText}
+                              </Badge>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {(cursors.length > 1 || page.next_before) && (
+                  <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={busy || cursors.length < 2}
+                      onClick={() => browse(withheld, cursors.slice(0, -1))}
+                    >
+                      上一页
+                    </Button>
+                    <span className="font-medium text-muted-foreground tabular-nums">第 {cursors.length} 页</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={busy || !page.next_before}
+                      onClick={() => browse(withheld, [...cursors, page.next_before])}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0 gap-4 py-5 shadow-xs" aria-label="审核详情">
+              {!batch ? (
+                <CardContent className="flex min-h-[320px] flex-col items-center justify-center gap-2 px-6 text-center">
+                  <h2 className="text-base font-bold text-foreground">选择一条公告</h2>
+                  <p className="max-w-sm text-sm text-muted-foreground">
+                    在左侧队列选择公告查看自动审核结果、提取日程与原文证据。
+                  </p>
+                </CardContent>
+              ) : (
+                <CardContent className="space-y-4 px-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="space-y-1.5">
+                      <Badge variant="secondary" className="bg-secondary text-primary">
+                        {batch.game}
+                      </Badge>
+                      <h2 className="text-lg leading-snug font-bold text-foreground sm:text-xl">{batch.title}</h2>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {queue.length > 1 && currentIndex >= 0 && (
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-background p-0.5">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            disabled={busy || currentIndex <= 0}
+                            onClick={() => void openBatch(token, queue[currentIndex - 1].id)}
+                          >
+                            <ChevronLeft className="size-3.5" />
+                            上一条
+                          </Button>
+                          <span className="px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
+                            {currentIndex + 1}/{queue.length}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            disabled={busy || currentIndex >= queue.length - 1}
+                            onClick={() => void openBatch(token, queue[currentIndex + 1].id)}
+                          >
+                            下一条
+                            <ChevronRight className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
+
+                      <Button type="button" variant="outline" size="sm" asChild>
+                        <a href={batch.source_url} target="_blank" rel="noreferrer">
+                          打开官方公告
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      </Button>
+                    </div>
+                  </div>
+
+                  <Separator />
+
+                  <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] xl:items-start">
+                    <div className="space-y-3">
+                      {batch.candidates.map((candidate) => (
+                        <CandidateResult key={candidate.number} candidate={candidate} />
+                      ))}
+                      {!batch.candidates.length && (
+                        <p className="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
+                          此公告没有提取出候选日程。
+                        </p>
+                      )}
+                    </div>
+                    <Archive batch={batch} />
+                  </div>
+                </CardContent>
+              )}
+            </Card>
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
 }
