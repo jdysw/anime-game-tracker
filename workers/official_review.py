@@ -108,11 +108,12 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 extractors.append("manual-official-weibo")
             prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
                 AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
-            ).where(
+            ).join(Event, EventProposalReview.event_id == Event.id).where(
                 EventProposalBatch.extractor.in_(extractors),
                 AnnouncementRevision.announcement_id == revision.announcement_id,
                 EventProposalReview.status == "approved",
                 EventProposalReview.linked_event_revision_id.is_(None),
+                Event.active.is_(True),
             ).order_by(EventProposalReview.id.desc()).limit(1))
         for index, candidate in enumerate(candidates, 1):
             if index in reviewed_indices:
