@@ -60,6 +60,8 @@ export type SchedulePreview = {
   event_id: number | null;
   starts_on: string | null;
   starts_at: string | null;
+  ends_on?: string | null;
+  ends_at?: string | null;
 };
 
 export type TimelineItem = Schedule | SchedulePreview;
@@ -201,7 +203,7 @@ export function timelineTiming(item: Schedule, day: string) {
 
 export function timelineDay(item: TimelineItem, today: string) {
   if ("evidence" in item) return item.starts_on < today ? today : item.starts_on;
-  const day = item.announced_on || item.estimated_on;
+  const day = item.announced_on || item.estimated_on || item.starts_on;
   return day && day >= today ? day : "";
 }
 

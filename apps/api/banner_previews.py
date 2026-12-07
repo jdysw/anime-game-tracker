@@ -1,6 +1,7 @@
 import re
 import tomllib
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -77,6 +78,66 @@ OFFICIAL_SOURCES = {
 }
 
 PREVIEWS = load_catalog()
+
+PREVIEW_VERSION_RE = re.compile(r"^[vV]?\s*(\d+(?:\.\d+)+)\s*(?:版本|版)?$")
+GENERIC_BANNER_ALIAS = re.compile(
+    r"^(?:\d+(?:\.\d+)+\s*版本)?(?:上半|下半|第一期|第二期)?"
+    r"(?:角色|武器|光锥|音擎|代理人|干员|限定|常驻|活动|专属|复刻|返场|集录|自选|"
+    r"祈愿|跃迁|唤取|寻访|调频|频段|独家频段|音擎频段|卡池|征集|棋盘|研募|弧盘|弧盘研募|角色研募|"
+    r"限时剧目|限时独白|神铸赋形|武库申领|弦定观测|羁点观测|流光定影|溯回忆象|喧哗奏鸣|璀璨韵律|"
+    r"浮声沉兵|卡牌召唤|概率\s*UP|一览|汇总|\s|[·/／、与和「」【】（）()])+$"
+)
+
+
+def normalize_preview_version(raw: str) -> str:
+    clean = (raw or "").strip()
+    if match := PREVIEW_VERSION_RE.fullmatch(clean):
+        return match.group(1)
+    return clean
+
+
+def _strip_outer_quotes(segment: str) -> str:
+    value = segment.strip()
+    if len(value) >= 2 and value[0] == "「" and value[-1] == "」":
+        return value[1:-1].strip()
+    return value
+
+
+def derive_manual_preview_aliases(
+    kind: str,
+    title: str,
+    explicit_aliases: Sequence[str] | None = None,
+) -> list[str]:
+    clean_title = (title or "").strip()
+    aliases: list[str] = []
+    if clean_title:
+        aliases.append(clean_title)
+    for item in explicit_aliases or ():
+        candidate = (item or "").strip()
+        if candidate:
+            aliases.append(candidate)
+
+    if kind == "version":
+        for match in re.finditer(r"「([^」]+)」", clean_title):
+            inner = match.group(1).strip()
+            if len(inner) >= 2 and inner != "版本更新":
+                aliases.append(inner)
+    elif kind == "banner":
+        extracted: list[str] = []
+        for match in re.finditer(r"「([^」]+)」", clean_title):
+            extracted.append(match.group(1).strip())
+        for major in clean_title.split(" · "):
+            cleaned_major = _strip_outer_quotes(major)
+            extracted.append(cleaned_major)
+            for part in cleaned_major.split(" / "):
+                sub = _strip_outer_quotes(part)
+                sub = re.sub(r"[（(]返场[）)]$", "", sub).strip()
+                extracted.append(sub)
+        for item in extracted:
+            if len(item) >= 2 and not GENERIC_BANNER_ALIAS.fullmatch(item):
+                aliases.append(item)
+
+    return list(dict.fromkeys(aliases))
 
 
 def with_community_updates(snapshots, decisions=None):

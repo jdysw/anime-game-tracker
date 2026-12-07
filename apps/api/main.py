@@ -11,7 +11,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.admin import review_router
-from apps.api.banner_previews import OFFICIAL_SOURCES, SchedulePreview, schedule_previews, with_community_updates
+from apps.api.banner_previews import (
+    OFFICIAL_SOURCES,
+    SchedulePreview,
+    derive_manual_preview_aliases,
+    normalize_preview_version,
+    schedule_previews,
+    with_community_updates,
+)
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window, make_candidate_key, read_forecast_snapshot_full
 from apps.api.db import make_engine
@@ -201,17 +208,17 @@ def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "versio
         }
         catalog = with_community_updates(snapshots, decisions)
         for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
-            if item.game not in OFFICIAL_SOURCES:
+            if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:
                 continue
             earliest_day, latest_day = date_window(item.day)
-            aliases = tuple(dict.fromkeys([a.strip() for a in (item.aliases or [item.title]) if a.strip()])) or (item.title,)
+            aliases = tuple(derive_manual_preview_aliases(item.kind, item.title, item.aliases)) or (item.title,)
             catalog.append(SchedulePreview(
                 id=f"manual-{item.id}",
                 game=item.game,
-                version=item.version,
+                version=normalize_preview_version(item.version),
                 kind=item.kind,
-                phase=item.phase or "",
-                pool=(item.pool or "role") if item.kind == "banner" else "",
+                phase=(item.phase or "") if item.kind == "banner" else "",
+                pool=(item.pool if item.pool in {"role", "weapon"} else "role") if item.kind == "banner" else "",
                 title=item.title,
                 aliases=aliases,
                 earliest=earliest_day,

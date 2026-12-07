@@ -3,7 +3,7 @@
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import AgendaPanel from "./agenda-panel";
@@ -15,6 +15,14 @@ import CalendarFilters, {
   matchesSchedule,
 } from "./calendar-filters";
 import type { Filters, Kind } from "./calendar-filters";
+import {
+  POLL_INTERVAL_MS,
+  VISIBILITY_THROTTLE_MS,
+  createCalendarSyncController,
+  mergeActiveScheduleSelection,
+  reconcileTimelinePreviews,
+} from "./calendar-sync";
+import type { CalendarViewScope, SyncBatchResult } from "./calendar-sync";
 import {
   compareSchedulePriority,
   compareTimelineSameDay,
@@ -34,7 +42,19 @@ import TimelineList from "./timeline-list";
 async function getSchedules(start: string, end: string | null, signal: AbortSignal): Promise<Schedule[]> {
   const query = new URLSearchParams({ start, hide_other_activities: "false" });
   if (end) query.set("end", end);
-  const response = await fetch("/backend/events?" + query, { signal });
+  const response = await fetch("/backend/events?" + query, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+
+async function getPreviews(signal: AbortSignal): Promise<SchedulePreview[]> {
+  const response = await fetch("/backend/schedule-previews", { signal, cache: "no-store" });
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+
+async function getGames(signal: AbortSignal): Promise<string[]> {
+  const response = await fetch("/backend/games", { signal, cache: "no-store" });
   if (!response.ok) throw new Error();
   return response.json();
 }
@@ -47,12 +67,11 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const [visibleRange, setVisibleRange] = useState<{ start: string; end: string } | null>(null);
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
   const [calendarError, setCalendarError] = useState(false);
-  const [calendarAttempt, setCalendarAttempt] = useState(0);
   const [view, setView] = useState<"month" | "list">("list");
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
-  const [listAttempt, setListAttempt] = useState(0);
+  const [listSyncHealthy, setListSyncHealthy] = useState(true);
   const [games, setGames] = useState<string[]>([]);
   const [schedulePreviews, setSchedulePreviews] = useState<SchedulePreview[]>([]);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
@@ -61,73 +80,86 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const [relationsError, setRelationsError] = useState(false);
   const [agenda, setAgenda] = useState<Schedule[] | null>(null);
   const [agendaError, setAgendaError] = useState(false);
-  const [agendaAttempt, setAgendaAttempt] = useState(0);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
-
-  useEffect(() => {
-    const request = new AbortController();
-    fetch("/backend/games", { signal: request.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error();
-        return response.json() as Promise<string[]>;
-      })
-      .then((catalog) => {
-        if (!request.signal.aborted) setGames([...new Set(catalog)].sort());
-      })
-      .catch(() => {
-        /* Keep empty if the directory is unavailable. */
-      });
-    return () => request.abort();
-  }, []);
-
-  useEffect(() => {
-    let request: AbortController | undefined;
-    let confirmed: string | undefined;
-    const refresh = async () => {
-      request?.abort();
-      const current = new AbortController();
-      request = current;
-      try {
-        const response = await fetch("/backend/schedule-previews", {
-          signal: current.signal,
-          cache: "no-store",
-        });
-        if (!response.ok) return;
-        const items: SchedulePreview[] = await response.json();
-        if (current.signal.aborted) return;
-        const next = items
-          .filter((item) => item.status === "confirmed")
-          .map((item) => [item.id, item.event_id, item.url, item.starts_on, item.starts_at].join("|"))
-          .sort()
-          .join();
-        if (confirmed !== undefined && confirmed !== next) {
-          setAgendaAttempt((value) => value + 1);
-          setListAttempt((value) => value + 1);
-          setCalendarAttempt((value) => value + 1);
-        }
-        confirmed = next;
-        setSchedulePreviews(items);
-      } catch {
-        // Keep the previous successful view while the request is unavailable.
-      }
-    };
-    const refreshVisible = () => {
-      if (!document.hidden) void refresh();
-    };
-    void refresh();
-    const timer = window.setInterval(refreshVisible, 300_000);
-    document.addEventListener("visibilitychange", refreshVisible);
-    return () => {
-      request?.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refreshVisible);
-    };
-  }, []);
 
   const hydrated = useRef(false);
   const listFrom = initialDate;
   const listEnd = onlyNext30Days ? nextDay(initialDate, 31) : null;
+  const scope: CalendarViewScope = useMemo(
+    () =>
+      view === "list"
+        ? { view: "list", listFrom, listEnd }
+        : { view: "month", visibleRange },
+    [view, listFrom, listEnd, visibleRange],
+  );
+  const scopeRef = useRef<CalendarViewScope>(scope);
+  scopeRef.current = scope;
+
+  const agendaRef = useRef<Schedule[] | null>(null);
+  const listRowsRef = useRef<Schedule[] | null>(null);
+  const calendarRowsRef = useRef<Schedule[] | null>(null);
+  const previewsRef = useRef<SchedulePreview[]>([]);
+  const previousPreviewsRef = useRef<SchedulePreview[]>([]);
+  const skipInitialListScopeKeyRef = useRef<string | null>(null);
+  const syncControllerRef = useRef<ReturnType<typeof createCalendarSyncController> | null>(null);
+
+  const applySyncResult = useCallback((result: SyncBatchResult | null) => {
+    if (!result) return;
+
+    if (result.games?.ok) {
+      setGames([...new Set(result.games.data)].sort());
+    }
+
+    if (result.previews?.ok) {
+      previousPreviewsRef.current = previewsRef.current;
+      previewsRef.current = result.previews.data;
+      setSchedulePreviews(result.previews.data);
+    }
+
+    if (result.agenda) {
+      if (result.agenda.ok) {
+        agendaRef.current = result.agenda.data;
+        setAgenda(result.agenda.data);
+        setAgendaError(false);
+      } else if (agendaRef.current === null) {
+        setAgendaError(true);
+      }
+    }
+
+    if (result.list) {
+      if (result.list.ok) {
+        listRowsRef.current = result.list.data;
+        setListRows(result.list.data);
+        setListError(false);
+        setListSyncHealthy(true);
+      } else {
+        setListSyncHealthy(false);
+        if (listRowsRef.current === null) {
+          setListError(true);
+        }
+      }
+    }
+
+    if (result.calendar) {
+      if (result.calendar.ok) {
+        calendarRowsRef.current = result.calendar.data;
+        setCalendarRows(result.calendar.data);
+        setCalendarError(false);
+      } else if (calendarRowsRef.current === null) {
+        setCalendarError(true);
+      }
+    }
+
+    const updatedAgenda = result.agenda?.ok ? result.agenda.data : null;
+    const updatedList = result.list?.ok ? result.list.data : null;
+    const updatedCalendar = result.calendar?.ok ? result.calendar.data : null;
+    if (updatedAgenda || updatedList || updatedCalendar) {
+      setSelected((current) =>
+        mergeActiveScheduleSelection(current, updatedList, updatedCalendar, updatedAgenda),
+      );
+    }
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -185,51 +217,86 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   }, [filters, view, onlyNext30Days]);
 
   useEffect(() => {
-    const request = new AbortController();
-    getSchedules(initialDate, nextDay(initialDate, 8), request.signal)
-      .then((data) => {
-        if (!request.signal.aborted) {
-          setAgenda(data);
-          setAgendaError(false);
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setAgendaError(true);
-      });
-    return () => request.abort();
-  }, [initialDate, agendaAttempt]);
+    const controller = createCalendarSyncController({
+      fetchPreviews: getPreviews,
+      fetchSchedules: getSchedules,
+      fetchGames: getGames,
+      visibilityThrottleMs: VISIBILITY_THROTTLE_MS,
+    });
+    syncControllerRef.current = controller;
 
-  useEffect(() => {
-    if (!visibleRange || view === "list") return;
-    const request = new AbortController();
-    getSchedules(visibleRange.start, visibleRange.end, request.signal)
-      .then((data) => {
-        if (!request.signal.aborted) {
-          setCalendarRows(data);
-          setCalendarError(false);
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setCalendarError(true);
+    const currentScope = scopeRef.current;
+    if (currentScope.view === "list") {
+      skipInitialListScopeKeyRef.current = `${currentScope.listFrom}|${currentScope.listEnd ?? ""}`;
+    } else {
+      skipInitialListScopeKeyRef.current = null;
+    }
+
+    const run = async (reason: "initial" | "poll" | "visibility") => {
+      const result = await controller.sync({
+        reason,
+        initialDate,
+        scope: scopeRef.current,
       });
-    return () => request.abort();
-  }, [visibleRange, calendarAttempt, view]);
+      applySyncResult(result);
+    };
+
+    void run("initial");
+
+    const onInterval = () => {
+      if (!document.hidden) {
+        void run("poll");
+      }
+    };
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void run("visibility");
+      }
+    };
+
+    const timer = window.setInterval(onInterval, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      controller.dispose();
+      if (syncControllerRef.current === controller) {
+        syncControllerRef.current = null;
+      }
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [initialDate, applySyncResult]);
 
   useEffect(() => {
     if (view !== "list") return;
-    const request = new AbortController();
-    getSchedules(listFrom, listEnd, request.signal)
-      .then((data) => {
-        if (!request.signal.aborted) {
-          setListRows(data);
-          setListError(false);
-        }
+    const scopeKey = `${listFrom}|${listEnd ?? ""}`;
+    if (skipInitialListScopeKeyRef.current === scopeKey) {
+      skipInitialListScopeKeyRef.current = null;
+      return;
+    }
+    const controller = syncControllerRef.current;
+    if (!controller) return;
+    void controller
+      .sync({
+        reason: "scope",
+        initialDate,
+        scope: { view: "list", listFrom, listEnd },
       })
-      .catch(() => {
-        if (!request.signal.aborted) setListError(true);
-      });
-    return () => request.abort();
-  }, [view, listFrom, listEnd, listAttempt]);
+      .then((result) => applySyncResult(result));
+  }, [view, listFrom, listEnd, initialDate, applySyncResult]);
+
+  useEffect(() => {
+    if (view !== "month" || !visibleRange) return;
+    const controller = syncControllerRef.current;
+    if (!controller) return;
+    void controller
+      .sync({
+        reason: "scope",
+        initialDate,
+        scope: { view: "month", visibleRange },
+      })
+      .then((result) => applySyncResult(result));
+  }, [view, visibleRange, initialDate, applySyncResult]);
 
   async function selectEvent(item: Schedule) {
     historyRequest.current?.abort();
@@ -280,15 +347,41 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   }
 
   function showList() {
+    listRowsRef.current = null;
     setListRows(null);
     setListError(false);
     setView("list");
   }
 
+  function retryChannels(targets: Partial<Record<"previews" | "agenda" | "list" | "calendar", boolean>>) {
+    const controller = syncControllerRef.current;
+    if (!controller) return;
+    void controller
+      .sync({
+        reason: "manual",
+        initialDate,
+        scope: scopeRef.current,
+        targets,
+      })
+      .then((result) => applySyncResult(result));
+  }
+
   const hasFilters = filtersActive(filters);
-  const allGames = [...new Set([...games, ...schedulePreviews.map((item) => item.game)])].sort();
-  const visiblePreviews = schedulePreviews.filter((item) => {
-    if (item.status === "confirmed") return false;
+  const allGames = [
+    ...new Set([
+      ...games,
+      ...schedulePreviews.map((item) => item.game),
+      ...(agenda ?? []).map((item) => item.game),
+      ...(listRows ?? []).map((item) => item.game),
+      ...(calendarRows ?? []).map((item) => item.game),
+    ]),
+  ].sort();
+  const visiblePreviews = reconcileTimelinePreviews(
+    schedulePreviews,
+    listRows,
+    previousPreviewsRef.current,
+    listSyncHealthy,
+  ).filter((item) => {
     const day = timelineDay(item, listFrom);
     if (listEnd && (!day || day >= listEnd)) return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
@@ -374,7 +467,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
           setAgendaExpanded(false);
         }}
         onToggleExpanded={() => setAgendaExpanded((value) => !value)}
-        onRetry={() => setAgendaAttempt((value) => value + 1)}
+        onRetry={() => retryChannels({ agenda: true })}
         onSelectEvent={(item) => void selectEvent(item)}
       />
 
@@ -405,6 +498,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                       type="checkbox"
                       checked={onlyNext30Days}
                       onChange={(event) => {
+                        listRowsRef.current = null;
                         setListRows(null);
                         setListError(false);
                         setOnlyNext30Days(event.target.checked);
@@ -441,7 +535,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                   列表暂时无法加载。{" "}
                   <button
                     type="button"
-                    onClick={() => setListAttempt((value) => value + 1)}
+                    onClick={() => retryChannels({ list: true, previews: true })}
                     className="font-semibold text-primary underline underline-offset-2"
                   >
                     重试
@@ -466,7 +560,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                   日程暂时无法加载。{" "}
                   <button
                     type="button"
-                    onClick={() => setCalendarAttempt((value) => value + 1)}
+                    onClick={() => retryChannels({ calendar: true })}
                     className="font-semibold text-primary underline underline-offset-2"
                   >
                     重试
@@ -517,6 +611,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                   const start = startStr.slice(0, 10);
                   const end = endStr.slice(0, 10);
                   if (start !== visibleRange?.start || end !== visibleRange?.end) {
+                    calendarRowsRef.current = null;
                     setCalendarRows(null);
                     setCalendarError(false);
                     setVisibleRange({ start, end });

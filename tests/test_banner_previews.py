@@ -319,3 +319,246 @@ def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monk
         assert genshin["title"] == "7.3版本「她所眷爱的世界」"
         assert genshin["announced_on"] == "2026-12-16"
     engine.dispose()
+
+
+def test_admin_manual_banner_pool_validation(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'manual_validation.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
+    headers = {"Authorization": "Bearer " + "y" * 32}
+
+    base_banner = {
+        "game": "原神",
+        "version": "8.1",
+        "kind": "banner",
+        "phase": "上半",
+        "title": "神铸赋形 · 寒星之棘",
+        "day": "2026-12-20",
+        "official": True,
+        "source": "官方前瞻预告",
+        "url": "https://example.test/genshin-w1",
+    }
+
+    with TestClient(main.app) as client:
+        assert client.post("/admin/previews", headers=headers, json=base_banner).status_code == 422
+        assert client.post("/admin/previews", headers=headers, json={**base_banner, "pool": ""}).status_code == 422
+        assert client.post("/admin/previews", headers=headers, json={**base_banner, "pool": "unknown"}).status_code == 422
+        assert client.post("/admin/previews", headers=headers, json={
+            **base_banner, "kind": "version", "pool": "weapon", "title": "8.1 版本「新章」",
+        }).status_code == 422
+        assert client.post("/admin/previews", headers=headers, json={
+            **base_banner, "pool": "weapon", "version": "   ",
+        }).status_code == 422
+        assert client.post("/admin/previews", headers=headers, json={
+            **base_banner, "pool": "weapon", "source": "   ",
+        }).status_code == 422
+
+        role_resp = client.post("/admin/previews", headers=headers, json={
+            **base_banner,
+            "version": "8.1版本",
+            "pool": "role",
+            "title": "星尘剑客 · 破晓之刃",
+            "url": "https://example.test/genshin-role",
+        })
+        assert role_resp.status_code == 200
+        assert role_resp.json()["kind"] == "banner"
+        assert role_resp.json()["pool"] == "role"
+
+        weapon_resp = client.post("/admin/previews", headers=headers, json={
+            **base_banner,
+            "version": "v8.1",
+            "pool": "weapon",
+        })
+        assert weapon_resp.status_code == 200
+        assert weapon_resp.json()["kind"] == "banner"
+        assert weapon_resp.json()["pool"] == "weapon"
+
+        forecasts = client.get("/admin/forecasts", headers=headers).json()
+        by_id = {item["id"]: item for item in forecasts["manual_previews"]}
+        role_item = by_id[role_resp.json()["id"]]
+        weapon_item = by_id[weapon_resp.json()["id"]]
+        assert role_item["version"] == "8.1" and role_item["pool"] == "role"
+        assert "星尘剑客" in role_item["aliases"] and "破晓之刃" in role_item["aliases"]
+        assert weapon_item["version"] == "8.1" and weapon_item["pool"] == "weapon"
+        assert "寒星之棘" in weapon_item["aliases"]
+        assert "神铸赋形" not in weapon_item["aliases"]
+    engine.dispose()
+
+
+def test_manual_weapon_and_role_banner_previews_replace_independently_by_pool(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'manual_pool_replace.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
+    headers = {"Authorization": "Bearer " + "y" * 32}
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="genshin-cn", game="原神", name="原神官网", url="https://example.test", region="CN"))
+        db.add(Source(key="zzz-cn", game="绝区零", name="绝区零官网", url="https://example.test", region="CN"))
+
+    with TestClient(main.app) as client:
+        role_id = client.post("/admin/previews", headers=headers, json={
+            "game": "原神",
+            "version": "8.1版本",
+            "kind": "banner",
+            "phase": "上半",
+            "pool": "role",
+            "title": "星尘剑客 · 破晓之刃",
+            "day": "2026-12-20",
+            "official": True,
+            "source": "官方前瞻",
+            "url": "https://example.test/manual-role",
+        }).json()["id"]
+        w1_id = client.post("/admin/previews", headers=headers, json={
+            "game": "原神",
+            "version": "8.1",
+            "kind": "banner",
+            "phase": "上半",
+            "pool": "weapon",
+            "title": "神铸赋形 · 寒星之棘",
+            "day": "2026-12-20",
+            "official": True,
+            "source": "官方前瞻",
+            "url": "https://example.test/manual-w1",
+        }).json()["id"]
+        w2_id = client.post("/admin/previews", headers=headers, json={
+            "game": "原神",
+            "version": "8.1",
+            "kind": "banner",
+            "phase": "上半",
+            "pool": "weapon",
+            "title": "神铸赋形 · 护摩之杖",
+            "day": "2026-12-20",
+            "official": True,
+            "source": "官方前瞻",
+            "url": "https://example.test/manual-w2",
+        }).json()["id"]
+        zzz_role_id = client.post("/admin/previews", headers=headers, json={
+            "game": "绝区零",
+            "version": "3.5",
+            "kind": "banner",
+            "phase": "上半",
+            "pool": "role",
+            "title": "「星夜序曲」独家频段 · 星见雅",
+            "day": "2026-12-22",
+            "official": True,
+            "source": "官方前瞻",
+            "url": "https://example.test/zzz-role",
+        }).json()["id"]
+        zzz_weapon_id = client.post("/admin/previews", headers=headers, json={
+            "game": "绝区零",
+            "version": "3.5",
+            "kind": "banner",
+            "phase": "上半",
+            "pool": "weapon",
+            "title": "「喧哗奏鸣」音擎频段 · 终末之弦",
+            "day": "2026-12-22",
+            "official": True,
+            "source": "官方前瞻",
+            "url": "https://example.test/zzz-weapon",
+        }).json()["id"]
+
+        initial = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-06"}).json()}
+        assert initial[f"manual-{role_id}"]["pool"] == "role"
+        assert initial[f"manual-{w1_id}"]["pool"] == "weapon"
+        assert initial[f"manual-{w2_id}"]["pool"] == "weapon"
+        assert initial[f"manual-{zzz_weapon_id}"]["pool"] == "weapon"
+
+        # 1) Undated official weapon announcement only replaces the matching weapon banner preview
+        with Session(engine) as db, db.begin():
+            db.add(Announcement(
+                id=10, source_key="genshin-cn", external_id="w1-notice",
+                observed_at="2026-12-06", official_url="https://example.test/official/genshin-w1",
+            ))
+            db.flush()
+            db.add(AnnouncementRevision(
+                id=10, announcement_id=10, digest="w1-notice",
+                title="8.1版本「神铸赋形」武器活动祈愿：寒星之棘",
+                body="2026-12-06\n8.1版本武器活动祈愿即将开启",
+                url="https://example.test/archive/10", observed_at="2026-12-06",
+                content_kind="official_article",
+            ))
+
+        after_notice = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-06"}).json()}
+        assert after_notice[f"manual-{w1_id}"]["url"] == "https://example.test/official/genshin-w1"
+        assert after_notice[f"manual-{w2_id}"]["url"] == "https://example.test/manual-w2"
+        assert after_notice[f"manual-{role_id}"]["url"] == "https://example.test/manual-role"
+
+        # 2) Dated official role event confirms only the role preview, not weapon previews
+        with Session(engine) as db, db.begin():
+            db.add(Announcement(
+                id=11, source_key="genshin-cn", external_id="role-ev",
+                observed_at="2026-12-06", official_url="https://example.test/official/genshin-role",
+            ))
+            db.flush()
+            db.add(AnnouncementRevision(
+                id=11, announcement_id=11, digest="role-ev",
+                title="8.1版本「破晓之刃」角色活动祈愿",
+                body="", url="https://example.test/archive/11", observed_at="2026-12-06",
+            ))
+            db.flush()
+            db.add(Event(
+                id=11, announcement_id=11, evidence_id=11, event_key="role-ev",
+                title="8.1版本「破晓之刃」角色活动祈愿", kind="activity",
+                starts_on=date(2026, 12, 20), active=True,
+            ))
+
+        after_role = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-06"}).json()}
+        assert after_role[f"manual-{role_id}"]["status"] == "confirmed"
+        assert after_role[f"manual-{role_id}"]["event_id"] == 11
+        assert after_role[f"manual-{w1_id}"]["status"] == "official_preview"
+        assert after_role[f"manual-{w2_id}"]["status"] == "official_preview"
+
+        # 3) Dated official weapon event replaces only the matching weapon preview (no false match via 神铸赋形)
+        with Session(engine) as db, db.begin():
+            db.add(Announcement(
+                id=12, source_key="genshin-cn", external_id="w1-ev",
+                observed_at="2026-12-06", official_url="https://example.test/official/genshin-w1-confirmed",
+            ))
+            db.flush()
+            db.add(AnnouncementRevision(
+                id=12, announcement_id=12, digest="w1-ev",
+                title="8.1版本「神铸赋形」武器活动祈愿 · 寒星之棘",
+                body="", url="https://example.test/archive/12", observed_at="2026-12-06",
+            ))
+            db.flush()
+            db.add(Event(
+                id=12, announcement_id=12, evidence_id=12, event_key="w1-ev",
+                title="8.1版本「神铸赋形」武器活动祈愿 · 寒星之棘", kind="activity",
+                starts_on=date(2026, 12, 20), active=True,
+            ))
+
+            # 4) Standalone ZZZ W-Engine banner replaces ZZZ weapon preview, not ZZZ role preview
+            db.add(Announcement(
+                id=13, source_key="zzz-cn", external_id="zzz-w-ev",
+                observed_at="2026-12-06", official_url="https://example.test/official/zzz-weapon",
+            ))
+            db.flush()
+            db.add(AnnouncementRevision(
+                id=13, announcement_id=13, digest="zzz-w-ev",
+                title="3.5版本「喧哗奏鸣」音擎频段 · 终末之弦",
+                body="", url="https://example.test/archive/13", observed_at="2026-12-06",
+            ))
+            db.flush()
+            db.add(Event(
+                id=13, announcement_id=13, evidence_id=13, event_key="zzz-w-ev",
+                title="3.5版本「喧哗奏鸣」音擎频段 · 终末之弦", kind="activity",
+                starts_on=date(2026, 12, 22), active=True,
+            ))
+
+        final = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-06"}).json()}
+        assert (final[f"manual-{w1_id}"]["status"], final[f"manual-{w1_id}"]["event_id"], final[f"manual-{w1_id}"]["url"]) == (
+            "confirmed", 12, "https://example.test/official/genshin-w1-confirmed",
+        )
+        assert final[f"manual-{w2_id}"]["status"] == "official_preview"
+        assert final[f"manual-{w2_id}"]["event_id"] is None
+        assert (final[f"manual-{zzz_weapon_id}"]["status"], final[f"manual-{zzz_weapon_id}"]["event_id"]) == (
+            "confirmed", 13,
+        )
+        assert final[f"manual-{zzz_role_id}"]["status"] == "official_preview"
+        assert final[f"manual-{zzz_role_id}"]["event_id"] is None
+    engine.dispose()
+
