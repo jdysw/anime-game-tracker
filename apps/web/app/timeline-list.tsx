@@ -7,6 +7,7 @@ import { gameBadge, labels } from "./calendar-filters";
 import {
   KIND_BADGE_STYLES,
   TimelineIcon,
+  bannerVersionLabel,
   monthAbbr,
   monthLabel,
   scheduleLabel,
@@ -82,6 +83,7 @@ export default function TimelineList({
                     {items.map((item, index) => {
                       const badge = gameBadge(item.game);
                       const fullWidth = shouldSpanFullWidth(items, index);
+                      const versionLabel = bannerVersionLabel(item);
 
                       if (!("evidence" in item)) {
                         const href = sourceUrl(item.url);
@@ -105,8 +107,13 @@ export default function TimelineList({
                                 <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                   <span className="font-medium text-foreground/85">
                                     {item.game} {item.version}
-                                    {item.phase && " · " + item.phase}
+                                    {item.kind !== "banner" && item.phase && " · " + item.phase}
                                   </span>
+                                  {versionLabel && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                                      {versionLabel}
+                                    </span>
+                                  )}
                                   <Badge
                                     variant="outline"
                                     className={cn(
@@ -173,12 +180,12 @@ export default function TimelineList({
                                 >
                                   {scheduleLabel(item)}
                                 </Badge>
-                                {(item.kind === "activity" || item.kind === "banner") && item.version && (
+                                {(versionLabel || (item.kind === "activity" && item.version)) && (
                                   <span
-                                    title={item.version.title}
+                                    title={item.version?.title}
                                     className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
                                   >
-                                    {item.version.number ? item.version.number + " 版本同期" : "版本同期"}
+                                    {versionLabel ?? (item.version?.number ? item.version.number + " 版本同期" : "版本同期")}
                                   </span>
                                 )}
                               </span>

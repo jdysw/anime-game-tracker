@@ -33,7 +33,7 @@ from apps.api.models import (
     ManualPreview,
     Source,
 )
-from apps.api.version_context import LOOKBACK, VersionContext
+from apps.api.version_context import LOOKBACK, PERMANENT_BANNER, VersionContext, banner_phase_from_text
 from apps.api.version_cycles import estimate_cycle_versions
 from workers.version_evidence import version_number, version_phase
 
@@ -141,8 +141,39 @@ def schedule(row, context):
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,
         "activity_type": act_type,
+        **({"banner_phase": context.for_banner_phase(row, parent)} if p_kind == "banner" else {}),
         **event_fields(event, public_kind=p_kind),
     }
+
+
+def apply_confirmed_preview_metadata(schedules, previews):
+    by_event = defaultdict(list)
+    for preview in previews:
+        if preview["event_id"] is not None:
+            by_event[preview["event_id"]].append(preview)
+    for item in schedules:
+        matches = by_event.get(item["id"])
+        if not matches:
+            continue
+        item["title"] = matches[-1]["title"]
+        if (item["kind"] == "banner" and item["banner_phase"] in (None, "同期")
+                and not PERMANENT_BANNER.search(item["title"])):
+            phases = {banner_phase_from_text(preview["phase"]) for preview in matches}
+            if len(phases) == 1:
+                item["banner_phase"] = next(iter(phases)) or item["banner_phase"]
+
+
+def schedule_context(db, start, end, query=None):
+    query = active_schedules() if query is None else query
+    rows = db.execute(query.where(
+        Event.kind.in_(("version", "activity")),
+        Event.starts_on >= start - min(LOOKBACK, start - date.min),
+        Event.starts_on <= end + min(LOOKBACK, date.max - end),
+    )).all()
+    return VersionContext(
+        (row for row in rows if row[0].kind == "version"),
+        (row for row in rows if row[0].kind == "activity"),
+    )
 
 
 @app.get("/events")
@@ -174,23 +205,13 @@ def events(start: date, end: date | None = None,
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)
-        version_query = active_schedules().where(
-            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK, Event.starts_on < end,
-        )
-        context = VersionContext(db.execute(version_query))
+        context = schedule_context(db, earliest, max(row[0].starts_on for row in rows))
         result = [
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
     if any(item["kind"] in {"banner", "version"} for item in result):
-        titles = {
-            preview["event_id"]: preview["title"]
-            for preview in _schedule_preview_rows(start)
-            if preview["event_id"] is not None
-        }
-        for item in result:
-            if item["id"] in titles:
-                item["title"] = titles[item["id"]]
+        apply_confirmed_preview_metadata(result, _schedule_preview_rows(start))
     return result
 
 
@@ -297,10 +318,7 @@ def _event_relations(db, event_id, hide_other_activities, *, row=None, context=N
         return {"version": None, "activities": [], "phases": [], "sources": []}
     query = active_schedules().where((Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES))
     if context is None:
-        context = VersionContext(db.execute(query.where(
-            Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
-            Event.starts_on <= event.starts_on + LOOKBACK,
-        )))
+        context = schedule_context(db, event.starts_on, event.starts_on, query)
     if event.kind == "activity":
         parent = context.for_activity(row)
         return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
@@ -463,16 +481,11 @@ def event_detail(event_id: int):
             return {"status": "unavailable"}
         event, source, revision, _ = row
         game = display_game_name(source, revision)
-        context = VersionContext(db.execute(active_schedules().where(
-            Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
-            Event.starts_on <= event.starts_on + LOOKBACK,
-            (Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES),
-        )))
+        query = active_schedules().where((Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES))
+        context = schedule_context(db, event.starts_on, event.starts_on, query)
         item = schedule(row, context)
         relations = _event_relations(db, event_id, False, row=row, context=context)
         changes = _event_history(db, event_id, False, row=row)
         if item["kind"] in {"banner", "version"}:
-            for preview in _read_schedule_previews(db, event.starts_on, item["kind"]):
-                if preview["event_id"] == event_id:
-                    item["title"] = preview["title"]
+            apply_confirmed_preview_metadata([item], _read_schedule_previews(db, event.starts_on, item["kind"]))
         return {"status": "available", "schedule": item, "relations": relations, "changes": changes}

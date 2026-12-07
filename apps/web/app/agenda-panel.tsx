@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { gameBadge } from "./calendar-filters";
-import { KIND_BADGE_STYLES, agendaTiming, scheduleLabel } from "./calendar-types";
+import { KIND_BADGE_STYLES, agendaTiming, bannerVersionLabel, scheduleLabel } from "./calendar-types";
 import type { Schedule } from "./calendar-types";
 
 export default function AgendaPanel({
@@ -106,6 +106,7 @@ export default function AgendaPanel({
           <ul className="grid grid-cols-1 gap-2 md:grid-cols-3">
             {(agendaExpanded ? displayed : displayed.slice(0, 3)).map((item) => {
               const badge = gameBadge(item.game);
+                const versionLabel = bannerVersionLabel(item);
               return (
                 <li key={item.id}>
                   <button
@@ -138,6 +139,11 @@ export default function AgendaPanel({
                       >
                         {scheduleLabel(item)}
                       </Badge>
+                        {versionLabel && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {versionLabel}
+                          </span>
+                        )}
                     </span>
                   </button>
                 </li>

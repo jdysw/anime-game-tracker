@@ -51,6 +51,43 @@ def test_bilibili_banner_requires_identity_besides_the_shared_window(title, publ
     engine.dispose()
 
 
+def test_archived_official_weibo_replaces_an_aggregate_roster():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    stamp = "2027-12-08"
+    title = "「鸿羽若有凌云志」轮换征集"
+    official = (
+        "2026-11-22 12:00\n▶▶轮换征集更新预告◀◀\n"
+        f"{title}将于「奇异吸引子」轮换征集结束后开启\n"
+        "▶▶征集开放时间◀◀\n11/24 5:00 - 12/8 4:59\n"
+        "▶▶UP角色◀◀\n★★★★★★：程和光（星）\n★★★★★：金蜜儿（星）、和平乌鲁（岩）"
+    )
+    with Session(engine) as db, db.begin():
+        for key, game, headline, body in (
+            ("gacha-core-cn", "聚合卡池", f"{title} · 程和光 / 婴儿蓝 / 金蜜儿",
+             "游戏：重返未来：1999\n卡池时间：2026-11-24 05:00 ~ 2026-12-08 04:59"),
+            ("re1999-cn-weibo", "重返未来：1999", "▶▶轮换征集更新预告◀◀", official),
+        ):
+            db.add(Source(key=key, name=key, game=game, url="https://example.test", region="CN"))
+            announcement = Announcement(source_key=key, external_id="1", observed_at=stamp)
+            db.add(announcement)
+            db.flush()
+            db.add(AnnouncementRevision(announcement_id=announcement.id, title=headline, body=body,
+                                        digest=key, observed_at=stamp, url="https://example.test/" + key,
+                                        content_kind="official_article"))
+    assert run_gacha_core_review(engine)["published"] == 1
+    with Session(engine) as db:
+        event_id = db.scalar(select(Event.id))
+        revision_id = db.scalar(select(AnnouncementRevision.id).where(AnnouncementRevision.body == official))
+    assert run_cn_game_review(engine, "re1999_weibo", revision_id=revision_id)["published"] == 1
+    with Session(engine) as db:
+        event, = db.scalars(select(Event)).all()
+        assert event.id == event_id
+        assert event.evidence_id == revision_id
+        assert event.title == f"{title} · 程和光 / 金蜜儿 / 和平乌鲁"
+    engine.dispose()
+
+
 @pytest.mark.parametrize("order", [
     ("aggregate", "preview", "site", "weibo", "adjustment"),
     ("adjustment", "weibo", "site", "preview", "aggregate"),

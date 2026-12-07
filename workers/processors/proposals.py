@@ -9,10 +9,11 @@ DATE_TOKEN = re.compile(r"(?<!\d)(?<!\d[:：])(?:(\d{4})\s*[-/年]\s*)?(\d{1,2})
 CLOCK_TOKEN = re.compile(r"(?<![\d:：])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)(?:[:：][0-5]\d)?")
 CLOCK_RANGE = re.compile(r"\s*(?:[-~～—–]|至|到)\s*")
 PUBLICATION_DATE = re.compile(r"^(?:发布日期|发布时间)\s*[：:]\s*(\d{4}-\d{2}-\d{2})(?:$|\s)", re.MULTILINE)
+ARCHIVED_PUBLICATION_DATE = re.compile(r"\A(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}(?:\n|$)")
 
 
 def announcement_reference_day(body: str, observed_at: str) -> date:
-    published = PUBLICATION_DATE.search(body)
+    published = PUBLICATION_DATE.search(body) or ARCHIVED_PUBLICATION_DATE.match(body)
     if published:
         return date.fromisoformat(published[1])
     if len(observed_at) == 10:

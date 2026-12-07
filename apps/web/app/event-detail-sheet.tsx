@@ -16,6 +16,7 @@ import { gameBadge } from "./calendar-filters";
 import {
   KIND_BADGE_STYLES,
   TimelineIcon,
+  bannerVersionLabel,
   dateRange,
   detailStatus,
   scheduleLabel,
@@ -55,6 +56,7 @@ export default function EventDetailSheet({
   const status = selected ? detailStatus(selected, initialDate) : null;
   const badge = selected ? gameBadge(selected.game) : null;
   const officialHref = selected ? sourceUrl(selected.evidence.url) : "";
+  const versionLabel = selected ? bannerVersionLabel(selected) : null;
 
   return (
     <Sheet
@@ -91,6 +93,11 @@ export default function EventDetailSheet({
                     >
                       {scheduleLabel(selected)}
                     </Badge>
+                    {versionLabel && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {versionLabel}
+                      </span>
+                    )}
                     <Badge
                       variant="outline"
                       className={cn("rounded px-1.5 py-0 text-[10px] font-semibold", statusBadgeStyles[status.tone])}

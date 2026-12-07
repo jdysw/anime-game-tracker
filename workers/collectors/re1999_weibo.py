@@ -64,12 +64,21 @@ def parse_weibo_article(url: str, page: str, certification=AUTHOR_CERTIFICATION)
     )
 
 
-async def read_official_weibo(author_url: str, certification: str, *, limit=16) -> list[CollectedAnnouncement]:
+async def read_official_weibo(author_url: str, certification: str, *, limit=16,
+                              article_url: str | None = None) -> list[CollectedAnnouncement]:
+    if article_url is not None and not (
+        article_url.startswith(SINA) and ARTICLE_PATH.fullmatch(article_url.removeprefix(SINA))
+    ):
+        raise ValueError("只接受新浪官方微博的文章链接")
     async with httpx.AsyncClient(timeout=15) as client:
-        listing = await client.get(author_url)
-        listing.raise_for_status()
+        if article_url is None:
+            listing = await client.get(author_url)
+            listing.raise_for_status()
+            urls = parse_weibo_links(listing.text, certification, limit=limit)
+        else:
+            urls = [article_url]
         items = []
-        for url in parse_weibo_links(listing.text, certification, limit=limit):
+        for url in urls:
             article = await client.get(url)
             article.raise_for_status()
             try:
@@ -81,5 +90,5 @@ async def read_official_weibo(author_url: str, certification: str, *, limit=16) 
     return items
 
 
-async def read_re1999_weibo() -> list[CollectedAnnouncement]:
-    return await read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION)
+async def read_re1999_weibo(*, article_url: str | None = None) -> list[CollectedAnnouncement]:
+    return await read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION, article_url=article_url)

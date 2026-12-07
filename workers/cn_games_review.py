@@ -383,7 +383,7 @@ def re1999_weibo_candidates(title: str, body: str, *, observed_day: date | None 
     return []
 
 
-def run_cn_game_review(engine, game_key: str):
+def run_cn_game_review(engine, game_key: str, *, revision_id=None):
     source_key, extractor, reviewer = GAME_REVIEW_CONFIG[game_key]
     extract = cn_official_candidates
     if game_key == "re1999":
@@ -401,10 +401,11 @@ def run_cn_game_review(engine, game_key: str):
             return re1999_official_candidates(title, body, versions, observed_day=observed_day)
     result = review_official_source(
         engine, source_key, extractor, reviewer, extract,
-        match_version_number=True,
+        match_version_number=True, revision_id=revision_id,
     )
     if game_key == "wuwa":
-        sections = review_official_source(engine, source_key, "wuwa-activities-v1", reviewer, wuwa_version_activities)
+        sections = review_official_source(engine, source_key, "wuwa-activities-v1", reviewer, wuwa_version_activities,
+                                          revision_id=revision_id)
         for key, value in sections.items():
             result[key] += value
     return result

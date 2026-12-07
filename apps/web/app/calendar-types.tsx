@@ -33,6 +33,7 @@ export type Schedule = {
   icon_url?: string | null;
   version?: VersionRef | null;
   version_phase?: string | null;
+  banner_phase?: "上半" | "下半" | "同期" | null;
   activity_type?: "banner" | "other" | null;
 };
 
@@ -65,6 +66,17 @@ export type SchedulePreview = {
 };
 
 export type TimelineItem = Schedule | SchedulePreview;
+
+export function bannerVersionLabel(item: TimelineItem): string | null {
+  if (item.kind !== "banner") return null;
+  if ("evidence" in item) {
+    const phase = item.banner_phase === undefined ? (item.version ? "同期" : null) : item.banner_phase;
+    return phase && "版本" + phase;
+  }
+  if (/^(?:版本)?(?:上半(?:期|场)?|第?[一1]期)$/.test(item.phase)) return "版本上半";
+  if (/^(?:版本)?(?:下半(?:期|场)?|第?[二2]期)$/.test(item.phase)) return "版本下半";
+  return item.version ? "版本同期" : null;
+}
 
 export type ScheduleChange = Omit<Schedule, "game"> & {
   related_sources: (Evidence & { id: number; source: string })[];

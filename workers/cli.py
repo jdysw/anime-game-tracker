@@ -38,7 +38,7 @@ def main():
     official.add_argument("--re1999", dest="official", action="store_const", const="re1999",
                           help="归档重返未来：1999国服官网公告")
     official.add_argument("--re1999-weibo", dest="official", action="store_const", const="re1999_weibo",
-                          help="归档重返未来：1999官方微博")
+                          help="归档重返未来：1999官方微博，可传入一条新浪文章链接")
     official.add_argument("--launch-discovery", dest="official", action="store_const", const="launch_discovery",
                           help="从好游快爆发现国服新游")
     official.add_argument("--silverpalace-launch", dest="official", action="store_const", const="silverpalace_launch",
@@ -78,7 +78,8 @@ def main():
     official = args.pop("official")
     source_fields = ("source_key", "source_name", "game", "source_url")
     if official:
-        if location or args["publish_structured"] or any(args[key] is not None for key in source_fields):
+        if ((location and official != "re1999_weibo") or args["publish_structured"]
+                or any(args[key] is not None for key in source_fields)):
             parser.error("固定来源选项不可与来源参数或样例发布选项同时使用")
         sources = {
             "arknights": ARKNIGHTS_SOURCE, "endfield": ENDFIELD_SOURCE, "genshin": GENSHIN_SOURCE,

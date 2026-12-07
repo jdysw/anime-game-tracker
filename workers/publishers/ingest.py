@@ -57,7 +57,9 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
             or collector in bili_dyn_by_collector or collector == "community_forecasts"):
         if publish_structured:
             raise ValueError("真实公告应先归档")
-        if collector in readers:
+        if collector == "re1999_weibo" and location:
+            items = asyncio.run(read_re1999_weibo(article_url=location))
+        elif collector in readers:
             items = asyncio.run(readers[collector]())
         elif collector == "community_forecasts":
             items = asyncio.run(read_community_forecasts(source_key))

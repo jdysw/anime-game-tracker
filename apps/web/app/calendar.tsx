@@ -27,6 +27,7 @@ import {
 } from "./calendar-sync";
 import type { CalendarViewScope, ScheduleDetail, SyncBatchResult } from "./calendar-sync";
 import {
+  bannerVersionLabel,
   compareSchedulePriority,
   compareTimelineSameDay,
   nextDay,
@@ -642,10 +643,13 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                 eventContent={({ event }) => {
                   const schedule = event.extendedProps.schedule as Schedule;
                   const badge = gameBadge(schedule.game);
+                  const versionLabel = bannerVersionLabel(schedule);
                   return (
                     <span className={cn("fc-event-inner", badge.tone)}>
                       <span className={cn("fc-game-tag", badge.tone)}>{badge.short}</span>
-                      <span className="fc-event-title">{event.title}</span>
+                      <span className="fc-event-title">
+                        {event.title}{versionLabel && " · " + versionLabel}
+                      </span>
                     </span>
                   );
                 }}

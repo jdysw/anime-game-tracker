@@ -8,7 +8,32 @@ from sqlalchemy.pool import StaticPool
 from apps.api import main
 from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision, Source
+from apps.api.version_context import VersionContext
 from workers.cn_games_review import cn_official_candidates, wuwa_version_activities
+
+
+def test_banner_phase_uses_timed_handoff_and_keeps_whole_version_pool_generic():
+    source = Source(key="example-cn", game="示例游戏")
+
+    def row(event_id, kind, title, start, end=None, start_clock=None, end_clock=None):
+        event = Event(id=event_id, kind=kind, title=title, starts_on=date.fromisoformat(start),
+                      ends_on=date.fromisoformat(end) if end else None, starts_at=start_clock, ends_at=end_clock)
+        return event, source, AnnouncementRevision(title=title, body=""), Announcement(id=event_id)
+
+    base = row(1, "version", "3.8版本更新", "2026-11-12")
+    upper = row(2, "activity", "角色卡池甲", "2026-11-12", "2026-11-27", "10:00", "11:59")
+    lower = row(3, "activity", "角色卡池乙", "2026-11-27", "2026-12-15", "12:00", "12:00")
+    full = row(4, "activity", "版本卡池丙", "2026-11-12", "2026-12-15", "10:00", "12:00")
+    context = VersionContext([base], [upper, lower, full])
+    assert [context.for_banner_phase(item, base) for item in (upper, lower, full)] == ["上半", "下半", "同期"]
+
+    later = row(5, "activity", "角色卡池丁", "2026-12-03", "2026-12-21")
+    assert VersionContext([base], [later]).for_banner_phase(later, base) == "下半"
+
+    rotation = row(6, "activity", "复刻轮换征集", "2026-11-25", "2026-12-09")
+    selected = row(7, "activity", "自选限时征集", "2026-11-25", "2026-12-09")
+    assert context.for_banner_phase(rotation, base) == "下半"
+    assert context.for_banner_phase(selected, base) == "同期"
 
 
 def test_mixed_version_announcement_and_explicit_phase_are_separate():
@@ -45,6 +70,10 @@ def test_version_projection_links_activities_and_keeps_duplicate_announcement_ev
             (4, "activity", "常驻内容", 12, "", None),
             (5, "version", "3.8版本下半阶段开启", 27, "", None),
             (6, "activity", "3.7版本活动：返场", 18, "", None),
+            (7, "activity", "3.8版本第一期卡池", 13, "", None),
+            (8, "activity", "3.8版本限定卡池", 27, "", None),
+            (9, "activity", "3.8版本自选卡池", 19, "", None),
+            (10, "activity", "常驻卡池", 12, "", None),
         ):
             url = f"https://example.test/{event_id}"
             db.add(Announcement(id=event_id, source_key="test", external_id=str(event_id), observed_at=stamp))
@@ -58,13 +87,17 @@ def test_version_projection_links_activities_and_keeps_duplicate_announcement_ev
     with TestClient(main.app) as client:
         show_all = {"hide_other_activities": "false"}
         rows = client.get("/events", params={"start": "2026-11-11", "end": "2026-11-30", **show_all}).json()
-        assert {row["id"] for row in rows} == {1, 3, 4, 5, 6}
+        assert {row["id"] for row in rows} == {1, 3, 4, 5, 6, 7, 8, 9, 10}
         by_id = {row["id"]: row for row in rows}
         assert by_id[3]["version"]["id"] == 1
         assert by_id[4]["version"] is None and by_id[6]["version"] is None
         assert by_id[5]["version"]["id"] == 1 and by_id[5]["version_phase"] == "下半"
+        assert {event_id: by_id[event_id]["banner_phase"] for event_id in (7, 8, 9, 10)} == {
+            7: "上半", 8: "下半", 9: "同期", 10: None,
+        }
+        assert client.get("/events/8/detail").json()["schedule"]["banner_phase"] == "下半"
         relations = client.get("/events/1/relations", params=show_all).json()
-        assert [item["id"] for item in relations["activities"]] == [3]
+        assert {item["id"] for item in relations["activities"]} == {3, 7, 8, 9}
         assert [item["id"] for item in relations["phases"]] == [5]
         assert [item["url"] for item in relations["sources"]] == ["https://example.test/2"]
         assert client.get("/events/3/relations", params=show_all).json()["version"]["id"] == 1

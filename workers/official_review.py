@@ -86,12 +86,15 @@ def _named_banner(title):
 
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
-                           guard_update=None):
+                           guard_update=None, revision_id=None):
     with Session(engine) as db:
         source = db.get(Source, source_key)
-        revisions = db.scalars(current_revisions().join(Announcement).where(
+        query = current_revisions().join(Announcement).where(
             Announcement.source_key == source_key,
-        ).order_by(AnnouncementRevision.id)).all()
+        )
+        if revision_id is not None:
+            query = query.where(AnnouncementRevision.id == revision_id)
+        revisions = db.scalars(query.order_by(AnnouncementRevision.id)).all()
         versions = list(db.scalars(select(Event).join(Announcement).where(
             Announcement.source_key == source_key,
             Event.kind == "version",
