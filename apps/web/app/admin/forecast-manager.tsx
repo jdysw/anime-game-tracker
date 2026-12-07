@@ -23,6 +23,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { manualPreviewTypeMeta, prepareManualPreviewPayload } from "./manual-preview";
+import type { ManualPreviewItem, ManualPreviewTypeTone, NewManualPreview } from "./manual-preview";
+
+export type { ManualPreviewItem, NewManualPreview };
 
 export type ForecastCandidate = {
   candidate_key: string;
@@ -47,42 +51,18 @@ export type ForecastCandidate = {
   reviewed_at: string | null;
 };
 
-export type ManualPreviewItem = {
-  id: number;
-  game: string;
-  version: string;
-  kind: "version" | "banner";
-  phase: string;
-  pool: string;
-  title: string;
-  aliases: string[];
-  day: string;
-  official: boolean;
-  estimate: string | null;
-  source: string;
-  url: string;
-  created_by: string;
-  created_at: string;
-};
-
-export type NewManualPreview = {
-  game: string;
-  version: string;
-  kind: "version" | "banner";
-  phase: string;
-  pool: "" | "role" | "weapon";
-  title: string;
-  day: string;
-  official: boolean;
-  source: string;
-  url: string;
-};
-
 export type ForecastList = {
   pending_count: number;
   items: ForecastCandidate[];
   manual_previews?: ManualPreviewItem[];
   supported_games?: string[];
+};
+
+const manualTypeBadgeStyles: Record<ManualPreviewTypeTone, string> = {
+  version: "border-[#cfd0e6] bg-[var(--kind-version-bg)] text-[var(--kind-version-fg)]",
+  role: "border-[#bdddf2] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
+  weapon: "border-[#d9c4a2] bg-[var(--kind-launch-bg)] text-[var(--kind-launch-fg)]",
+  warn: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
 };
 
 const DEFAULT_GAMES = [
@@ -149,6 +129,8 @@ export default function ForecastManager({
   const [showAdd, setShowAdd] = useState(false);
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [aliasesText, setAliasesText] = useState("");
+  const [manualError, setManualError] = useState("");
   const [form, setForm] = useState<NewManualPreview>({
     game: "白银之城",
     version: "",
@@ -164,15 +146,33 @@ export default function ForecastManager({
 
   async function submitManual(event: React.FormEvent) {
     event.preventDefault();
-    setCreating(true);
+    setManualError("");
     setActionError("");
+    const prepared = prepareManualPreviewPayload({ ...form, aliasesText });
+    if (!prepared.ok) {
+      setManualError(prepared.error);
+      toast.error(prepared.error);
+      return;
+    }
+    setCreating(true);
     try {
-      await onCreateManual(form);
-      setForm((prev) => ({ ...prev, version: "", phase: "", title: "", day: "", url: "" }));
+      await onCreateManual(prepared.payload);
+      setForm((prev) => ({
+        ...prev,
+        version: "",
+        phase: "",
+        pool: "",
+        title: "",
+        day: "",
+        url: "",
+      }));
+      setAliasesText("");
+      setManualError("");
       setShowAdd(false);
       toast.success("已补录预告并实时生效");
     } catch (issue) {
       const msg = issue instanceof Error ? issue.message : "补录失败，请检查输入。";
+      setManualError(msg);
       setActionError(msg);
       toast.error(msg);
     } finally {
@@ -257,7 +257,14 @@ export default function ForecastManager({
           </CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" onClick={() => setShowAdd(true)}>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              setManualError("");
+              setShowAdd(true);
+            }}
+          >
             <Plus className="size-3.5" />
             补录官方预告
           </Button>
@@ -269,7 +276,13 @@ export default function ForecastManager({
       </CardHeader>
 
       <CardContent className="space-y-4 px-5">
-        <Dialog open={showAdd} onOpenChange={setShowAdd}>
+        <Dialog
+          open={showAdd}
+          onOpenChange={(open) => {
+            setShowAdd(open);
+            setManualError("");
+          }}
+        >
           <DialogContent className="bg-card sm:max-w-xl">
             <DialogHeader>
               <DialogTitle>补录官方前瞻 / 预测预告</DialogTitle>
@@ -281,9 +294,12 @@ export default function ForecastManager({
                   <span className="text-xs font-semibold text-muted-foreground">游戏</span>
                   <Select
                     value={form.game}
-                    onValueChange={(value) => setForm((prev) => ({ ...prev, game: value }))}
+                    onValueChange={(value) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, game: value }));
+                    }}
                   >
-                    <SelectTrigger className="w-full bg-background">
+                    <SelectTrigger aria-label="游戏" className="w-full bg-background">
                       <SelectValue placeholder="选择游戏" />
                     </SelectTrigger>
                     <SelectContent position="popper">
@@ -302,14 +318,16 @@ export default function ForecastManager({
                     value={form.kind}
                     onValueChange={(value) => {
                       const nextKind = value as "version" | "banner";
+                      setManualError("");
                       setForm((prev) => ({
                         ...prev,
                         kind: nextKind,
-                        pool: nextKind === "banner" ? "role" : "",
+                        phase: nextKind === "banner" ? prev.phase : "",
+                        pool: nextKind === "banner" ? (prev.kind === "banner" ? prev.pool : "") : "",
                       }));
                     }}
                   >
-                    <SelectTrigger className="w-full bg-background">
+                    <SelectTrigger aria-label="预告类型" className="w-full bg-background">
                       <SelectValue placeholder="选择类型" />
                     </SelectTrigger>
                     <SelectContent position="popper">
@@ -325,7 +343,10 @@ export default function ForecastManager({
                     required
                     placeholder="如 1.1"
                     value={form.version}
-                    onChange={(e) => setForm((prev) => ({ ...prev, version: e.target.value }))}
+                    onChange={(e) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, version: e.target.value }));
+                    }}
                     className="bg-background"
                   />
                 </label>
@@ -336,30 +357,83 @@ export default function ForecastManager({
                     required
                     type="date"
                     value={form.day}
-                    onChange={(e) => setForm((prev) => ({ ...prev, day: e.target.value }))}
+                    onChange={(e) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, day: e.target.value }));
+                    }}
                     className="bg-background"
                   />
                 </label>
 
                 {form.kind === "banner" && (
-                  <label className="space-y-1.5 sm:col-span-2">
-                    <span className="text-xs font-semibold text-muted-foreground">期次</span>
-                    <Input
-                      placeholder="如 上半 / 第二期"
-                      value={form.phase}
-                      onChange={(e) => setForm((prev) => ({ ...prev, phase: e.target.value }))}
-                      className="bg-background"
-                    />
-                  </label>
+                  <>
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-semibold text-muted-foreground">卡池类型</span>
+                      <Select
+                        value={form.pool}
+                        onValueChange={(value) => {
+                          setManualError("");
+                          setForm((prev) => ({ ...prev, pool: value as "role" | "weapon" }));
+                        }}
+                      >
+                        <SelectTrigger
+                          aria-label="卡池类型"
+                          aria-invalid={Boolean(manualError && !form.pool)}
+                          className="w-full bg-background"
+                        >
+                          <SelectValue placeholder="请选择角色池或武器池" />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                          <SelectItem value="role">角色池</SelectItem>
+                          <SelectItem value="weapon">武器池</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <label className="space-y-1.5">
+                      <span className="text-xs font-semibold text-muted-foreground">期次</span>
+                      <Input
+                        placeholder="如 上半 / 第二期"
+                        value={form.phase}
+                        onChange={(e) => {
+                          setManualError("");
+                          setForm((prev) => ({ ...prev, phase: e.target.value }));
+                        }}
+                        className="bg-background"
+                      />
+                    </label>
+                  </>
                 )}
 
                 <label className="space-y-1.5 sm:col-span-2">
                   <span className="text-xs font-semibold text-muted-foreground">展示标题</span>
                   <Input
                     required
-                    placeholder="如 1.1 版本「旧愿与新雪」"
+                    placeholder={
+                      form.kind === "version"
+                        ? "如 1.1 版本「旧愿与新雪」"
+                        : form.pool === "weapon"
+                          ? "如 石中流火之谜 · 她心、炉芯（池名或 UP 武器名）"
+                          : "如 灰姑娘 · 蝼蚁的复仇（角色名或池名）"
+                    }
                     value={form.title}
-                    onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                    onChange={(e) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, title: e.target.value }));
+                    }}
+                    className="bg-background"
+                  />
+                </label>
+
+                <label className="space-y-1.5 sm:col-span-2">
+                  <span className="text-xs font-semibold text-muted-foreground">匹配别名（选填，用 / 分隔）</span>
+                  <Input
+                    placeholder="留空则按标题自动提取，用于匹配官方公告自动替换"
+                    value={aliasesText}
+                    onChange={(e) => {
+                      setManualError("");
+                      setAliasesText(e.target.value);
+                    }}
                     className="bg-background"
                   />
                 </label>
@@ -369,7 +443,10 @@ export default function ForecastManager({
                   <Input
                     required
                     value={form.source}
-                    onChange={(e) => setForm((prev) => ({ ...prev, source: e.target.value }))}
+                    onChange={(e) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, source: e.target.value }));
+                    }}
                     className="bg-background"
                   />
                 </label>
@@ -381,7 +458,10 @@ export default function ForecastManager({
                     type="url"
                     placeholder="https://..."
                     value={form.url}
-                    onChange={(e) => setForm((prev) => ({ ...prev, url: e.target.value }))}
+                    onChange={(e) => {
+                      setManualError("");
+                      setForm((prev) => ({ ...prev, url: e.target.value }));
+                    }}
                     className="bg-background"
                   />
                 </label>
@@ -396,6 +476,15 @@ export default function ForecastManager({
                   <span>标记为官方预告（取消勾选则显示为社区预测）</span>
                 </label>
               </div>
+
+              {manualError && (
+                <p
+                  className="rounded-lg border border-[#ecc7bf] bg-[var(--status-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--status-danger-fg)]"
+                  role="alert"
+                >
+                  {manualError}
+                </p>
+              )}
 
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setShowAdd(false)}>
@@ -415,37 +504,54 @@ export default function ForecastManager({
               已手动补录（{data.manual_previews.length}）
             </h3>
             <ul className="space-y-2">
-              {data.manual_previews.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary" className="bg-secondary text-primary">
-                      {item.game}
-                    </Badge>
-                    <Badge variant="outline" className="font-mono text-[11px]">
-                      {item.version}
-                      {item.phase ? " · " + item.phase : ""}
-                    </Badge>
-                    <strong className="font-semibold text-foreground">{item.title}</strong>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {item.day} · {item.source}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={busy || deletingId === item.id}
-                    onClick={() => void handleDeleteManual(item.id)}
-                    className="text-muted-foreground hover:border-[#ecc7bf] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)]"
+              {data.manual_previews.map((item) => {
+                const typeMeta = manualPreviewTypeMeta(item);
+                return (
+                  <li
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm"
                   >
-                    <Trash2 className="size-3" />
-                    {deletingId === item.id ? "删除中…" : "删除"}
-                  </Button>
-                </li>
-              ))}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="secondary" className="bg-secondary text-primary">
+                        {item.game}
+                      </Badge>
+                      <Badge variant="outline" className={cn("font-semibold", manualTypeBadgeStyles[typeMeta.tone])}>
+                        {typeMeta.label}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[11px]",
+                          item.official
+                            ? "border-border bg-secondary text-primary"
+                            : "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
+                        )}
+                      >
+                        {item.official ? "官方预告" : "社区预测"}
+                      </Badge>
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        {item.version}
+                        {item.phase ? " · " + item.phase : ""}
+                      </Badge>
+                      <strong className="font-semibold text-foreground">{item.title}</strong>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {item.day} · {item.source}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={busy || deletingId === item.id}
+                      onClick={() => void handleDeleteManual(item.id)}
+                      className="text-muted-foreground hover:border-[#ecc7bf] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)]"
+                    >
+                      <Trash2 className="size-3" />
+                      {deletingId === item.id ? "删除中…" : "删除"}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

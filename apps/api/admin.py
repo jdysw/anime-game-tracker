@@ -10,7 +10,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from apps.api.banner_previews import OFFICIAL_SOURCES
+from apps.api.banner_previews import (
+    OFFICIAL_SOURCES,
+    derive_manual_preview_aliases,
+    normalize_preview_version,
+)
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
 from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, ManualPreview, Source
 from apps.api.title_normalization import normalize_event_title, validate_event_title
@@ -204,34 +208,43 @@ def review_router(get_engine):
 
     @router.post("/previews")
     def create_manual_preview(payload: ManualPreviewRequest, operator: Annotated[str, Depends(identify_operator)]):
+        headers = {"Cache-Control": "no-store"}
         if payload.game not in OFFICIAL_SOURCES:
-            raise HTTPException(422, f"暂不支持的游戏：{payload.game}", headers={"Cache-Control": "no-store"})
+            raise HTTPException(422, f"暂不支持的游戏：{payload.game}", headers=headers)
+        clean_version = normalize_preview_version(payload.version)
+        if not clean_version:
+            raise HTTPException(422, "版本号不能为空", headers=headers)
+        clean_source = payload.source.strip()
+        if not clean_source:
+            raise HTTPException(422, "来源名称不能为空", headers=headers)
+        if payload.kind == "banner" and payload.pool not in {"role", "weapon"}:
+            raise HTTPException(422, "卡池预告必须明确选择角色池或武器池", headers=headers)
+        if payload.kind == "version" and payload.pool != "":
+            raise HTTPException(422, "版本更新预告不支持设置卡池类型", headers=headers)
         try:
             date.fromisoformat(payload.day)
         except ValueError:
-            raise HTTPException(422, "日期格式应为 YYYY-MM-DD", headers={"Cache-Control": "no-store"}) from None
+            raise HTTPException(422, "日期格式应为 YYYY-MM-DD", headers=headers) from None
         parsed_url = urlsplit(payload.url.strip())
         if parsed_url.scheme != "https" or not parsed_url.hostname:
-            raise HTTPException(422, "来源链接必须为有效的 https 地址", headers={"Cache-Control": "no-store"})
+            raise HTTPException(422, "来源链接必须为有效的 https 地址", headers=headers)
         clean_title = normalize_event_title(payload.game, payload.kind, payload.title)
         title_errors = validate_event_title(payload.game, payload.kind, clean_title, strict_banner_up=False)
         if title_errors:
-            raise HTTPException(422, "；".join(title_errors), headers={"Cache-Control": "no-store"})
-        clean_aliases = [a.strip() for a in (payload.aliases or []) if a.strip()]
-        if clean_title not in clean_aliases:
-            clean_aliases.insert(0, clean_title)
+            raise HTTPException(422, "；".join(title_errors), headers=headers)
+        clean_aliases = derive_manual_preview_aliases(payload.kind, clean_title, payload.aliases)
         row = ManualPreview(
             game=payload.game,
-            version=payload.version.strip(),
+            version=clean_version,
             kind=payload.kind,
-            phase=payload.phase.strip(),
-            pool=(payload.pool or "role") if payload.kind == "banner" else "",
+            phase=payload.phase.strip() if payload.kind == "banner" else "",
+            pool=payload.pool if payload.kind == "banner" else "",
             title=clean_title,
             aliases=clean_aliases,
             day=payload.day,
             official=payload.official,
             estimate=(payload.estimate or "").strip() or None,
-            source=payload.source.strip(),
+            source=clean_source,
             url=payload.url.strip(),
             created_by=operator,
             created_at=datetime.now(timezone.utc).isoformat(),
@@ -240,7 +253,9 @@ def review_router(get_engine):
             db.add(row)
             db.flush()
             preview_id = row.id
-        return {"id": preview_id, "status": "created"}
+            preview_kind = row.kind
+            preview_pool = row.pool
+        return {"id": preview_id, "status": "created", "kind": preview_kind, "pool": preview_pool}
 
     @router.delete("/previews/{preview_id}")
     def delete_manual_preview(preview_id: int):

@@ -26,6 +26,7 @@ import CollectionMonitor from "./collection-monitor";
 import type { CollectionStatus } from "./collection-monitor";
 import ForecastManager from "./forecast-manager";
 import type { ForecastCandidate, ForecastList, NewManualPreview } from "./forecast-manager";
+import { prepareManualPreviewPayload } from "./manual-preview";
 
 const kinds = {
   launch: "开服",
@@ -405,9 +406,13 @@ export default function ReviewDesk() {
   }
 
   async function createManualPreview(payload: NewManualPreview) {
+    const prepared = prepareManualPreviewPayload(payload);
+    if (!prepared.ok) {
+      throw new Error(prepared.error);
+    }
     await adminRequest(token, "/previews", undefined, {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify(prepared.payload),
     });
     await Promise.all([refreshForecasts(), refreshCollection()]);
   }
