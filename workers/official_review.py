@@ -1,4 +1,5 @@
 import inspect
+import re
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.calendar_visibility import activity_type
+from apps.api.banner_previews import GENERIC_BANNER_ALIAS, MIXED_TITLE, WEAPON_TITLE
 from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from apps.api.title_normalization import normalize_event_title
@@ -70,6 +72,17 @@ def _same_candidate_schedule(event, candidate):
     if end:
         fields.extend([(event.ends_on, date.fromisoformat(end["day"])), (event.ends_at, end.get("clock"))])
     return all(before is None or after is None or before == after for before, after in fields)
+
+
+def _same_banner_pool(left, right):
+    return (bool(MIXED_TITLE.search(left)), bool(WEAPON_TITLE.search(left))) == (
+        bool(MIXED_TITLE.search(right)), bool(WEAPON_TITLE.search(right)),
+    )
+
+
+def _named_banner(title):
+    clean = re.sub(r"(?:即将开启|现已开启|预告|公告|说明)$", "", title).strip()
+    return bool(clean and not GENERIC_BANNER_ALIAS.fullmatch(clean))
 
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
@@ -199,6 +212,9 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                             or normalize_event_title(game_name, item.kind, item.title, excerpt=item.evidence_excerpt or "") == cand_norm_title
                         )
                         and _same_candidate_schedule(item, candidate)
+                        and (cand_act_type != "banner" or (
+                            _named_banner(cand_norm_title) and _same_banner_pool(item.title, candidate["title"])
+                        ))
                     ), None)
                     cross_same_schedule = [
                         (item, existing_source)
@@ -214,18 +230,14 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     cand_lead = bracketed_lead_name(cand_norm_title) or bracketed_lead_name(candidate["title"])
                     lead_matches = [
                         item for item, _ in cross_same_schedule
-                        if cand_lead and (
+                        if cand_lead and (cand_act_type != "banner" or (
+                            _named_banner(cand_lead) and _same_banner_pool(item.title, candidate["title"])
+                        )) and (
                             bracketed_lead_name(item.title) == cand_lead
                             or bracketed_lead_name(
                                 normalize_event_title(game_name, item.kind, item.title, excerpt=item.evidence_excerpt or "")
                             ) == cand_lead
                         )
-                    ]
-                    bili_banner_matches = [
-                        item for item, existing_source in cross_same_schedule
-                        if source_key.endswith("-cn-bili")
-                        and cand_act_type == "banner"
-                        and not existing_source.key.endswith("-cn-bili")
                     ]
                     if same_title is not None:
                         request_kwargs["link_event_id"] = same_title.id
@@ -233,9 +245,6 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     elif len(lead_matches) == 1:
                         request_kwargs["link_event_id"] = lead_matches[0].id
                         request_kwargs["reason"] = "已核对跨来源同名活动与北京时间，关联已有日程"
-                    elif len(bili_banner_matches) == 1:
-                        request_kwargs["link_event_id"] = bili_banner_matches[0].id
-                        request_kwargs["reason"] = "已核对同期官方卡池与北京时间，关联已有日程"
                     elif source_key.endswith("-cn-bili") and cross_same_schedule:
                         result["needs_review"] += 1
                         continue

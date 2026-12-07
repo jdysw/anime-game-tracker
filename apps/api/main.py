@@ -151,9 +151,10 @@ def events(start: date, end: date | None = None,
            hide_other_activities: bool = False):
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
-    query = active_schedules().where(func.coalesce(Event.ends_on, Event.starts_on) >= start)
-    if end is not None:
-        query = query.where(Event.starts_on < end)
+    end = end or (start + timedelta(days=min(100, (date.max - start).days)))
+    query = active_schedules().where(
+        func.coalesce(Event.ends_on, Event.starts_on) >= start, Event.starts_on < end,
+    )
     if kind in ("launch", "version", "livestream"):
         query = query.where(Event.kind == kind)
     elif kind in ("banner", "activity"):
@@ -174,10 +175,8 @@ def events(start: date, end: date | None = None,
             return []
         earliest = min(row[0].starts_on for row in rows)
         version_query = active_schedules().where(
-            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK,
+            Event.kind == "version", Event.starts_on >= earliest - LOOKBACK, Event.starts_on < end,
         )
-        if end is not None:
-            version_query = version_query.where(Event.starts_on < end)
         context = VersionContext(db.execute(version_query))
         result = [
             schedule(row, context) for row in rows

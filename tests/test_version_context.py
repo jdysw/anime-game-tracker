@@ -122,6 +122,8 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
         params = {"start": "2026-12-01", "end": "2026-12-04"}
         rows = {row["id"]: row for row in client.get("/events", params=params).json()}
         assert set(rows) == {1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16}
+        assert client.get("/events", params={"start": "2026-01-01"}).json() == []
+        assert client.get("/events", params={"start": "2026-01-01", "end": "2026-12-04"}).status_code == 422
         assert {row["id"] for row in client.get("/events", params={**params, "kind": "banner"}).json()} == {
             4, 5, 7, 8, 15, 16,
         }

@@ -19,6 +19,9 @@ import type { Filters, Kind } from "./calendar-filters";
 import {
   POLL_INTERVAL_MS,
   VISIBILITY_THROTTLE_MS,
+  LIST_PAGE_DAYS,
+  calendarDay,
+  timeUntilCalendarDayChanges,
   createCalendarSyncController,
   reconcileTimelinePreviews,
 } from "./calendar-sync";
@@ -70,7 +73,26 @@ async function getDetail(id: number, signal: AbortSignal): Promise<ScheduleDetai
   return data;
 }
 
-export default function Calendar({ initialDate }: { initialDate: string; initialTime?: string }) {
+const calendarDateLabel = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", month: "long", day: "numeric", weekday: "short",
+});
+
+export function CalendarDateLabel({ initialDate }: { initialDate: string }) {
+  const [day, setDay] = useState(initialDate);
+  useEffect(() => {
+    const refresh = () => setDay(calendarDay());
+    refresh();
+    const timer = window.setTimeout(refresh, timeUntilCalendarDayChanges());
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [day]);
+  return <time dateTime={day}>{calendarDateLabel.format(new Date(day + "T00:00:00+08:00"))}</time>;
+}
+
+export default function Calendar({ initialDate: serverDate }: { initialDate: string }) {
   const calendar = useRef<FullCalendar>(null);
   const selectedId = useRef<number | null>(null);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
@@ -80,6 +102,8 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const [calendarError, setCalendarError] = useState(false);
   const [view, setView] = useState<"month" | "list">("list");
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
+  const [initialDate, setCalendarDay] = useState(serverDate);
+  const [listPage, setListPage] = useState(0);
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
   const [listSyncHealthy, setListSyncHealthy] = useState(true);
@@ -94,8 +118,8 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
 
   const hydrated = useRef(false);
-  const listFrom = initialDate;
-  const listEnd = onlyNext30Days ? nextDay(initialDate, 31) : null;
+  const listFrom = nextDay(initialDate, onlyNext30Days ? 0 : listPage * LIST_PAGE_DAYS);
+  const listEnd = nextDay(listFrom, onlyNext30Days ? 30 : LIST_PAGE_DAYS);
   const scope: CalendarViewScope = useMemo(
     () =>
       view === "list"
@@ -260,6 +284,15 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
     }
 
     const run = async (reason: "initial" | "poll" | "visibility") => {
+      const day = calendarDay();
+      if (day !== initialDate) {
+        listRowsRef.current = null;
+        setListRows(null);
+        agendaRef.current = null;
+        setAgenda(null);
+        setCalendarDay(day);
+        return;
+      }
       const result = await controller.sync({
         reason,
         initialDate,
@@ -282,6 +315,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
     };
 
     const timer = window.setInterval(onInterval, POLL_INTERVAL_MS);
+    const midnightTimer = window.setTimeout(() => void run("poll"), timeUntilCalendarDayChanges());
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
@@ -290,6 +324,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
         syncControllerRef.current = null;
       }
       window.clearInterval(timer);
+      window.clearTimeout(midnightTimer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [initialDate, applySyncResult]);
@@ -352,6 +387,13 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
     setView("list");
   }
 
+  function changeListPage(page: number) {
+    listRowsRef.current = null;
+    setListRows(null);
+    setListError(false);
+    setListPage(page);
+  }
+
   function retryChannels(targets: Partial<Record<"previews" | "agenda" | "list" | "calendar", boolean>>) {
     const controller = syncControllerRef.current;
     if (!controller) return;
@@ -382,7 +424,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
     listSyncHealthy,
   ).filter((item) => {
     const day = timelineDay(item, listFrom);
-    if (listEnd && (!day || day >= listEnd)) return false;
+    if (!day || day < listFrom || day >= listEnd) return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
     return (
       (!filters.kinds.length || filters.kinds.includes(item.kind)) &&
@@ -497,9 +539,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                       type="checkbox"
                       checked={onlyNext30Days}
                       onChange={(event) => {
-                        listRowsRef.current = null;
-                        setListRows(null);
-                        setListError(false);
+                        changeListPage(0);
                         setOnlyNext30Days(event.target.checked);
                       }}
                       className="size-3.5 accent-[var(--primary)]"
@@ -507,8 +547,16 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
                     <span>仅未来 30 天</span>
                   </label>
                   <span className="text-xs text-muted-foreground">
-                    {onlyNext30Days ? "展示今日起 30 天内日程" : "展示今日起全部未来日程"}
+                    {listFrom} 至 {nextDay(listEnd, -1)}
                   </span>
+                  {!onlyNext30Days && (
+                    <div className="flex gap-2 text-xs">
+                      <button type="button" disabled={listPage === 0} onClick={() => changeListPage(listPage - 1)}
+                        className="rounded border px-2 py-1 disabled:opacity-40">上一页</button>
+                      <button type="button" onClick={() => changeListPage(listPage + 1)}
+                        className="rounded border px-2 py-1">下一页</button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="inline-flex rounded-lg border border-border bg-muted/65 p-0.5" aria-label="视图切换">

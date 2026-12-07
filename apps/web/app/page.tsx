@@ -1,6 +1,6 @@
 import Link from "next/link";
 import BrandMark from "./brand-mark";
-import Calendar from "./calendar";
+import Calendar, { CalendarDateLabel } from "./calendar";
 import "./fullcalendar-overrides.css";
 
 export const dynamic = "force-dynamic";
@@ -8,18 +8,6 @@ export const dynamic = "force-dynamic";
 export default function Page() {
   const now = new Date();
   const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(now);
-  const shanghaiTime = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Shanghai",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(now);
-  const dateLabel = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "long",
-    day: "numeric",
-  }).format(now);
-  const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", weekday: "short" }).format(now);
 
   return (
     <div className="public-calendar min-h-screen bg-background text-foreground">
@@ -53,7 +41,7 @@ export default function Page() {
                 aria-hidden="true"
               />
               <span>
-                {dateLabel} {weekday}
+                <CalendarDateLabel initialDate={shanghaiDay} />
               </span>
             </time>
 
@@ -80,7 +68,7 @@ export default function Page() {
       </header>
 
       <main className="mx-auto w-full max-w-[1120px] px-4 py-5 pb-14 sm:px-8">
-        <Calendar initialDate={shanghaiDay} initialTime={shanghaiTime} />
+        <Calendar initialDate={shanghaiDay} />
       </main>
     </div>
   );

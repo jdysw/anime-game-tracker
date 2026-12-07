@@ -2,10 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   POLL_INTERVAL_MS,
+  calendarDay,
+  timeUntilCalendarDayChanges,
   VISIBILITY_THROTTLE_MS,
   createCalendarSyncController,
   reconcileTimelinePreviews,
 } from "../apps/web/app/calendar-sync.ts";
+
+test("calendar day advances at Shanghai midnight regardless of browser time zone", () => {
+  assert.equal(calendarDay(new Date("2026-12-31T15:59:59Z")), "2026-12-31");
+  assert.equal(calendarDay(new Date("2026-12-31T16:00:00Z")), "2027-01-01");
+  assert.equal(timeUntilCalendarDayChanges(new Date("2026-12-31T15:59:59Z")), 1000);
+});
 
 function makeSchedule(overrides = {}) {
   return {

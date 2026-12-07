@@ -2,6 +2,18 @@ import type { Relations, Schedule, ScheduleChange, SchedulePreview } from "./cal
 
 export const POLL_INTERVAL_MS = 300_000;
 export const VISIBILITY_THROTTLE_MS = 30_000;
+export const LIST_PAGE_DAYS = 60;
+
+const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+
+export function calendarDay(now = new Date()): string {
+  return shanghaiDay.format(now);
+}
+
+export function timeUntilCalendarDayChanges(now = new Date()): number {
+  const midnight = Date.parse(calendarDay(now) + "T00:00:00+08:00");
+  return midnight + 86_400_000 - now.getTime();
+}
 
 export type CalendarViewScope =
   | { view: "list"; listFrom: string; listEnd: string | null }

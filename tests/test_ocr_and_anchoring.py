@@ -1,5 +1,9 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+from io import BytesIO
+
+import httpx
+import pytest
 
 from alembic import command
 from alembic.config import Config
@@ -10,6 +14,7 @@ from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, Source
 from workers.endfield_review import run_endfield_review
 from workers.mihoyo_review import run_mihoyo_review
+from workers import ocr
 from workers.ocr import is_allowed_media_url, ocr_pending_revisions
 from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
 
@@ -100,6 +105,82 @@ def test_ocr_url_allowlist_and_end_to_end_review(tmp_path, monkeypatch):
         assert review_id > 0 and event_id > 0
     finally:
         engine.dispose()
+
+
+def test_ocr_checks_redirect_before_fetch_and_limits_streamed_body(monkeypatch):
+    client = httpx.Client
+    requests = []
+    blocked_host = "https://unexpected.example/image.png"
+
+    class Chunks(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"x" * 65536
+            pytest.fail("download continued past the byte limit")
+
+    def respond(request):
+        requests.append(request)
+        assert request.headers["Host"] == "web.hycdn.cn"
+        assert request.extensions["sni_hostname"] == "web.hycdn.cn"
+        if request.url.path == "/redirect.png":
+            return httpx.Response(302, headers={"Location": blocked_host})
+        return httpx.Response(200, stream=Chunks())
+
+    monkeypatch.setattr(ocr, "_public_media_address", lambda _host: "93.184.216.34")
+    monkeypatch.setattr(ocr.httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setattr(ocr, "MAX_IMAGE_BYTES", 3)
+    with pytest.raises(ocr.InvalidMedia, match="来源"):
+        ocr._fetch_image("https://web.hycdn.cn/redirect.png")
+    with pytest.raises(ocr.InvalidMedia, match="体积"):
+        ocr._fetch_image("https://web.hycdn.cn/oversize.png")
+    assert len(requests) == 2
+
+
+def test_ocr_retries_only_images_without_results(tmp_path, monkeypatch):
+    engine = _make_db(tmp_path, monkeypatch)
+    first = "https://web.hycdn.cn/first.png"
+    second = "https://web.hycdn.cn/second.png"
+    _seed(engine, source_key="endfield-cn", source_name="官网", game="明日方舟：终末地",
+          source_url="https://endfield.hypergryph.com/", items=[
+              ("1", "公告", "https://endfield.hypergryph.com/news/1", f"{first}\n{second}", "official_media"),
+          ])
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url == second and calls.count(second) == 1:
+            raise httpx.ReadTimeout("temporary")
+        return url.encode()
+
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    options = dict(fetcher=fetch, recognizer=bytes.decode, now=lambda: now)
+    assert ocr_pending_revisions(engine, **options)["failed"] == 1
+    with Session(engine) as db:
+        revision = db.scalar(select(AnnouncementRevision))
+        assert revision.ocr_status == "retry" and revision.ocr_text is None
+        assert db.scalar(select(EventProposalBatch)) is None
+    assert ocr_pending_revisions(engine, **options)["processed"] == 0
+    now += timedelta(minutes=5)
+    assert ocr_pending_revisions(engine, **options)["done"] == 1
+    assert calls == [first, second, second]
+    with Session(engine) as db:
+        assert db.scalar(select(AnnouncementRevision)).ocr_text == f"{first}\n{second}"
+    engine.dispose()
+
+
+def test_ocr_rejects_pixel_limit_before_decoding(monkeypatch):
+    from PIL import Image
+
+    with BytesIO() as data:
+        Image.new("RGB", (20, 20)).save(data, format="PNG")
+        raw = data.getvalue()
+    monkeypatch.setattr(ocr, "MAX_IMAGE_PIXELS", 399)
+
+    def unexpected_decode(*args, **kwargs):
+        pytest.fail("image data decoded before enforcing the pixel limit")
+
+    monkeypatch.setattr("PIL.PngImagePlugin.PngImageFile.load", unexpected_decode)
+    with pytest.raises(ocr.InvalidMedia, match="像素"):
+        ocr._decode_image(raw)
 
 
 def test_end_to_end_version_anchored_and_multi_banner_auto_review(tmp_path, monkeypatch):

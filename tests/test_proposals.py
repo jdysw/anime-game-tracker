@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import httpx
 import openai
@@ -100,3 +101,17 @@ def test_repeated_schedule_is_located_near_its_own_section():
     body = "前一期 12月02日12:00\n" + BODY
     _, activity = ground_proposals(Proposals.model_validate(DATA), body, "虚构公告")
     assert activity["start"]["evidence"]["offset"] == body.rindex("12月02日12:00")
+
+
+def test_date_clock_cannot_be_borrowed_and_inferred_year_must_match_reference():
+    proposals = Proposals.model_validate(DATA)
+    activity = proposals.events[1]
+    activity.start = activity.start.model_copy(update={
+        "clock": "03:59", "quote": "12月02日12:00 - 12月23日03:59",
+    })
+    with pytest.raises(ValueError, match="时刻"):
+        ground_proposals(proposals, BODY, "虚构公告", reference_day=date(2026, 12, 1))
+    proposals = Proposals.model_validate(DATA)
+    proposals.events[1].start = proposals.events[1].start.model_copy(update={"day": date(2032, 12, 2)})
+    with pytest.raises(ValueError, match="年份"):
+        ground_proposals(proposals, BODY, "虚构公告", reference_day=date(2026, 12, 1))

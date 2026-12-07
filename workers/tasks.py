@@ -309,7 +309,7 @@ def review_silverpalace():
         engine.dispose()
 
 
-@app.task
+@app.task(soft_time_limit=540, time_limit=600)
 def ocr_media():
     engine = make_engine()
     try:

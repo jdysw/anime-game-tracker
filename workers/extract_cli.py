@@ -11,8 +11,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch
-from workers.official_review import shanghai_observed_day
-from workers.processors.proposals import Proposals, ground_proposals
+from workers.processors.proposals import Proposals, announcement_reference_day, ground_proposals
 from workers.publishers.review_view import batch_details, current_revisions
 
 EXTRACTOR = "cn-schedule-v3"
@@ -43,9 +42,7 @@ def analyze(title, body, observed_at, model):
     effort = os.getenv("TRACKER_LLM_REASONING_EFFORT")
     options = {"reasoning_effort": effort} if effort else {}
 
-    reference = shanghai_observed_day(observed_at)
-    if reference is None:
-        raise ValueError("公告抓取时间格式无效")
+    reference = announcement_reference_day(body, observed_at)
     user_data = json.dumps({"抓取日期": reference.isoformat(), "标题": title, "正文": body}, ensure_ascii=False)
     with OpenAI(base_url=base_url, api_key=api_key, timeout=180, max_retries=0) as openai:
         client = instructor.from_openai(openai, mode=mode)
@@ -53,7 +50,7 @@ def analyze(title, body, observed_at, model):
             return client.chat.completions.create(
                 model=model,
                 response_model=Proposals,
-                context={"announcement_body": body, "announcement_title": title},
+                context={"announcement_body": body, "announcement_title": title, "reference_day": reference},
                 max_retries=2,
                 max_completion_tokens=4096,
                 messages=[{"role": "system", "content": SYSTEM_PROMPT},
@@ -87,6 +84,7 @@ def extract_revision(engine, revision_id, model):
 
     candidates = ground_proposals(
         analyze(title, source_text, observed_at, model), body, title, ocr_text=ocr_text,
+        reference_day=announcement_reference_day(body, observed_at),
     )
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     with Session(engine) as db, db.begin():

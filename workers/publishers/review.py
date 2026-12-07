@@ -11,7 +11,7 @@ from apps.api.models import (
     Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
 )
 from apps.api.title_normalization import normalize_event_title, validate_event_title
-from workers.processors.proposals import LocalDateTime, Proposals
+from workers.processors.proposals import LocalDateTime, Proposals, announcement_reference_day
 from workers.publishers.event_history import record
 from workers.publishers.event_matching import game_event_rows, match_r1999_activity, possible_duplicates, r1999_priority, same_schedule
 
@@ -104,6 +104,7 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                     "announcement_title": revision.title,
                     "ocr_text": revision.ocr_text or "",
                     "anchored_events": anchored_events,
+                    "reference_day": announcement_reference_day(revision.body, revision.observed_at),
                 },
             ).events[0]
             if proposal.start is None:

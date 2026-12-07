@@ -2,14 +2,53 @@ from collections import Counter
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, Source
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, Source
 from workers.cn_games_review import run_cn_game_review
 from workers.gacha_core_review import run_gacha_core_review
+from workers.official_review import review_official_source
+
+
+@pytest.mark.parametrize(("title", "published"), [
+    ("「秋日重逢」祈愿 · 角色甲", 1),
+    ("「另一卡池」祈愿 · 角色乙", 0),
+    ("「秋日重逢」武器祈愿 · 武器乙", 0),
+])
+def test_bilibili_banner_requires_identity_besides_the_shared_window(title, published):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    body = "2026-12-10 10:00 ~ 2026-12-20 10:00"
+    stamp = "2026-12-05"
+    with Session(engine) as db, db.begin():
+        for key, headline in (("genshin-cn", "「秋日重逢」祈愿 · 角色甲"), ("genshin-cn-bili", title)):
+            db.add(Source(key=key, name=key, game="原神", url="https://example.test", region="CN"))
+            announcement = Announcement(source_key=key, external_id="1", observed_at=stamp)
+            db.add(announcement)
+            db.flush()
+            db.add(AnnouncementRevision(announcement_id=announcement.id, title=headline, body=body,
+                                        digest=key, observed_at=stamp, url="https://example.test/" + key,
+                                        content_kind="official_article"))
+
+    def candidates(headline, text):
+        return [{
+            "kind": "activity", "title": headline, "title_quote": headline,
+            "start": {"day": "2026-12-10", "clock": "10:00", "year_inferred": False, "quote": text},
+            "end": {"day": "2026-12-20", "clock": "10:00", "year_inferred": False, "quote": text},
+        }]
+
+    assert review_official_source(engine, "genshin-cn", "test", "test", candidates)["published"] == 1
+    result = review_official_source(engine, "genshin-cn-bili", "test", "test", candidates)
+    assert result == {"published": published, "needs_review": 1 - published}
+    with Session(engine) as db:
+        assert len(list(db.scalars(select(Event)))) == 1
+        if published:
+            review = db.scalar(select(EventProposalReview).where(EventProposalReview.linked_event_revision_id.is_not(None)))
+            assert review is not None
+    engine.dispose()
 
 
 @pytest.mark.parametrize("order", [

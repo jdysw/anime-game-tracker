@@ -51,6 +51,9 @@ class AnnouncementRevision(Base):
     archive_error: Mapped[str | None] = mapped_column(String(24))
     ocr_text: Mapped[str | None] = mapped_column(Text)
     ocr_status: Mapped[str | None] = mapped_column(String(24))
+    ocr_attempts: Mapped[int] = mapped_column(server_default="0")
+    ocr_retry_at: Mapped[str | None] = mapped_column(String(32))
+    ocr_images: Mapped[dict | None] = mapped_column(JSON)
 
     __table_args__ = (
         Index(

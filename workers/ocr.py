@@ -1,13 +1,17 @@
 import argparse
 import gc
 import io
+import ipaddress
 import json
 import re
-from datetime import datetime, timezone
-from urllib.parse import urlparse
+import socket
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from urllib.parse import urljoin, urlparse
 
 import httpx
-from sqlalchemy import func, select
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -20,6 +24,11 @@ MODEL = "rapidocr-onnxruntime"
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_IMAGES_PER_REVISION = 6
 MAX_IMAGE_WIDTH = 1600
+MAX_IMAGE_PIXELS = 16_000_000
+MAX_IMAGE_SIDE = 12_000
+MAX_REDIRECTS = 3
+MAX_OCR_ATTEMPTS = 4
+IMAGE_FETCH_SECONDS = 25
 ALLOWED_HOST_SUFFIXES = (
     ".hycdn.cn",
     ".hypergryph.com",
@@ -35,10 +44,18 @@ ALLOWED_HOST_SUFFIXES = (
 IMAGE_EXT = re.compile(r"\.(?:png|jpe?g|webp)(?:\?|$)", re.IGNORECASE)
 
 
+class InvalidMedia(ValueError):
+    pass
+
+
 def is_allowed_media_url(url: str) -> bool:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not host:
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or not host or port not in (None, 443) or parsed.username or parsed.password:
         return False
     if not any(host == suffix.lstrip(".") or host.endswith(suffix) for suffix in ALLOWED_HOST_SUFFIXES):
         return False
@@ -56,27 +73,74 @@ def extract_image_urls(body: str) -> list[str]:
     return urls
 
 
+def _public_media_address(host: str) -> str:
+    addresses = [
+        ipaddress.ip_address(info[4][0])
+        for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    ]
+    if not addresses or any(
+        not address.is_global or address.is_multicast or address.is_reserved
+        for address in addresses
+    ):
+        raise InvalidMedia("图片地址必须解析到公网单播地址")
+    return str(min(addresses, key=lambda address: address.version))
+
+
 def _fetch_image(url: str) -> bytes:
-    with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-        response = client.get(url)
-        response.raise_for_status()
-        if len(response.content) > MAX_IMAGE_BYTES:
-            raise ValueError("图片体积超过 15MB 限制")
-        return response.content
+    deadline = monotonic() + IMAGE_FETCH_SECONDS
+    with httpx.Client(timeout=5.0, trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            if not is_allowed_media_url(url):
+                raise InvalidMedia("图片来源不在允许范围")
+            target = httpx.URL(url)
+            host = target.host
+            # Connect to the checked IP while retaining TLS verification for the allowlisted hostname.
+            pinned = target.copy_with(host=_public_media_address(host))
+            if monotonic() >= deadline:
+                raise TimeoutError("图片下载超时")
+            with client.stream("GET", pinned, headers={"Host": host, "Accept-Encoding": "identity"},
+                               extensions={"sni_hostname": host}) as response:
+                if response.is_redirect and (location := response.headers.get("location")):
+                    url = urljoin(url, location)
+                    continue
+                response.raise_for_status()
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise InvalidMedia("不接受额外压缩的图片响应")
+                length = response.headers.get("content-length", "")
+                if length.isdecimal() and int(length) > MAX_IMAGE_BYTES:
+                    raise InvalidMedia("图片体积超过 15MB 限制")
+                body = bytearray()
+                for chunk in response.iter_raw(chunk_size=64 * 1024):
+                    if monotonic() >= deadline:
+                        raise TimeoutError("图片下载超时")
+                    if len(body) + len(chunk) > MAX_IMAGE_BYTES:
+                        raise InvalidMedia("图片体积超过 15MB 限制")
+                    body.extend(chunk)
+                return bytes(body)
+    raise InvalidMedia("图片跳转次数超限")
+
+
+def _decode_image(raw: bytes):
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as loaded:
+            width, height = loaded.size
+            if max(width, height) > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS:
+                raise InvalidMedia("图片像素或尺寸超限")
+            loaded.thumbnail((MAX_IMAGE_WIDTH, MAX_IMAGE_SIDE))
+            return loaded.convert("RGB")
+    except (UnidentifiedImageError, Image.DecompressionBombError) as error:
+        raise InvalidMedia("图片无法安全解码") from error
 
 
 def _default_recognizer():
-    from PIL import Image
     from rapidocr_onnxruntime import RapidOCR
 
     engine = RapidOCR()
 
     def recognize(raw: bytes) -> str:
-        with Image.open(io.BytesIO(raw)) as loaded:
-            image = loaded.convert("RGB")
-        if image.width > MAX_IMAGE_WIDTH:
-            image.thumbnail((MAX_IMAGE_WIDTH, MAX_IMAGE_WIDTH * 10))
-        result, _ = engine(image)
+        result, _ = engine(_decode_image(raw))
         lines = [
             text.strip()
             for _, text, score in (result or [])
@@ -87,14 +151,21 @@ def _default_recognizer():
     return recognize
 
 
-def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None) -> dict:
+def _stamp(moment):
+    return moment.isoformat(timespec="microseconds")
+
+
+def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now=None) -> dict:
+    clock = now or (lambda: datetime.now(timezone.utc))
     latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     with Session(engine) as db:
         revisions = list(db.scalars(
             select(AnnouncementRevision).where(
                 AnnouncementRevision.id.in_(latest),
                 AnnouncementRevision.content_kind == "official_media",
-                AnnouncementRevision.ocr_status.is_(None),
+                or_(AnnouncementRevision.ocr_status.is_(None), AnnouncementRevision.ocr_status.in_(("retry", "failed"))),
+                AnnouncementRevision.ocr_attempts < MAX_OCR_ATTEMPTS,
+                or_(AnnouncementRevision.ocr_retry_at.is_(None), AnnouncementRevision.ocr_retry_at <= _stamp(clock())),
             ).order_by(AnnouncementRevision.id).limit(limit)
         ))
     if not revisions:
@@ -108,39 +179,50 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None) -> 
     for rev in revisions:
         counts["processed"] += 1
         urls = extract_image_urls(rev.body)
-        if not urls:
-            with Session(engine) as db, db.begin():
-                row = db.get(AnnouncementRevision, rev.id)
-                row.ocr_status = "empty"
-            counts["empty"] += 1
-            continue
-        texts = []
-        had_error = False
+        images = dict(rev.ocr_images or {})
         for url in urls:
+            if url in images:
+                continue
             try:
-                raw = fetch(url)
-                text = recognize(raw).strip()
-                if text:
-                    texts.append(text)
+                images[url] = recognize(fetch(url)).strip()
+            except SoftTimeLimitExceeded:
+                raise
+            except InvalidMedia:
+                images[url] = None
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code < 500 and error.response.status_code not in (408, 429):
+                    images[url] = None
             except Exception:
-                had_error = True
-        combined = "\n".join(texts).strip()
-        status = "done" if combined else ("failed" if had_error else "empty")
+                continue
+        attempt = rev.ocr_attempts + 1
+        pending = any(url not in images for url in urls)
+        combined = "\n".join(images[url] for url in urls if images.get(url)).strip()
+        if pending and attempt < MAX_OCR_ATTEMPTS:
+            status = "retry"
+        elif pending or any(images.get(url) is None for url in urls):
+            status = "partial" if combined else "failed"
+        else:
+            status = "done" if combined else "empty"
+        retry_at = _stamp(clock() + timedelta(minutes=5 * 2 ** (attempt - 1))) if status == "retry" else None
+        stored_attempt = MAX_OCR_ATTEMPTS if status == "failed" else attempt
         with Session(engine) as db, db.begin():
-            row = db.get(AnnouncementRevision, rev.id)
-            row.ocr_text = combined or None
-            row.ocr_status = status
-            if status == "done":
+            result = db.execute(update(AnnouncementRevision).where(
+                AnnouncementRevision.id == rev.id, AnnouncementRevision.ocr_attempts == rev.ocr_attempts,
+            ).values(ocr_text=(combined or None) if status != "retry" else None, ocr_status=status, ocr_attempts=stored_attempt,
+                     ocr_retry_at=retry_at, ocr_images=images))
+            if not result.rowcount:
+                continue
+            if status in ("done", "partial") and combined:
                 candidate = {
                     "kind": "activity",
-                    "title": row.title,
-                    "title_quote": row.title,
+                    "title": rev.title,
+                    "title_quote": rev.title,
                     "start": None,
                     "end": None,
                     "automation_note": "已通过本地 OCR 识别图片文字，日程仍需通过自动证据校验。",
                 }
                 keys = {
-                    "announcement_revision_id": row.id,
+                    "announcement_revision_id": rev.id,
                     "extractor": EXTRACTOR,
                     "model": MODEL,
                 }
@@ -149,7 +231,7 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None) -> 
                     candidates=[candidate],
                     created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 ).on_conflict_do_nothing(index_elements=list(keys)))
-        counts[status] += 1
+        counts[status if status in ("done", "empty") else "failed"] += 1
     gc.collect()
     return counts
 
