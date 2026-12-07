@@ -39,7 +39,6 @@ export default function EventDetailSheet({
   selected,
   initialDate,
   relations,
-  relationsError,
   changes,
   historyStatus,
   onClose,
@@ -48,7 +47,6 @@ export default function EventDetailSheet({
   selected: Schedule | null;
   initialDate: string;
   relations: Relations | null;
-  relationsError: boolean;
   changes: ScheduleChange[];
   historyStatus: string;
   onClose: () => void;
@@ -143,11 +141,6 @@ export default function EventDetailSheet({
                 )}
               </div>
 
-              {relationsError && (
-                <p className="text-xs text-muted-foreground" role="status">
-                  关联日程暂时无法加载。
-                </p>
-              )}
 
               {relations?.version && (
                 <section className="space-y-2">

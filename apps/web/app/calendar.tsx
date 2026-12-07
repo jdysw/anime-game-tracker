@@ -1,6 +1,7 @@
 "use client";
 
 import FullCalendar from "@fullcalendar/react";
+import { toast } from "sonner";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,10 +20,9 @@ import {
   POLL_INTERVAL_MS,
   VISIBILITY_THROTTLE_MS,
   createCalendarSyncController,
-  mergeActiveScheduleSelection,
   reconcileTimelinePreviews,
 } from "./calendar-sync";
-import type { CalendarViewScope, SyncBatchResult } from "./calendar-sync";
+import type { CalendarViewScope, ScheduleDetail, SyncBatchResult } from "./calendar-sync";
 import {
   compareSchedulePriority,
   compareTimelineSameDay,
@@ -59,9 +59,20 @@ async function getGames(signal: AbortSignal): Promise<string[]> {
   return response.json();
 }
 
+async function getDetail(id: number, signal: AbortSignal): Promise<ScheduleDetail> {
+  const response = await fetch("/backend/events/" + id + "/detail", { signal, cache: "no-store" });
+  if (!response.ok) throw new Error();
+  const data: ScheduleDetail = await response.json();
+  if (data?.status === "unavailable") return data;
+  if (data?.status !== "available" || data.schedule?.id !== id || !Array.isArray(data.changes) || !data.relations) {
+    throw new Error();
+  }
+  return data;
+}
+
 export default function Calendar({ initialDate }: { initialDate: string; initialTime?: string }) {
   const calendar = useRef<FullCalendar>(null);
-  const historyRequest = useRef<AbortController | null>(null);
+  const selectedId = useRef<number | null>(null);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [selected, setSelected] = useState<Schedule | null>(null);
   const [visibleRange, setVisibleRange] = useState<{ start: string; end: string } | null>(null);
@@ -77,7 +88,6 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
   const [relations, setRelations] = useState<Relations | null>(null);
-  const [relationsError, setRelationsError] = useState(false);
   const [agenda, setAgenda] = useState<Schedule[] | null>(null);
   const [agendaError, setAgendaError] = useState(false);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
@@ -103,6 +113,27 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
   const previousPreviewsRef = useRef<SchedulePreview[]>([]);
   const skipInitialListScopeKeyRef = useRef<string | null>(null);
   const syncControllerRef = useRef<ReturnType<typeof createCalendarSyncController> | null>(null);
+
+  const refreshDetail = useCallback(async () => {
+    const id = selectedId.current;
+    if (id === null) return;
+    const result = await syncControllerRef.current?.refreshDetail(id);
+    if (!result || selectedId.current !== id) return;
+    if (!result.ok) {
+      setHistoryStatus("日程详情暂时无法刷新。");
+      return;
+    }
+    if (result.data.status === "unavailable") {
+      selectedId.current = null;
+      setSelected(null);
+      toast.info("该日程已撤下或停止公开。");
+      return;
+    }
+    setSelected(result.data.schedule);
+    setChanges(result.data.changes);
+    setRelations(result.data.relations);
+    setHistoryStatus("");
+  }, []);
 
   const applySyncResult = useCallback((result: SyncBatchResult | null) => {
     if (!result) return;
@@ -151,15 +182,10 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
       }
     }
 
-    const updatedAgenda = result.agenda?.ok ? result.agenda.data : null;
-    const updatedList = result.list?.ok ? result.list.data : null;
-    const updatedCalendar = result.calendar?.ok ? result.calendar.data : null;
-    if (updatedAgenda || updatedList || updatedCalendar) {
-      setSelected((current) =>
-        mergeActiveScheduleSelection(current, updatedList, updatedCalendar, updatedAgenda),
-      );
+    if (result.agenda || result.list || result.calendar || result.previews) {
+      void refreshDetail();
     }
-  }, []);
+  }, [refreshDetail]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -221,6 +247,7 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
       fetchPreviews: getPreviews,
       fetchSchedules: getSchedules,
       fetchGames: getGames,
+      fetchDetail: getDetail,
       visibilityThrottleMs: VISIBILITY_THROTTLE_MS,
     });
     syncControllerRef.current = controller;
@@ -298,46 +325,18 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
       .then((result) => applySyncResult(result));
   }, [view, visibleRange, initialDate, applySyncResult]);
 
-  async function selectEvent(item: Schedule) {
-    historyRequest.current?.abort();
-    const request = new AbortController();
-    historyRequest.current = request;
+  function selectEvent(item: Schedule) {
+    selectedId.current = item.id;
     setSelected(item);
     setChanges([]);
     setRelations(null);
-    setRelationsError(false);
-    setHistoryStatus("正在加载变更记录…");
-    const visibilityQuery = "?hide_other_activities=false";
-    if (item.kind === "version" || item.version) {
-      void fetch("/backend/events/" + item.id + "/relations" + visibilityQuery, { signal: request.signal })
-        .then((response) => {
-          if (!response.ok) throw new Error();
-          return response.json() as Promise<Relations>;
-        })
-        .then((data) => {
-          if (!request.signal.aborted) setRelations(data);
-        })
-        .catch(() => {
-          if (!request.signal.aborted) setRelationsError(true);
-        });
-    }
-    try {
-      const response = await fetch("/backend/events/" + item.id + "/history" + visibilityQuery, {
-        signal: request.signal,
-      });
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!request.signal.aborted) {
-        setChanges(data);
-        setHistoryStatus("");
-      }
-    } catch {
-      if (!request.signal.aborted) setHistoryStatus("变更记录暂时无法加载。");
-    }
+    setHistoryStatus("正在加载日程详情…");
+    void refreshDetail();
   }
 
   function closeDetail() {
-    historyRequest.current?.abort();
+    selectedId.current = null;
+    syncControllerRef.current?.cancelDetail();
     setSelected(null);
   }
 
@@ -628,7 +627,6 @@ export default function Calendar({ initialDate }: { initialDate: string; initial
         selected={selected}
         initialDate={initialDate}
         relations={relations}
-        relationsError={relationsError}
         changes={changes}
         historyStatus={historyStatus}
         onClose={closeDetail}

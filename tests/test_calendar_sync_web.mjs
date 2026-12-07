@@ -4,7 +4,6 @@ import {
   POLL_INTERVAL_MS,
   VISIBILITY_THROTTLE_MS,
   createCalendarSyncController,
-  mergeActiveScheduleSelection,
   reconcileTimelinePreviews,
 } from "../apps/web/app/calendar-sync.ts";
 
@@ -334,11 +333,50 @@ test("visibility throttling, overlap guard, and targeted scope sync prevent wast
   await slowVis;
 });
 
-test("mergeActiveScheduleSelection updates open schedule details when refreshed data changes", () => {
-  const openItem = makeSchedule({ id: 42, title: "旧标题", ends_on: "2026-12-10", ends_at: "12:00" });
-  const updatedItem = makeSchedule({ id: 42, title: "延长后标题", ends_on: "2026-12-15", ends_at: "23:59" });
+test("detail refresh distinguishes scope changes, network failures and withdrawal", async () => {
+  const schedule = makeSchedule({ id: 42, starts_on: "2027-01-15" });
+  const detail = { status: "available", schedule, relations: { activities: [] }, changes: [] };
+  let response = detail;
+  const controller = createCalendarSyncController({
+    fetchSchedules: async () => [],
+    fetchPreviews: async () => [],
+    fetchDetail: async (id) => {
+      assert.equal(id, 42);
+      if (response instanceof Error) throw response;
+      return response;
+    },
+  });
+  const scope = { view: "list", listFrom: "2026-12-01", listEnd: "2026-12-31" };
+  assert.deepEqual(await controller.sync({ reason: "scope", initialDate: scope.listFrom, scope }), {
+    list: { ok: true, data: [] },
+  });
+  assert.deepEqual(await controller.refreshDetail(42), { ok: true, data: detail });
+  response = new Error("offline");
+  assert.deepEqual(await controller.refreshDetail(42), { ok: false });
+  response = { status: "unavailable" };
+  assert.deepEqual(await controller.refreshDetail(42), { ok: true, data: response });
+  controller.dispose();
+});
 
-  assert.equal(mergeActiveScheduleSelection(null, [updatedItem]), null);
-  assert.equal(mergeActiveScheduleSelection(openItem, [makeSchedule({ id: 99 })]), openItem);
-  assert.deepEqual(mergeActiveScheduleSelection(openItem, null, [updatedItem]), updatedItem);
+test("a superseded or closed detail request cannot apply even if its fetch completes", async () => {
+  const pending = [];
+  const controller = createCalendarSyncController({
+    fetchSchedules: async () => [],
+    fetchPreviews: async () => [],
+    fetchDetail: (id, signal) => {
+      const request = deferred();
+      pending.push({ id, signal, ...request });
+      return request.promise;
+    },
+  });
+  const first = controller.refreshDetail(1);
+  const second = controller.refreshDetail(2);
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].resolve({ status: "unavailable" });
+  assert.equal(await first, null);
+  controller.cancelDetail();
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].resolve({ status: "available" });
+  assert.equal(await second, null);
+  controller.dispose();
 });

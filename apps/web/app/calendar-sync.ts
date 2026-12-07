@@ -1,4 +1,4 @@
-import type { Schedule, SchedulePreview } from "./calendar-types";
+import type { Relations, Schedule, ScheduleChange, SchedulePreview } from "./calendar-types";
 
 export const POLL_INTERVAL_MS = 300_000;
 export const VISIBILITY_THROTTLE_MS = 30_000;
@@ -24,10 +24,13 @@ export type SyncBatchResult = {
 export type CalendarSyncDeps = {
   fetchPreviews: (signal: AbortSignal) => Promise<SchedulePreview[]>;
   fetchSchedules: (start: string, end: string | null, signal: AbortSignal) => Promise<Schedule[]>;
+  fetchDetail?: (id: number, signal: AbortSignal) => Promise<ScheduleDetail>;
   fetchGames?: (signal: AbortSignal) => Promise<string[]>;
   now?: () => number;
   visibilityThrottleMs?: number;
 };
+
+type RequestChannel = SyncChannel | "detail";
 
 type ChannelState = {
   seq: number;
@@ -79,29 +82,21 @@ export function reconcileTimelinePreviews(
   return result;
 }
 
-export function mergeActiveScheduleSelection(
-  selected: Schedule | null,
-  ...collections: (readonly Schedule[] | null | undefined)[]
-): Schedule | null {
-  if (!selected) return null;
-  for (const collection of collections) {
-    if (!collection) continue;
-    const match = collection.find((item) => item.id === selected.id);
-    if (match) return match;
-  }
-  return selected;
-}
+export type ScheduleDetail =
+  | { status: "unavailable" }
+  | { status: "available"; schedule: Schedule; relations: Relations; changes: ScheduleChange[] };
 
 export function createCalendarSyncController(deps: CalendarSyncDeps) {
   const now = deps.now ?? (() => Date.now());
   const visibilityThrottleMs = deps.visibilityThrottleMs ?? VISIBILITY_THROTTLE_MS;
 
-  const channels: Record<SyncChannel, ChannelState> = {
+  const channels: Record<RequestChannel, ChannelState> = {
     previews: { seq: 0, controller: null },
     agenda: { seq: 0, controller: null },
     list: { seq: 0, controller: null },
     calendar: { seq: 0, controller: null },
     games: { seq: 0, controller: null },
+    detail: { seq: 0, controller: null },
   };
 
   let backgroundInFlight = false;
@@ -109,9 +104,9 @@ export function createCalendarSyncController(deps: CalendarSyncDeps) {
   let disposed = false;
 
   function startChannel<T>(
-    channel: SyncChannel,
+    channel: RequestChannel,
     run: (signal: AbortSignal) => Promise<T>,
-  ): Promise<{ channel: SyncChannel; seq: number; controller: AbortController; result: ChannelResult<T> }> {
+  ): Promise<{ channel: RequestChannel; seq: number; controller: AbortController; result: ChannelResult<T> }> {
     const state = channels[channel];
     state.controller?.abort();
     const controller = new AbortController();
@@ -186,7 +181,7 @@ export function createCalendarSyncController(deps: CalendarSyncDeps) {
     };
 
     const tasks: Promise<{
-      channel: SyncChannel;
+      channel: RequestChannel;
       seq: number;
       controller: AbortController;
       result: ChannelResult<unknown>;
@@ -252,9 +247,24 @@ export function createCalendarSyncController(deps: CalendarSyncDeps) {
     }
   }
 
+  function cancelDetail() {
+    const state = channels.detail;
+    state.seq += 1;
+    state.controller?.abort();
+    state.controller = null;
+  }
+
+  async function refreshDetail(id: number): Promise<ChannelResult<ScheduleDetail> | null> {
+    const fetchDetail = deps.fetchDetail;
+    if (disposed || !fetchDetail) return null;
+    const entry = await startChannel("detail", (signal) => fetchDetail(id, signal));
+    if (disposed || entry.controller.signal.aborted || entry.seq !== channels.detail.seq) return null;
+    return entry.result;
+  }
+
   function dispose() {
     disposed = true;
-    for (const channel of Object.keys(channels) as SyncChannel[]) {
+    for (const channel of Object.keys(channels) as RequestChannel[]) {
       channels[channel].seq += 1;
       channels[channel].controller?.abort();
       channels[channel].controller = null;
@@ -263,6 +273,8 @@ export function createCalendarSyncController(deps: CalendarSyncDeps) {
 
   return {
     sync,
+    refreshDetail,
+    cancelDetail,
     dispose,
   };
 }

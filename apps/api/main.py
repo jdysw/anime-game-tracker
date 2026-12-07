@@ -179,10 +179,20 @@ def events(start: date, end: date | None = None,
         if end is not None:
             version_query = version_query.where(Event.starts_on < end)
         context = VersionContext(db.execute(version_query))
-        return [
+        result = [
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
+    if any(item["kind"] in {"banner", "version"} for item in result):
+        titles = {
+            preview["event_id"]: preview["title"]
+            for preview in _schedule_preview_rows(start)
+            if preview["event_id"] is not None
+        }
+        for item in result:
+            if item["id"] in titles:
+                item["title"] = titles[item["id"]]
+    return result
 
 
 @app.get("/banner-previews")
@@ -193,111 +203,126 @@ def upcoming_banners(as_of: date | None = None):
 @app.get("/schedule-previews")
 def upcoming_previews(as_of: date | None = None, kind: Literal["banner", "version"] | None = None):
     today = as_of or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    return _schedule_preview_rows(today, kind, include_cycle_estimates=True)
+
+
+def _schedule_preview_rows(today, kind=None, *, include_cycle_estimates=False):
     with Session(engine) as db:
-        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
-        snapshots = db.execute(
-            select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
+        return _read_schedule_previews(db, today, kind, include_cycle_estimates=include_cycle_estimates)
+
+
+def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=False):
+    latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+    snapshots = db.execute(
+        select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
+        .join(Announcement).join(Source).where(
+            Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
+            AnnouncementRevision.id.in_(latest_revisions),
+        )
+    ).all()
+    decisions = {
+        item.candidate_key: item
+        for item in db.scalars(select(ForecastDecision))
+    }
+    catalog = with_community_updates(snapshots, decisions)
+    for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
+        if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:
+            continue
+        earliest_day, latest_day = date_window(item.day)
+        aliases = tuple(derive_manual_preview_aliases(item.kind, item.title, item.aliases)) or (item.title,)
+        catalog.append(SchedulePreview(
+            id=f"manual-{item.id}",
+            game=item.game,
+            version=normalize_preview_version(item.version),
+            kind=item.kind,
+            phase=(item.phase or "") if item.kind == "banner" else "",
+            pool=(item.pool if item.pool in {"role", "weapon"} else "role") if item.kind == "banner" else "",
+            title=item.title,
+            aliases=aliases,
+            earliest=earliest_day,
+            latest=latest_day,
+            source=item.source,
+            url=item.url,
+            estimate=item.estimate,
+            estimated_on=None if item.official else item.day,
+            announced_on=item.day if item.official else None,
+            official=bool(item.official),
+        ))
+    active = [preview for preview in catalog if today.isoformat() <= preview.latest
+              and (kind is None or preview.kind == kind)]
+    previews: list[dict] = []
+    if active:
+        sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
+        earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
+        latest = date.fromisoformat(max(preview.latest for preview in catalog))
+        rows = db.execute(active_schedules().where(
+            (Source.key.in_(sources)) | (Event.kind == "launch"),
+            Event.kind.in_({"activity", "version", "launch"}),
+            Event.starts_on >= earliest, Event.starts_on <= latest,
+        )).all()
+        announcements = db.execute(
+            select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
             .join(Announcement).join(Source).where(
-                Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
+                Source.key.in_(sources), Source.region == "CN",
+                AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
+                AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
                 AnnouncementRevision.id.in_(latest_revisions),
             )
         ).all()
-        decisions = {
-            item.candidate_key: item
-            for item in db.scalars(select(ForecastDecision))
-        }
-        catalog = with_community_updates(snapshots, decisions)
-        for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
-            if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:
-                continue
-            earliest_day, latest_day = date_window(item.day)
-            aliases = tuple(derive_manual_preview_aliases(item.kind, item.title, item.aliases)) or (item.title,)
-            catalog.append(SchedulePreview(
-                id=f"manual-{item.id}",
-                game=item.game,
-                version=normalize_preview_version(item.version),
-                kind=item.kind,
-                phase=(item.phase or "") if item.kind == "banner" else "",
-                pool=(item.pool if item.pool in {"role", "weapon"} else "role") if item.kind == "banner" else "",
-                title=item.title,
-                aliases=aliases,
-                earliest=earliest_day,
-                latest=latest_day,
-                source=item.source,
-                url=item.url,
-                estimate=item.estimate,
-                estimated_on=None if item.official else item.day,
-                announced_on=item.day if item.official else None,
-                official=bool(item.official),
-            ))
-        active = [preview for preview in catalog if today.isoformat() <= preview.latest
-                  and (kind is None or preview.kind == kind)]
-        previews: list[dict] = []
-        if active:
-            sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
-            earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
-            latest = date.fromisoformat(max(preview.latest for preview in catalog))
-            rows = db.execute(active_schedules().where(
-                (Source.key.in_(sources)) | (Event.kind == "launch"),
-                Event.kind.in_({"activity", "version", "launch"}),
-                Event.starts_on >= earliest, Event.starts_on <= latest,
-            )).all()
-            announcements = db.execute(
-                select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
-                .join(Announcement).join(Source).where(
-                    Source.key.in_(sources), Source.region == "CN",
-                    AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
-                    AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
-                    AnnouncementRevision.id.in_(latest_revisions),
-                )
-            ).all()
-            previews = schedule_previews(rows, announcements, active, catalog)
-        if kind in (None, "version"):
-            recent_versions = db.execute(active_schedules().where(
-                Event.kind == "version",
-                Event.starts_on >= today - timedelta(days=90),
-            )).all()
-            previews.extend(estimate_cycle_versions(recent_versions, previews, today))
-        return previews
+        previews = schedule_previews(rows, announcements, active, catalog)
+    if include_cycle_estimates and kind in (None, "version"):
+        recent_versions = db.execute(active_schedules().where(
+            Event.kind == "version",
+            Event.starts_on >= today - timedelta(days=90),
+        )).all()
+        previews.extend(estimate_cycle_versions(recent_versions, previews, today))
+    return previews
 
 
 @app.get("/events/{event_id}/relations")
 def event_relations(event_id: int, hide_other_activities: bool = True):
     with Session(engine) as db:
+        return _event_relations(db, event_id, hide_other_activities)
+
+
+def _event_relations(db, event_id, hide_other_activities, *, row=None, context=None):
+    if row is None:
         row = db.execute(active_schedules().where(Event.id == event_id)).first()
-        if row is None or not is_public(row, hide_other_activities):
-            raise HTTPException(404, "事件不存在")
-        event, source, revision, _ = row
-        if event.kind not in ("activity", "version"):
-            return {"version": None, "activities": [], "phases": [], "sources": []}
-        game = actual_game_name(source, revision)
-        if game is None:
-            return {"version": None, "activities": [], "phases": [], "sources": []}
-        query = active_schedules().where((Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES))
+    if row is None or not is_public(row, hide_other_activities):
+        raise HTTPException(404, "事件不存在")
+    event, source, revision, _ = row
+    if event.kind not in ("activity", "version"):
+        return {"version": None, "activities": [], "phases": [], "sources": []}
+    game = actual_game_name(source, revision)
+    if game is None:
+        return {"version": None, "activities": [], "phases": [], "sources": []}
+    query = active_schedules().where((Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES))
+    if context is None:
         context = VersionContext(db.execute(query.where(
             Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
             Event.starts_on <= event.starts_on + LOOKBACK,
         )))
-        if event.kind == "activity":
-            parent = context.for_activity(row)
-            return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
-        canonical = context.canonical[event.id]
-        primary = canonical[0]
-        parent = context.for_phase(canonical)
-        activities = db.execute(query.where(
-            Event.kind == "activity", Event.starts_on >= primary.starts_on,
-            Event.starts_on <= primary.starts_on + LOOKBACK,
-        ).order_by(Event.starts_on, Event.id))
-        return {
-            "version": schedule(parent, context) if parent else None,
-            "activities": [schedule(activity, context) for activity in activities
-                           if is_public(activity, hide_other_activities) and (match := context.for_activity(activity))
-                           and match[0].id == primary.id],
-            "phases": [schedule(phase, context) for phase in context.by_game[game]
-                       if (match := context.for_phase(phase)) and match[0].id == primary.id],
-            "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
-                        for other in context.same_version_sources[primary.id]],
-        }
+    if event.kind == "activity":
+        parent = context.for_activity(row)
+        return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
+    canonical = context.canonical[event.id]
+    primary = canonical[0]
+    parent = context.for_phase(canonical)
+    activities = db.execute(query.where(
+        Event.kind == "activity", Event.starts_on >= primary.starts_on,
+        Event.starts_on <= primary.starts_on + LOOKBACK,
+    ).order_by(Event.starts_on, Event.id))
+    return {
+        "version": schedule(parent, context) if parent else None,
+        "activities": [schedule(activity, context) for activity in activities
+                       if is_public(activity, hide_other_activities) and (match := context.for_activity(activity))
+                       and match[0].id == primary.id],
+        "phases": [schedule(phase, context) for phase in context.by_game[game]
+                   if (match := context.for_phase(phase)) and match[0].id == primary.id],
+        "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
+                    for other in context.same_version_sources[primary.id]],
+    }
+
 
 
 @app.get("/health/collectors")
@@ -393,32 +418,62 @@ def games() -> list[str]:
 @app.get("/events/{event_id}/history")
 def history(event_id: int, hide_other_activities: bool = True):
     with Session(engine) as db:
-        event = db.get(Event, event_id)
-        if event is None:
-            raise HTTPException(404, "事件不存在")
-        revision = db.get(AnnouncementRevision, event.evidence_id)
-        announcement = db.get(Announcement, revision.announcement_id)
-        source = db.get(Source, announcement.source_key)
-        if not is_public((event, source, revision, announcement), hide_other_activities):
-            raise HTTPException(404, "事件不存在")
-        query = select(EventRevision, AnnouncementRevision, Announcement, Source).select_from(EventRevision).join(
-            AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
-        ).join(Announcement).join(Source).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
-        related = defaultdict(dict)
-        sources = select(EventProposalReview, AnnouncementRevision, Source, Announcement).join(
-            AnnouncementRevision, EventProposalReview.announcement_revision_id == AnnouncementRevision.id,
-        ).join(Announcement).join(Source).where(
-            EventProposalReview.event_id == event_id,
-            EventProposalReview.linked_event_revision_id.is_not(None),
-        ).order_by(EventProposalReview.id.desc())
-        for review, revision, linked_source, linked in db.execute(sources):
-            related[review.linked_event_revision_id].setdefault(
-                revision.announcement_id,
-                {"source": linked_source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
-            )
-        return [
-            {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
-             "related_sources": list(related[change.id].values()),
-             **event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))}
-            for change, revision, announcement, source in db.execute(query)
-        ]
+        return _event_history(db, event_id, hide_other_activities)
+
+
+def _event_history(db, event_id, hide_other_activities, *, row=None):
+    if row is None:
+        row = db.execute(active_schedules().where(Event.id == event_id)).first()
+    if row is None or not is_public(row, hide_other_activities):
+        raise HTTPException(404, "事件不存在")
+    event = row[0]
+    query = select(EventRevision, AnnouncementRevision, Announcement, Source).select_from(EventRevision).join(
+        AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id,
+    ).join(Announcement).join(Source).where(EventRevision.event_id == event_id).order_by(EventRevision.id.desc())
+    related = defaultdict(dict)
+    sources = select(EventProposalReview, AnnouncementRevision, Source, Announcement).join(
+        AnnouncementRevision, EventProposalReview.announcement_revision_id == AnnouncementRevision.id,
+    ).join(Announcement).join(Source).where(
+        EventProposalReview.event_id == event_id,
+        EventProposalReview.linked_event_revision_id.is_not(None),
+    ).order_by(EventProposalReview.id.desc())
+    for review, revision, linked_source, linked in db.execute(sources):
+        related[review.linked_event_revision_id].setdefault(
+            revision.announcement_id,
+            {"source": linked_source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
+        )
+    return [
+        {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
+         "related_sources": list(related[change.id].values()),
+         **event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))}
+        for change, revision, announcement, source in db.execute(query)
+    ]
+
+
+@app.get("/events/{event_id}/detail")
+def event_detail(event_id: int):
+    with engine.connect() as connection, Session(bind=connection) as db:
+        # PostgreSQL's default READ COMMITTED takes a new snapshot per statement.
+        if connection.dialect.name == "postgresql":
+            connection.execution_options(isolation_level="REPEATABLE READ")
+        elif connection.dialect.name == "sqlite":
+            # sqlite3 legacy transaction mode does not begin on a SELECT.
+            connection.exec_driver_sql("BEGIN")
+        row = db.execute(active_schedules().where(Event.id == event_id)).first()
+        if row is None or not is_public(row, False):
+            return {"status": "unavailable"}
+        event, source, revision, _ = row
+        game = display_game_name(source, revision)
+        context = VersionContext(db.execute(active_schedules().where(
+            Event.kind == "version", Event.starts_on >= event.starts_on - LOOKBACK,
+            Event.starts_on <= event.starts_on + LOOKBACK,
+            (Source.game == game) | Source.key.in_(MULTI_GAME_SOURCES),
+        )))
+        item = schedule(row, context)
+        relations = _event_relations(db, event_id, False, row=row, context=context)
+        changes = _event_history(db, event_id, False, row=row)
+        if item["kind"] in {"banner", "version"}:
+            for preview in _read_schedule_previews(db, event.starts_on, item["kind"]):
+                if preview["event_id"] == event_id:
+                    item["title"] = preview["title"]
+        return {"status": "available", "schedule": item, "relations": relations, "changes": changes}

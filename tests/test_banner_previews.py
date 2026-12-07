@@ -1,3 +1,4 @@
+import pytest
 from datetime import date
 
 from fastapi.testclient import TestClient
@@ -161,13 +162,18 @@ def test_version_forecast_is_replaced_by_official_release_then_published_event(t
         assert official["title"] == "1.6版本「绯愿的终幕曲」"
         assert official["estimate"] is None
 
-        add_revision(4, "1.6版本「绯愿的终幕曲」更新公告", "", kind="version")
+        add_revision(4, "1.6版本更新公告", "", kind="version")
         published = nte()
         assert (published["status"], published["starts_on"], published["url"]) == (
             "confirmed", "2026-12-19", f"{url}/4",
         )
         events = client.get("/events", params={"start": "2026-12-19", "kind": "version"}).json()
-        assert any(event["id"] == published["event_id"] for event in events)
+        formal = next(event for event in events if event["id"] == published["event_id"])
+        assert formal["title"] == published["title"] == "1.6版本「绯愿的终幕曲」"
+        add_revision(5, "1.6版本「官方更名」更新公告", "")
+        assert nte()["title"] == "1.6版本「官方更名」"
+        corrected = client.get(f"/events/{published['event_id']}/detail").json()
+        assert corrected["schedule"]["title"] == "1.6版本「官方更名」"
         assert all(row["kind"] == "banner" for row in client.get("/banner-previews", params=params).json())
     engine.dispose()
 
@@ -294,7 +300,13 @@ def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("title", "body", "expected"), [
+    ("《原神》7.3版本「她所眷爱的世界」前瞻特别节目回顾长图",
+     "7.3版本「她所眷爱的世界」将于12月16日正式上线。", "7.3版本「她所眷爱的世界」"),
+    ("7.3版本更新预告", "7.3版本将于12月16日正式上线。", "7.3版本「她所眷爱的世界」"),
+    ("7.3版本更新预告", "7.3版本「官方新名称」将于12月16日正式上线。", "7.3版本「官方新名称」"),
+])
+def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monkeypatch, title, body, expected):
     engine = create_engine(f"sqlite:///{tmp_path / 'genshin_ver.db'}")
     Base.metadata.create_all(engine)
     monkeypatch.setattr(main, "engine", engine)
@@ -307,8 +319,7 @@ def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monk
         db.flush()
         db.add(AnnouncementRevision(
             id=1, announcement_id=1, digest="opus-1",
-            title="《原神》7.3版本「她所眷爱的世界」前瞻特别节目回顾长图",
-            body="7.3版本「她所眷爱的世界」将于12月16日正式上线。",
+            title=title, body=body,
             url=url, observed_at="2026-12-06", content_kind="official_article",
         ))
 
@@ -316,7 +327,7 @@ def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monk
         rows = client.get("/schedule-previews", params={"as_of": "2026-12-06", "kind": "version"}).json()
         genshin = next(row for row in rows if row["game"] == "原神" and row["version"] == "7.3")
         assert genshin["status"] == "official_preview"
-        assert genshin["title"] == "7.3版本「她所眷爱的世界」"
+        assert genshin["title"] == expected
         assert genshin["announced_on"] == "2026-12-16"
     engine.dispose()
 
@@ -562,3 +573,19 @@ def test_manual_weapon_and_role_banner_previews_replace_independently_by_pool(tm
         assert final[f"manual-{zzz_role_id}"]["event_id"] is None
     engine.dispose()
 
+
+def test_banner_title_preserves_details_until_official_lineup_replaces_them():
+    from dataclasses import replace
+
+    from apps.api.banner_previews import PREVIEWS, _preview_title
+
+    preview = replace(next(item for item in PREVIEWS if item.game == "原神" and item.kind == "banner"),
+                      title="「旧池」祈愿 · 角色甲 / 角色乙")
+    assert _preview_title(preview, preview.title, "7.3版本卡池预告") == preview.title
+    assert _preview_title(preview, preview.title, "「旧池」祈愿即将开启") == preview.title
+    assert _preview_title(preview, preview.title, "「新池」祈愿") == "「新池」祈愿 · 角色甲 / 角色乙"
+    assert _preview_title(preview, preview.title, "「旧池」祈愿：「角色甲」概率UP！") == preview.title
+    assert _preview_title(preview, preview.title, "「旧池」祈愿：角色乙取消UP") == "「旧池」祈愿 · 角色甲"
+    assert _preview_title(
+        preview, preview.title, "「新池」祈愿：「角色丙」概率UP！", complete_lineup=True,
+    ) == "「新池」祈愿 · 角色丙"

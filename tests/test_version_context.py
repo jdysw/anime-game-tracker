@@ -70,8 +70,10 @@ def test_version_projection_links_activities_and_keeps_duplicate_announcement_ev
         assert client.get("/events/3/relations", params=show_all).json()["version"]["id"] == 1
 
 
-def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch, tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'detail.db'}")
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     Base.metadata.create_all(engine)
     monkeypatch.setattr(main, "engine", engine)
     stamp = "2026-12-01T10:00:00+08:00"
@@ -153,6 +155,42 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
             change, = client.get(f"/events/{event_id}/history", params=params).json()
             assert change["kind"] == rows[event_id]["kind"]
             assert change["evidence"] == rows[event_id]["evidence"]
+        endpoint = "/events/2/detail"
+        detail = client.get(endpoint).json()
+        assert detail["status"] == "available"
+        assert detail["schedule"] == rows[2]
+        assert {activity["id"] for activity in detail["relations"]["activities"]} == {5, 6}
+        assert detail["relations"]["sources"] == nte_detail["sources"]
+        with Session(engine) as db, db.begin():
+            db.get(Event, 5).active = False
+            event = db.get(Event, 2)
+            event.starts_on = date(2026, 12, 5)
+            revision = db.get(AnnouncementRevision, 2)
+            revision.url = "https://example.test/updated"
+            db.add(EventRevision(event_id=2, evidence_id=2, title=event.title, kind=event.kind,
+                                 starts_on=event.starts_on, active=True))
+        assert 2 not in {row["id"] for row in client.get(
+            "/events", params={"start": "2026-12-01", "end": "2026-12-04"},
+        ).json()}
+        updated = client.get(endpoint).json()
+        assert updated["status"] == "available"
+        assert updated["schedule"]["starts_on"] == updated["changes"][0]["starts_on"] == "2026-12-05"
+        assert updated["schedule"]["evidence"]["url"] == "https://example.test/updated"
+        assert updated["relations"]["activities"] == []
+        original_relations = main._event_relations
+
+        def withdraw_before_reading_relations(*args, **kwargs):
+            with Session(engine) as db, db.begin():
+                db.get(Event, 2).active = False
+                db.get(AnnouncementRevision, 2).url = "https://example.test/withdrawn"
+            return original_relations(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(main, "_event_relations", withdraw_before_reading_relations)
+            during = client.get(endpoint).json()
+        assert during == updated
+        assert client.get(endpoint).json() == {"status": "unavailable"}
+        assert client.get("/events/2/history", params={"hide_other_activities": False}).status_code == 404
     engine.dispose()
 
 

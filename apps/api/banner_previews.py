@@ -305,15 +305,19 @@ def _official_match(preview, row, edition, catalog):
                 and (not reused or preview.earliest <= starts <= preview.latest)):
             return True
 
-    # An explicit phase announcement can supersede a predicted lineup even when its names change.
+    return bool(versions and preview.earliest <= starts <= preview.latest
+                and _explicit_banner_slot(preview, title, edition))
+
+
+def _explicit_banner_slot(preview, title, edition):
+    # A complete lineup for a unique slot can correct names without matching old aliases.
     phases = {phase for phase in PHASES if phase in title}
     slot_phases = set(PHASES.get(preview.phase, (preview.phase,)))
     same_slot = [item for item in edition if item.phase in slot_phases and item.pool == preview.pool]
-    return bool(versions and preview.earliest <= starts <= preview.latest and re.search(r"一览|汇总", title)
-                and phases and phases <= slot_phases and len(same_slot) == 1)
+    return bool(re.search(r"一览|汇总", title) and phases and phases <= slot_phases and len(same_slot) == 1)
 
 
-def _official_announcement(preview, row):
+def _official_announcement(preview, row, edition=()):
     revision, source, announcement = row
     if not _official_source(preview, source, revision, announcement):
         return False
@@ -333,7 +337,9 @@ def _official_announcement(preview, row):
         earliest = date.fromisoformat(preview.earliest) - timedelta(days=14)
         if not stamp or not earliest.isoformat() <= stamp[1] <= preview.latest:
             return False
-    return _mentions(title, preview.aliases)
+    return _mentions(title, preview.aliases) or bool(
+        versions and _explicit_banner_slot(preview, title, edition)
+    )
 
 
 def _edition_anchors(rows, announcements, catalog):
@@ -408,16 +414,106 @@ def _edition_anchors(rows, announcements, catalog):
     return anchors
 
 
-def _preview_title(preview: SchedulePreview, verified_title: str | None) -> str:
-    fallback = normalize_event_title(preview.game, preview.kind, preview.title) or preview.title
-    if not verified_title:
-        return fallback
-    normalized = normalize_event_title(preview.game, preview.kind, verified_title)
-    if not normalized:
-        return fallback
-    if preview.kind == "version" and preview.version and version_number(normalized) != preview.version:
-        return fallback
-    return normalized
+COMPLETE_BANNER_LINEUP = re.compile(r"(?:卡池|祈愿|跃迁|寻访|招募|频段|阵容)(?:名单|阵容)?(?:一览|汇总|完整名单)")
+BANNER_TARGET_CANCELLED = r"(?:取消(?:概率)?\s*UP|不再(?:参与|加入|进入)(?:本期|该期)?(?:卡池|祈愿|跃迁|寻访)|不再(?:概率)?\s*UP)"
+
+
+def _banner_targets(text: str) -> list[str]:
+    return [item.strip() for item in re.split(r"\s*/\s*|、", text) if item.strip()]
+
+
+def _banner_target_name(target: str) -> str:
+    return re.sub(r"[（(]返场[）)]$", "", target).strip("「」『』【】 ")
+
+
+def _banner_target_cancelled(target: str, statement: str) -> bool:
+    name = _banner_target_name(target)
+    if not name:
+        return False
+    pattern = rf"(?:^|[：:。；！、，\s「『【]){re.escape(name)}[」』】]?\s*{BANNER_TARGET_CANCELLED}(?=$|[。；！、，\s])"
+    return bool(re.search(pattern, statement, flags=re.IGNORECASE | re.MULTILINE))
+
+
+def _without_cancelled_banner_targets(title: str, statement: str) -> str:
+    pool, separator, targets = title.partition(" · ")
+    if not separator:
+        return "卡池预告" if _banner_target_cancelled(title, statement) else title
+    if _banner_target_cancelled(pool, statement):
+        return targets
+    names = _banner_targets(targets)
+    remaining = [target for target in names if not _banner_target_cancelled(target, statement)]
+    if len(remaining) == len(names):
+        return title
+    return f"{pool} · {' / '.join(remaining)}" if remaining else pool
+
+
+def _preview_title(preview: SchedulePreview, previous: str, official: str, *, complete_lineup=False) -> str:
+    candidate = normalize_event_title(preview.game, preview.kind, official)
+    if not candidate:
+        return previous
+    if preview.kind == "version":
+        if version_number(candidate) != preview.version or version_phase(candidate):
+            return previous
+        # A date-only notice does not supersede an earlier version name.
+        return candidate if "版本「" in candidate or "版本「" not in previous else previous
+
+    if GENERIC_BANNER_ALIAS.fullmatch(re.sub(r"(?:开启|预告|公告|说明)$", "", candidate).strip()):
+        return previous
+    updated = _without_cancelled_banner_targets(previous, official)
+    if updated != previous or re.search(BANNER_TARGET_CANCELLED, official, flags=re.IGNORECASE):
+        return updated
+    new_pool, new_separator, new_targets = candidate.partition(" · ")
+    old_pool, old_separator, old_targets = previous.partition(" · ")
+    if new_separator:
+        if complete_lineup or not old_separator:
+            return candidate
+        if _mentions(new_pool, (_banner_target_name(old_targets),)):
+            old_targets = old_pool
+        targets = {}
+        for target in _banner_targets(new_targets) + _banner_targets(old_targets):
+            targets.setdefault(_banner_target_name(target), target)
+        return f"{new_pool} · {' / '.join(targets.values())}"
+    if " · " in previous:
+        # The catalog contains both pool-first and character-first titles.
+        # A notice naming just one of those components supplies no replacement.
+        aliases = derive_manual_preview_aliases("banner", previous)[1:]
+        if _mentions(candidate, aliases):
+            return previous
+        if candidate.endswith("祈愿") and old_pool.endswith("祈愿"):
+            return f"{candidate} · {old_targets}"
+    return candidate
+
+
+def _announcement_titles(preview, revision):
+    if preview.kind == "version":
+        # Restrict body evidence to the explicit subject of a release statement.
+        for line in revision.body.splitlines():
+            for match in VERSION_RELEASE.finditer(line):
+                subject = re.split(r"[。；！]", line[:match.start()])[-1]
+                if re.search(r"^\s*[vV]?\d+\.\d+\s*版本\s*[「『【]", subject):
+                    yield subject
+    yield revision.title
+
+
+def _official_title_announcement(preview, row, edition):
+    if _official_announcement(preview, row, edition):
+        return True
+    revision, source, announcement = row
+    if not _official_source(preview, source, revision, announcement):
+        return False
+    if preview.kind == "banner":
+        if set(VERSION.findall(revision.title)) != {preview.version}:
+            return False
+        # A standalone correction must identify one catalog entry unambiguously.
+        affected = []
+        for item in edition:
+            title = normalize_event_title(item.game, item.kind, item.title) or item.title
+            if _without_cancelled_banner_targets(title, revision.title) != title:
+                affected.append(item.id)
+        return affected == [preview.id]
+    title = normalize_event_title(preview.game, preview.kind, revision.title)
+    return bool(version_number(title) == preview.version and "版本「" in title
+                and not version_phase(title))
 
 
 def schedule_previews(rows, announcements, active, catalog):
@@ -433,12 +529,34 @@ def schedule_previews(rows, announcements, active, catalog):
         )
         common = {"id": preview.id, "game": preview.game, "version": preview.version, "kind": preview.kind,
                   "phase": preview.phase, "pool": preview.pool}
+        title_announcements = [
+            row for row in announcements if _official_title_announcement(preview, row, edition)
+            and urlsplit(row[2].public_url(row[0].url)).scheme in ("http", "https")
+        ]
+        verified = max(
+            (row for row in title_announcements if _official_announcement(preview, row, edition)),
+            key=lambda row: (row[0].observed_at, row[0].id), default=None,
+        )
+        title_evidence = [(row[0], None) for row in title_announcements]
+        if event is not None:
+            title_evidence.append((revision, event.title))
+        title = normalize_event_title(preview.game, preview.kind, preview.title) or preview.title
+        for evidence_revision, published_title in sorted(
+            title_evidence, key=lambda entry: (entry[0].observed_at, entry[0].id, entry[1] is None),
+        ):
+            titles = (published_title,) if published_title is not None else _announcement_titles(preview, evidence_revision)
+            complete = bool(COMPLETE_BANNER_LINEUP.search(evidence_revision.title))
+            for official_title in titles:
+                title = _preview_title(preview, title, official_title, complete_lineup=complete)
+            if preview.kind == "banner":
+                title = _without_cancelled_banner_targets(title, evidence_revision.body)
+
         if event is not None:
             url = announcement.public_url(revision.url)
             if urlsplit(url).scheme not in ("http", "https"):
                 continue
             result.append({
-                **common, "title": event.title, "status": "confirmed", "estimate": None,
+                **common, "title": title, "status": "confirmed", "estimate": None,
                 "estimated_on": None, "announced_on": None,
                 "starts_on": event.starts_on, "ends_on": event.ends_on,
                 "starts_at": event.starts_at, "ends_at": event.ends_at,
@@ -446,20 +564,10 @@ def schedule_previews(rows, announcements, active, catalog):
                 "source_checked_at": None,
             })
         else:
-            verified = max(
-                (row for row in announcements if _official_announcement(preview, row)),
-                key=lambda row: (row[0].observed_at, row[0].id), default=None,
-            )
             source_name, url = preview.source, preview.url
-            verified_title: str | None = None
             if verified:
                 revision, source, announcement = verified
-                official_url = announcement.public_url(revision.url)
-                if urlsplit(official_url).scheme in ("http", "https"):
-                    verified_title, source_name, url = revision.title, source.name, official_url
-                else:
-                    verified = None
-            title = _preview_title(preview, verified_title)
+                source_name, url = source.name, announcement.public_url(revision.url)
             announced_on = (_announced_release_day(preview, verified[0])
                             if verified and preview.kind == "version" else preview.announced_on)
             estimate = None if verified else preview.estimate
