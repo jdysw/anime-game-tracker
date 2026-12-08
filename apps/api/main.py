@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from apps.api.admin import review_router
 from apps.api.banner_previews import (
@@ -412,7 +412,10 @@ def games() -> list[str]:
         ))
         aggregate_evidence = evidence.where(
             Source.key == "gacha-core-cn",
-        ).with_only_columns(Source, AnnouncementRevision, maintain_column_froms=True).distinct()
+        ).with_only_columns(Source, AnnouncementRevision, maintain_column_froms=True).options(
+            load_only(Source.key, Source.game),
+            load_only(AnnouncementRevision.id, AnnouncementRevision.body),
+        ).distinct()
         aggregate_games = {
             game for source, revision in db.execute(aggregate_evidence)
             if (game := actual_game_name(source, revision)) is not None
