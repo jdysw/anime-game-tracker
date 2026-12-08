@@ -299,6 +299,7 @@ export default function ReviewDesk() {
   const [view, setView] = useState<"review" | "collection" | "forecasts">("review");
   const [collection, setCollection] = useState<CollectionStatus | null>(null);
   const [collectionError, setCollectionError] = useState(false);
+  const [collectionSyncedAt, setCollectionSyncedAt] = useState<Date | null>(null);
   const [forecasts, setForecasts] = useState<ForecastList | null>(null);
   const [forecastsError, setForecastsError] = useState(false);
   const authenticated = page !== null;
@@ -344,6 +345,7 @@ export default function ReviewDesk() {
         const result = await adminRequest<CollectionStatus>(token, "/collection", signal);
         if (signal?.aborted) return;
         setCollection(result);
+        setCollectionSyncedAt(new Date());
         setCollectionError(false);
       } catch {
         if (!signal?.aborted) setCollectionError(true);
@@ -492,7 +494,7 @@ export default function ReviewDesk() {
   }, [authenticated, view, queue, currentIndex, batch, token, openBatch]);
 
   const withheldInPage = (page?.batches ?? []).filter((item) => item.withheld > 0).length;
-  const succeededRuns = (collection?.runs ?? []).filter((run) => run.status === "succeeded").length;
+  const successCount = collection?.recent_successes?.length;
 
   if (!page) {
     return (
@@ -645,9 +647,15 @@ export default function ReviewDesk() {
         >
           <span className="text-xs font-medium text-muted-foreground">最近采集成功</span>
           <strong className="text-2xl font-extrabold tracking-tight text-foreground tabular-nums">
-            {collection ? `${succeededRuns}/${collection.runs.length}` : "—"}
+            {successCount === undefined ? "—" : `${successCount} 个来源`}
           </strong>
-          <span className="text-xs text-muted-foreground">每 30 秒自动同步状态</span>
+          <span className="text-xs text-muted-foreground">
+            {collectionError
+              ? "同步失败，显示上次数据"
+              : collectionSyncedAt
+                ? `已同步 ${collectionSyncedAt.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}（北京时间）`
+                : "每 30 秒自动同步状态"}
+          </span>
         </button>
       </section>
 
