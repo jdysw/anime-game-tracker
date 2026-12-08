@@ -55,7 +55,9 @@ def test_queue_attempts_persist_retry_then_success(engine, monkeypatch):
         assert [(row.task_id, row.attempt, row.status, row.error_code) for row in rows] == [
             ("test-retry", 1, "retrying", "network"), ("test-retry", 2, "succeeded", None),
         ]
-        assert collection_status(db)["alerts"] == []
+        result = collection_status(db)
+        assert result["alerts"] == []
+        assert [row["attempt"] for row in result["recent_successes"]] == [2]
     assert len(calls) == 2
 
 
@@ -70,6 +72,7 @@ def test_exhausted_retries_create_one_active_alert(engine, monkeypatch):
         assert [row["status"] for row in result["runs"]] == ["failed", "retrying", "retrying", "retrying"]
         alert, = result["alerts"]
         assert (alert["attempt"], alert["error_code"]) == (4, "network")
+        assert result["recent_successes"] == []
 
 
 def test_failure_alert_clears_after_recovery_and_requires_admin(engine, monkeypatch):
@@ -98,7 +101,10 @@ def test_failure_alert_clears_after_recovery_and_requires_admin(engine, monkeypa
         assert any(row["status"] == "skipped" for row in data["runs"])
         later = collection_runs.start_run(engine, "test", "next", 1, "scheduled")
         collection_runs.finish_run(engine, later, "succeeded", counts={"announcements": 0})
-        assert client.get("/admin/collection", headers=headers).json()["alerts"] == []
+        recovered = client.get("/admin/collection", headers=headers).json()
+        assert recovered["alerts"] == []
+        assert [row["id"] for row in recovered["recent_successes"]] == [later]
+        assert any(row["status"] == "failed" for row in recovered["runs"])
 
 
 def test_expired_running_and_missing_retry_are_reported(engine):

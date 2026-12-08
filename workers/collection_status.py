@@ -102,16 +102,18 @@ def collection_status(db):
     latest = query.add_columns(func.row_number().over(
         partition_by=run.source_key, order_by=run.id.desc(),
     ).label("position")).where(status.in_(("succeeded", "failed", "interrupted"))).subquery()
-    alerts = select(
+    latest_results = select(
         latest.c.id, latest.c.source_key, latest.c.task_id, latest.c.trigger, latest.c.attempt,
         latest.c.started_at, latest.c.finished_at, latest.c.status, latest.c.error_code, latest.c.counts,
-    ).where(latest.c.position == 1, latest.c.status != "succeeded").order_by(latest.c.id.desc())
+    ).where(latest.c.position == 1).order_by(latest.c.id.desc())
+    results = [describe(row) for row in db.execute(latest_results).mappings()]
     discovery = db.execute(query.where(
         run.source_key == "launch-discovery-cn", run.status == "succeeded",
     ).order_by(run.id.desc()).limit(1)).mappings().first()
     return {
         "runs": [describe(row) for row in db.execute(query.order_by(run.id.desc()).limit(30)).mappings()],
-        "alerts": [describe(row) for row in db.execute(alerts).mappings()],
+        "recent_successes": [row for row in results if row["status"] == "succeeded"],
+        "alerts": [row for row in results if row["status"] != "succeeded"],
         "launch_discovery": describe(discovery) if discovery else None,
         "coverage_gaps": coverage_gaps(db),
     }

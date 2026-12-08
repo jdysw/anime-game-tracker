@@ -46,6 +46,7 @@ type LaunchLead = { game_id: string; name: string; hint: string; url: string };
 
 type Run = {
   id: number;
+  task_id: string;
   source_key: string;
   trigger: keyof typeof triggers;
   attempt: number;
@@ -60,6 +61,7 @@ type CoverageGap = { game: string; reason: string; hint: string };
 
 export type CollectionStatus = {
   runs: Run[];
+  recent_successes?: Run[];
   alerts: Run[];
   launch_discovery?: Run | null;
   coverage_gaps?: CoverageGap[];
@@ -102,28 +104,34 @@ export default function CollectionMonitor({
   error: boolean;
   refresh: () => void;
 }) {
-  const [filter, setFilter] = useState<"all" | "issues" | "running">("all");
+  const [filter, setFilter] = useState<"all" | "successes" | "issues" | "running">("successes");
   const [query, setQuery] = useState("");
   const leads = status?.launch_discovery?.counts?.launch_leads;
   const normalized = query.normalize("NFKC").trim().toLowerCase();
 
-  const runs = (status?.runs ?? []).filter((run) => {
-    if (filter === "issues" && !["failed", "retrying", "interrupted"].includes(run.status)) return false;
-    if (filter === "running" && run.status !== "running") return false;
+  const history = status?.runs ?? [];
+  const successes = status?.recent_successes ?? [];
+  const issues = status?.alerts ?? [];
+  const latestAttempts = new Map<string, Run>();
+  for (const run of history) {
+    const previous = latestAttempts.get(run.task_id);
+    if (!previous || run.attempt > previous.attempt) latestAttempts.set(run.task_id, run);
+  }
+  const inProgress = [...latestAttempts.values()].filter(
+    (run) => run.status === "running" || run.status === "retrying",
+  );
+  const groups = { all: history, successes, issues, running: inProgress };
+  const runs = groups[filter].filter((run) => {
     if (!normalized) return true;
     const text = `${sourceLabel(run.source_key)} ${run.source_key} ${run.error_message ?? ""}`.toLowerCase();
     return text.includes(normalized);
   });
 
-  const issueCount = (status?.runs ?? []).filter((run) =>
-    ["failed", "retrying", "interrupted"].includes(run.status),
-  ).length;
-  const runningCount = (status?.runs ?? []).filter((run) => run.status === "running").length;
-
-  const filterPills: { key: "all" | "issues" | "running"; label: string; count: number }[] = [
-    { key: "all", label: "全部", count: status?.runs.length ?? 0 },
-    { key: "issues", label: "异常", count: issueCount },
-    { key: "running", label: "采集中", count: runningCount },
+  const filterPills: { key: keyof typeof groups; label: string; count: number }[] = [
+    { key: "successes", label: "最近成功", count: successes.length },
+    { key: "issues", label: "未恢复异常", count: issues.length },
+    { key: "running", label: "进行中", count: inProgress.length },
+    { key: "all", label: "尝试记录", count: history.length },
   ];
 
   return (
