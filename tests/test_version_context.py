@@ -122,6 +122,8 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
                 ("nte-cn", "异环官网", nte),
                 (aggregate, "聚合引擎", "聚合卡池"),
                 ("taptap-cn-launches", "TapTap", "新游开服"),
+                ("launch-only-cn", "新游官网", "仅开服官网游戏"),
+                ("uncollected-cn", "待采集官网", "待采集游戏"),
             )
         ])
         for event_id, source_key, kind, title, body, day, active in (
@@ -141,6 +143,7 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
             (14, "taptap-cn-launches", "launch", "新游公测", "游戏：仅开服游戏", 2, True),
             (15, aggregate, "activity", "3.8版本限时卡池", "游戏：聚合卡池", 2, True),
             (16, aggregate, "activity", "限时卡池", f"游戏：{reverse}", 1, True),
+            (17, "launch-only-cn", "launch", "新游公测", "", 2, True),
         ):
             url = f"https://example.test/{event_id}"
             db.add(Announcement(id=event_id, source_key=source_key, external_id=str(event_id), observed_at=stamp))
@@ -150,11 +153,15 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
                           active=active, evidence_excerpt=f"证据 {event_id}")
             db.add(Event(id=event_id, announcement_id=event_id, event_key="1", **fields))
             db.add(EventRevision(event_id=event_id, **fields))
+            if event_id == 17:
+                db.add(AnnouncementRevision(id=100, announcement_id=event_id, digest="reobserved",
+                                            title=title, url=url, body=body, observed_at="2026-12-01T10:15:00+08:00"))
+                db.add(EventRevision(event_id=event_id, **{**fields, "evidence_id": 100}))
 
     with TestClient(main.app) as client:
         params = {"start": "2026-12-01", "end": "2026-12-04"}
         rows = {row["id"]: row for row in client.get("/events", params=params).json()}
-        assert set(rows) == {1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16}
+        assert set(rows) == {1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16, 17}
         assert client.get("/events", params={"start": "2026-01-01"}).json() == []
         assert client.get("/events", params={"start": "2026-01-01", "end": "2026-12-04"}).status_code == 422
         assert {row["id"] for row in client.get("/events", params={**params, "kind": "banner"}).json()} == {
@@ -164,6 +171,8 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
         assert rows[1]["game"] == reverse
         assert rows[2]["game"] == nte
         assert rows[14]["game"] == "仅开服游戏"
+        assert rows[17]["game"] == "仅开服官网游戏"
+        assert len(client.get("/events/17/history").json()) == 1
         for event_id, game, version_id in ((4, reverse, 1), (5, nte, 2), (6, nte, 2), (10, reverse, 1)):
             row = rows[event_id]
             assert (row["game"], row["version"]["id"], row["source"]) == (game, version_id, "聚合引擎")

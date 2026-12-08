@@ -2,7 +2,7 @@ import type { Relations, Schedule, ScheduleChange, SchedulePreview } from "./cal
 
 export const POLL_INTERVAL_MS = 300_000;
 export const VISIBILITY_THROTTLE_MS = 30_000;
-export const LIST_PAGE_DAYS = 60;
+export const LIST_RANGE_DAYS = 100;
 
 const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 

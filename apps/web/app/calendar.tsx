@@ -19,7 +19,7 @@ import type { Filters, Kind } from "./calendar-filters";
 import {
   POLL_INTERVAL_MS,
   VISIBILITY_THROTTLE_MS,
-  LIST_PAGE_DAYS,
+  LIST_RANGE_DAYS,
   calendarDay,
   timeUntilCalendarDayChanges,
   createCalendarSyncController,
@@ -96,7 +96,7 @@ export function CalendarDateLabel({ initialDate }: { initialDate: string }) {
 export default function Calendar({ initialDate: serverDate }: { initialDate: string }) {
   const calendar = useRef<FullCalendar>(null);
   const selectedId = useRef<number | null>(null);
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
+  const [savedFilters, setFilters] = useState<Filters>(emptyFilters);
   const [selected, setSelected] = useState<Schedule | null>(null);
   const [visibleRange, setVisibleRange] = useState<{ start: string; end: string } | null>(null);
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
@@ -104,7 +104,6 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const [view, setView] = useState<"month" | "list">("list");
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
   const [initialDate, setCalendarDay] = useState(serverDate);
-  const [listPage, setListPage] = useState(0);
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
   const [listSyncHealthy, setListSyncHealthy] = useState(true);
@@ -119,8 +118,8 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
 
   const hydrated = useRef(false);
-  const listFrom = nextDay(initialDate, onlyNext30Days ? 0 : listPage * LIST_PAGE_DAYS);
-  const listEnd = nextDay(listFrom, onlyNext30Days ? 30 : LIST_PAGE_DAYS);
+  const listFrom = initialDate;
+  const listEnd = nextDay(listFrom, onlyNext30Days ? 30 : LIST_RANGE_DAYS);
   const scope: CalendarViewScope = useMemo(
     () =>
       view === "list"
@@ -248,8 +247,8 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   useEffect(() => {
     if (!hydrated.current) return;
     try {
-      if (filters.hiddenGames.length) {
-        window.localStorage.setItem("tracker_hidden_games", JSON.stringify(filters.hiddenGames));
+      if (savedFilters.hiddenGames.length) {
+        window.localStorage.setItem("tracker_hidden_games", JSON.stringify(savedFilters.hiddenGames));
       } else {
         window.localStorage.removeItem("tracker_hidden_games");
       }
@@ -259,13 +258,13 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
     const params = new URLSearchParams();
     if (view !== "list") params.set("view", view);
     if (onlyNext30Days) params.set("range", "30d");
-    if (filters.query.trim()) params.set("q", filters.query.trim());
-    if (filters.kinds.length) params.set("kinds", filters.kinds.join(","));
-    if (filters.games.length) params.set("games", filters.games.join(","));
+    if (savedFilters.query.trim()) params.set("q", savedFilters.query.trim());
+    if (savedFilters.kinds.length) params.set("kinds", savedFilters.kinds.join(","));
+    if (savedFilters.games.length) params.set("games", savedFilters.games.join(","));
     const qs = params.toString();
     const target = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
     window.history.replaceState(null, "", target);
-  }, [filters, view, onlyNext30Days]);
+  }, [savedFilters, view, onlyNext30Days]);
 
   useEffect(() => {
     const controller = createCalendarSyncController({
@@ -388,13 +387,6 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
     setView("list");
   }
 
-  function changeListPage(page: number) {
-    listRowsRef.current = null;
-    setListRows(null);
-    setListError(false);
-    setListPage(page);
-  }
-
   function retryChannels(targets: Partial<Record<"previews" | "agenda" | "list" | "calendar", boolean>>) {
     const controller = syncControllerRef.current;
     if (!controller) return;
@@ -408,16 +400,22 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
       .then((result) => applySyncResult(result));
   }
 
-  const hasFilters = filtersActive(filters);
-  const allGames = [
-    ...new Set([
+  const allGames = useMemo(() => {
+    const trackedScheduleGames = [...(agenda ?? []), ...(listRows ?? []), ...(calendarRows ?? [])]
+      .filter(({ kind }) => kind === "banner" || kind === "activity" || kind === "version")
+      .map(({ game }) => game);
+    return [...new Set([
       ...games,
       ...schedulePreviews.map((item) => item.game),
-      ...(agenda ?? []).map((item) => item.game),
-      ...(listRows ?? []).map((item) => item.game),
-      ...(calendarRows ?? []).map((item) => item.game),
-    ]),
-  ].sort();
+      ...trackedScheduleGames,
+    ])].sort();
+  }, [games, schedulePreviews, agenda, listRows, calendarRows]);
+  const filters = useMemo(() => ({
+    ...savedFilters,
+    games: savedFilters.games.filter((game) => allGames.includes(game)),
+    hiddenGames: savedFilters.hiddenGames.filter((game) => allGames.includes(game)),
+  }), [savedFilters, allGames]);
+  const hasFilters = filtersActive(filters);
   const visiblePreviews = reconcileTimelinePreviews(
     schedulePreviews,
     listRows,
@@ -540,24 +538,15 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                       type="checkbox"
                       checked={onlyNext30Days}
                       onChange={(event) => {
-                        changeListPage(0);
+                        listRowsRef.current = null;
+                        setListRows(null);
+                        setListError(false);
                         setOnlyNext30Days(event.target.checked);
                       }}
                       className="size-3.5 accent-[var(--primary)]"
                     />
                     <span>仅未来 30 天</span>
                   </label>
-                  <span className="text-xs text-muted-foreground">
-                    {listFrom} 至 {nextDay(listEnd, -1)}
-                  </span>
-                  {!onlyNext30Days && (
-                    <div className="flex gap-2 text-xs">
-                      <button type="button" disabled={listPage === 0} onClick={() => changeListPage(listPage - 1)}
-                        className="rounded border px-2 py-1 disabled:opacity-40">上一页</button>
-                      <button type="button" onClick={() => changeListPage(listPage + 1)}
-                        className="rounded border px-2 py-1">下一页</button>
-                    </div>
-                  )}
                 </div>
 
                 <div className="inline-flex rounded-lg border border-border bg-muted/65 p-0.5" aria-label="视图切换">

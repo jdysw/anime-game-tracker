@@ -401,35 +401,23 @@ def collector_health():
 @app.get("/games")
 def games() -> list[str]:
     with Session(engine) as db:
-        excluded_keys = (*MULTI_GAME_SOURCES, *FEEDS, "silverpalace-cn-official")
-        tracked = list(db.scalars(
-            select(Source.game).where(
-                Source.region == "CN",
-                Source.key.not_in(excluded_keys),
-                Source.game != "",
-            ).distinct().order_by(Source.game),
-        ))
+        evidence = active_schedules().where(Event.kind.in_(("version", "activity")))
         has_version_or_activity = set(db.scalars(
-            select(Source.game)
-            .join(Announcement, Announcement.source_key == Source.key)
-            .join(Event, Event.announcement_id == Announcement.id)
-            .where(
-                Source.region == "CN",
+            evidence.where(
                 Source.key.not_in(MULTI_GAME_SOURCES),
                 Source.game != "",
-                Event.active.is_(True),
-                Event.kind.in_(("version", "activity")),
             )
+            .with_only_columns(Source.game, maintain_column_froms=True)
             .distinct(),
         ))
-        aggregate_evidence = active_schedules().where(
-            Source.key == "gacha-core-cn", Event.kind.in_(("version", "activity")),
+        aggregate_evidence = evidence.where(
+            Source.key == "gacha-core-cn",
         ).with_only_columns(Source, AnnouncementRevision, maintain_column_froms=True).distinct()
         aggregate_games = {
             game for source, revision in db.execute(aggregate_evidence)
             if (game := actual_game_name(source, revision)) is not None
         }
-        return sorted(set(tracked) | has_version_or_activity | aggregate_games)
+        return sorted(has_version_or_activity | aggregate_games)
 
 
 @app.get("/events/{event_id}/history")
@@ -459,12 +447,24 @@ def _event_history(db, event_id, hide_other_activities, *, row=None):
             revision.announcement_id,
             {"source": linked_source.name, **evidence(revision, event.event_key, review.linked_evidence_excerpt, linked)},
         )
-    return [
-        {"id": change.id, "evidence": evidence(revision, event.event_key, change.evidence_excerpt, announcement),
-         "related_sources": list(related[change.id].values()),
-         **event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))}
-        for change, revision, announcement, source in db.execute(query)
-    ]
+    changes = []
+    previous = None
+    for change, revision, announcement, source in db.execute(query):
+        proof = evidence(revision, event.event_key, change.evidence_excerpt, announcement)
+        fields = event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))
+        # Snapshot IDs and observation times can change without changing the published evidence.
+        identity = (announcement.id, proof["url"], proof["title"], proof["excerpt"], fields)
+        if identity == previous:
+            linked = {item["id"]: item for item in changes[-1]["related_sources"]}
+            for item in related[change.id].values():
+                linked.setdefault(item["id"], item)
+            changes[-1]["related_sources"] = list(linked.values())
+            continue
+        changes.append({
+            "id": change.id, "evidence": proof, "related_sources": list(related[change.id].values()), **fields,
+        })
+        previous = identity
+    return changes
 
 
 @app.get("/events/{event_id}/detail")

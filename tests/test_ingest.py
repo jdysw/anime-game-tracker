@@ -61,7 +61,7 @@ def test_revision_flows_through_public_api(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def test_game_options_include_cn_sources_without_events(tmp_path, monkeypatch):
+def test_game_options_exclude_registered_sources_without_events(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
     command.upgrade(Config("alembic.ini"), "head")
     engine = make_engine()
@@ -80,6 +80,6 @@ def test_game_options_include_cn_sources_without_events(tmp_path, monkeypatch):
             ])
         with TestClient(main.app) as client:
             assert client.get("/events", params={"start": "2026-12-01", "end": "2027-01-01"}).json() == []
-            assert set(client.get("/games").json()) == {"鸣潮", "异环"}
+            assert client.get("/games").json() == []
     finally:
         engine.dispose()
