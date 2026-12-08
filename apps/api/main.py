@@ -10,6 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only
 
+from apps.api.title_normalization import normalize_event_title
+
 from apps.api.admin import review_router
 from apps.api.banner_previews import (
     OFFICIAL_SOURCES,
@@ -454,9 +456,14 @@ def _event_history(db, event_id, hide_other_activities, *, row=None):
     previous = None
     for change, revision, announcement, source in db.execute(query):
         proof = evidence(revision, event.event_key, change.evidence_excerpt, announcement)
-        fields = event_fields(change, public_kind=public_kind_for(change, display_game_name(source, revision)))
+        game = display_game_name(source, revision)
+        fields = event_fields(change, public_kind=public_kind_for(change, game))
         # Snapshot IDs and observation times can change without changing the published evidence.
-        identity = (announcement.id, proof["url"], proof["title"], proof["excerpt"], fields)
+        comparable_fields = {
+            **fields,
+            "title": normalize_event_title(game, change.kind, change.title, excerpt=proof["excerpt"] or ""),
+        }
+        identity = (announcement.id, proof["url"], proof["title"], proof["excerpt"], comparable_fields)
         if identity == previous:
             linked = {item["id"]: item for item in changes[-1]["related_sources"]}
             for item in related[change.id].values():

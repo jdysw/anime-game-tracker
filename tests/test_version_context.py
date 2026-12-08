@@ -143,7 +143,7 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
             (14, "taptap-cn-launches", "launch", "新游公测", "游戏：仅开服游戏", 2, True),
             (15, aggregate, "activity", "3.8版本限时卡池", "游戏：聚合卡池", 2, True),
             (16, aggregate, "activity", "限时卡池", f"游戏：{reverse}", 1, True),
-            (17, "launch-only-cn", "launch", "新游公测", "", 2, True),
+            (17, "launch-only-cn", "launch", "《仅开服官网游戏》首发", "", 2, True),
         ):
             url = f"https://example.test/{event_id}"
             db.add(Announcement(id=event_id, source_key=source_key, external_id=str(event_id), observed_at=stamp))
@@ -156,7 +156,9 @@ def test_game_identity_across_calendar_filters_relations_and_history(monkeypatch
             if event_id == 17:
                 db.add(AnnouncementRevision(id=100, announcement_id=event_id, digest="reobserved",
                                             title=title, url=url, body=body, observed_at="2026-12-01T10:15:00+08:00"))
-                db.add(EventRevision(event_id=event_id, **{**fields, "evidence_id": 100}))
+                db.add(EventRevision(event_id=event_id, **{
+                    **fields, "evidence_id": 100, "title": "仅开服官网游戏 · 首发",
+                }))
 
     with TestClient(main.app) as client:
         params = {"start": "2026-12-01", "end": "2026-12-04"}
