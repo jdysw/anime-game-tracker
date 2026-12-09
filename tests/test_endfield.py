@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, Source
+from apps.api.ical import calendar_feed
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 from workers.collectors.endfield import HOME_URL, article_urls, parse_article
 from workers.endfield_review import endfield_candidates, run_endfield_review
 from workers.tasks import scheduled_collections
@@ -138,3 +139,60 @@ def test_endfield_reconstruction_publishes_all_four_and_links_the_dedicated_noti
         second = client.get("/events", params={"start": "2026-12-17", "end": "2026-12-20", "kind": "banner"}).json()
         assert len(second) == 2
         assert all(row["end_hint"] == "版本更新维护前" and row["ends_on"] is None for row in second)
+
+        pool_id = next(row["id"] for row in second if "洛茜" in row["title"])
+        original_url = next(row["evidence"]["url"] for row in second if row["id"] == pool_id)
+
+        def append_notice(external_id, title, body, date_time):
+            with Session(engine) as db, db.begin():
+                announcement = db.scalar(select(Announcement).filter_by(
+                    source_key="endfield-cn", external_id=external_id,
+                ))
+                if announcement is None:
+                    announcement = Announcement(source_key="endfield-cn", external_id=external_id, observed_at=date_time)
+                    db.add(announcement)
+                    db.flush()
+                db.add(AnnouncementRevision(announcement_id=announcement.id, title=title, body=body,
+                                            digest=external_id + date_time, url=HOME_URL + "news/" + external_id,
+                                            observed_at=date_time, content_kind="official_article"))
+
+        def maintenance(clock, observation):
+            append_notice("8000", "「下一版本」版本更新说明",
+                          f"■ 更新维护时间\n2026/12/24 {clock} - 2026/12/24 12:00（UTC+8）", observation)
+
+        def detail():
+            return client.get(f"/events/{pool_id}/detail").json()
+
+        maintenance("06:00", "2026-12-20T08:00:00+08:00")
+        assert run_endfield_review(engine)["deadlines_updated"] == 2
+        initial_fill = detail()
+        assert initial_fill["schedule"]["ends_at"] == "06:00"
+        assert initial_fill["schedule"]["evidence"]["url"] == original_url
+        assert initial_fill["changes"][0]["evidence"]["url"] == HOME_URL + "news/8000"
+        assert run_endfield_review(engine).get("deadlines_updated", 0) == 0
+
+        maintenance("07:00", "2026-12-21T08:00:00+08:00")
+        assert run_endfield_review(engine)["deadlines_updated"] == 2
+        assert detail()["schedule"]["ends_at"] == "07:00"
+
+        append_notice("9000", "「绯红瑰宝」重构寻访1说明", "\n".join([
+            "开放时间：2026/12/16 12:00 - 2026/12/23 23:59（服务器时间）",
+            "「绯红瑰宝」重构寻访1中，6星干员〖洛茜〗获取概率提升。",
+        ]), "2026-12-22T08:00:00+08:00")
+        assert run_endfield_review(engine)["deadlines_updated"] == 1
+        maintenance("08:00", "2026-12-22T08:15:00+08:00")
+        assert run_endfield_review(engine)["deadlines_updated"] == 1
+        final = detail()
+        assert (final["schedule"]["ends_on"], final["schedule"]["ends_at"]) == ("2026-12-23", "23:59")
+        assert final["schedule"]["id"] == pool_id and final["schedule"]["evidence"]["url"] == original_url
+        assert final["changes"][0]["evidence"]["url"] == HOME_URL + "news/9000"
+        with Session(engine) as db:
+            latest = db.scalar(select(EventRevision).where(EventRevision.event_id == pool_id)
+                               .order_by(EventRevision.id.desc()).limit(1))
+            ics = calendar_feed(
+                [{**final["schedule"], "starts_on": date(2026, 12, 16), "ends_on": date(2026, 12, 23)}],
+                [], datetime(2026, 12, 22, tzinfo=timezone.utc), {pool_id: (latest.id, "2026-12-22T08:00:00+08:00")},
+            )
+        assert f"UID:event-{pool_id}@games.zhixia.uk" in ics
+        assert "DTEND:20261223T155900Z" in ics
+        assert "LAST-MODIFIED:20261222T000000Z" in ics

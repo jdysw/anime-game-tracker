@@ -1,8 +1,15 @@
 import re
+from collections import defaultdict
 from datetime import date, timedelta
 
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.orm import Session
+
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision
+from apps.api.title_normalization import normalize_event_title
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.publishers.event_history import record
 
 EXTRACTOR = "endfield-official-v1"
 DAY_TIME = r"(\d{4})/(\d{1,2})/(\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
@@ -112,10 +119,10 @@ def reconstruction_candidates(title, body, versions=()):
 
 def endfield_candidates(title, body, versions=()):
     lines = body.splitlines()
-    if "版本更新说明" in title:
+    if "版本更新说明" in title or "版本更新维护" in title:
         kind = "version"
         windows = [lines[index + 1] for index, line in enumerate(lines[:-1])
-                   if line.lstrip("■ ").rstrip("：:") == "更新维护时间"]
+                   if line.lstrip("■ ").rstrip("：:") in ("更新维护时间", "维护时间")]
     elif "特许寻访说明" in title:
         kind = "activity"
         windows = [line.lstrip("· ").removeprefix("开放时间：") for line in lines
@@ -163,9 +170,106 @@ def endfield_candidates(title, body, versions=()):
         return [entry]
 
 
+def _pool_name(title):
+    return normalize_event_title("明日方舟：终末地", "activity", title)
+
+
+def _guard_reconstruction_update(event, candidate):
+    end = candidate.get("end") or {}
+    return (event is not None and _pool_name(event.title) == _pool_name(candidate["title"])
+            and event.starts_on.isoformat() == candidate["start"]["day"]
+            and (event.ends_on is None or (event.ends_on.isoformat(), event.ends_at) == (end.get("day"), end.get("clock"))))
+
+
+def fill_reconstruction_deadlines(engine):
+    source_key = "endfield-cn"
+    with Session(engine) as db, db.begin():
+        if engine.dialect.name == "sqlite":
+            db.execute(text("BEGIN IMMEDIATE"))
+        pools = db.scalars(select(Event).join(Announcement).where(
+            Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "activity",
+            or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
+            Event.evidence_excerpt.contains("版本更新维护前"),
+        ).order_by(Event.id).with_for_update(of=Event)).all()
+        if not pools:
+            return 0
+
+        versions = db.execute(select(Event, AnnouncementRevision).select_from(Event)
+            .join(Announcement, Event.announcement_id == Announcement.id)
+            .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
+            .where(Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "version")
+            .order_by(Event.starts_on, Event.id)).all()
+        maintenance_evidence = set(db.scalars(select(EventRevision.evidence_id)
+            .join(Event).join(Announcement).where(Announcement.source_key == source_key, Event.kind == "version")))
+
+        latest = select(func.max(AnnouncementRevision.id)).join(Announcement).where(
+            Announcement.source_key == source_key,
+        ).group_by(AnnouncementRevision.announcement_id)
+        notices = db.scalars(select(AnnouncementRevision).where(
+            AnnouncementRevision.id.in_(latest),
+            or_(AnnouncementRevision.title.contains("重构"), AnnouncementRevision.title.contains("版本更新说明")),
+        ).order_by(AnnouncementRevision.id.desc()))
+        explicit = defaultdict(list)
+        version_events = [event for event, _ in versions]
+        for revision in notices:
+            for candidate in reconstruction_candidates(revision.title, revision.body, version_events):
+                end = candidate.get("end")
+                if end and end.get("clock"):
+                    start = candidate["start"]
+                    explicit[_pool_name(candidate["title"]), start["day"]].append((revision, start, end))
+
+        updated = 0
+        for pool in pools:
+            previous = db.scalar(select(EventRevision).where(EventRevision.event_id == pool.id)
+                                 .order_by(EventRevision.id.desc()).limit(1))
+            inferred = (previous is not None and previous.evidence_id != pool.evidence_id
+                        and previous.evidence_id in maintenance_evidence
+                        and (previous.ends_on, previous.ends_at) == (pool.ends_on, pool.ends_at))
+            if pool.ends_on is not None and not inferred:
+                continue
+            matches = [item for item in explicit[_pool_name(pool.title), pool.starts_on.isoformat()]
+                       if not (pool.starts_at and item[1].get("clock") and pool.starts_at != item[1]["clock"])]
+            if matches:
+                if len({(end["day"], end["clock"]) for _, _, end in matches}) != 1:
+                    continue
+                revision, _, end = matches[0]
+                day, clock, quote = date.fromisoformat(end["day"]), end["clock"], end["quote"]
+            else:
+                following = [(event, revision) for event, revision in versions if event.starts_on > pool.starts_on]
+                if not following:
+                    continue
+                day = following[0][0].starts_on
+                confirmed = {}
+                for version, revision in following:
+                    if version.starts_on != day:
+                        break
+                    maintenance = endfield_candidates(revision.title, revision.body)
+                    start = maintenance[0].get("start") if len(maintenance) == 1 and maintenance[0]["kind"] == "version" else None
+                    if start and start["clock"] and (start["day"], start["clock"]) == (
+                        version.starts_on.isoformat(), version.starts_at,
+                    ):
+                        confirmed.setdefault(version.starts_at, (revision, start["quote"]))
+                if len(confirmed) != 1:
+                    continue
+                clock, (revision, quote) = next(iter(confirmed.items()))
+            if day < pool.starts_on or (day == pool.starts_on and pool.starts_at and clock <= pool.starts_at):
+                continue
+            if (pool.ends_on, pool.ends_at) == (day, clock) and (not matches or not inferred):
+                continue
+            pool.ends_on, pool.ends_at = day, clock
+            record(db, pool, revision.id, active=True, replace_primary=False, excerpt=quote)
+            updated += 1
+        return updated
+
+
 def run_endfield_review(engine):
     ordinary = review_official_source(engine, "endfield-cn", EXTRACTOR, REVIEWER, endfield_candidates)
     reconstruction = review_official_source(
         engine, "endfield-cn", "endfield-reconstruction-v1", REVIEWER, reconstruction_candidates,
+        guard_update=_guard_reconstruction_update,
     )
-    return {key: ordinary[key] + reconstruction[key] for key in ordinary}
+    result = {key: ordinary[key] + reconstruction[key] for key in ordinary}
+    filled = fill_reconstruction_deadlines(engine)
+    if filled:
+        result["deadlines_updated"] = filled
+    return result

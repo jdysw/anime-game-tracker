@@ -31,16 +31,19 @@ def event_date(day, clock):
     return ":" + moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def calendar_feed(rows, previews, now, sequences):
+def calendar_feed(rows, previews, now, latest_changes):
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//国服二游日历//Schedule//ZH", "CALSCALE:GREGORIAN"]
     for row in rows:
         start, end = row["starts_on"], row["ends_on"]
         start_time, end_time = row["starts_at"], row["ends_at"]
         evidence = row["evidence"]
-        stamp = datetime.fromisoformat(evidence["observed_at"]).astimezone(timezone.utc)
+        sequence, observed_at = latest_changes.get(row["id"], (0, evidence["observed_at"]))
+        stamp = datetime.fromisoformat(observed_at)
+        stamp = stamp.replace(tzinfo=SHANGHAI) if stamp.tzinfo is None else stamp
+        stamp = stamp.astimezone(timezone.utc)
         lines += [
             "BEGIN:VEVENT", f"UID:event-{row['id']}@games.zhixia.uk",
-            f"SEQUENCE:{sequences.get(row['id'], 0)}",
+            f"SEQUENCE:{sequence}",
             "DTSTAMP:" + stamp.strftime("%Y%m%dT%H%M%SZ"),
             "LAST-MODIFIED:" + stamp.strftime("%Y%m%dT%H%M%SZ"),
             "DTSTART" + (";" if not start_time else "") + event_date(start, start_time),

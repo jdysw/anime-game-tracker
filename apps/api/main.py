@@ -248,9 +248,17 @@ def calendar_subscription(
     rows = [row for row in events(start, start + timedelta(days=100))
             if (not game or row["game"] in game) and (not kind or row["kind"] in kind)]
     with Session(engine) as db:
-        sequences = dict(db.execute(select(EventRevision.event_id, func.max(EventRevision.id))
-            .where(EventRevision.event_id.in_([row["id"] for row in rows]))
-            .group_by(EventRevision.event_id)).all()) if rows else {}
+        latest_revisions = select(func.max(EventRevision.id))
+        latest_revisions = latest_revisions.where(EventRevision.event_id.in_([row["id"] for row in rows]))
+        latest_revisions = latest_revisions.group_by(EventRevision.event_id)
+        latest_changes = {
+            event_id: (sequence, observed_at)
+            for event_id, sequence, observed_at in db.execute(
+                select(EventRevision.event_id, EventRevision.id, AnnouncementRevision.observed_at)
+                .join(AnnouncementRevision, EventRevision.evidence_id == AnnouncementRevision.id)
+                .where(EventRevision.id.in_(latest_revisions))
+            )
+        } if rows else {}
     previews = []
     if include_previews:
         for row in upcoming_previews(today):
@@ -259,7 +267,7 @@ def calendar_subscription(
                     and (not kind or row["kind"] in kind)
                     and start <= date.fromisoformat(preview_day) < start + timedelta(days=100)):
                 previews.append({**row, "day": preview_day})
-    return Response(calendar_feed(rows, previews, now, sequences), media_type="text/calendar",
+    return Response(calendar_feed(rows, previews, now, latest_changes), media_type="text/calendar",
                     headers={"Cache-Control": "public, max-age=300"})
 
 

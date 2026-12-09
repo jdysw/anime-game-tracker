@@ -19,6 +19,7 @@ def article_urls(soup):
         tag["href"] for tag in soup.select("a[href]") if re.fullmatch(r"/news/[0-9]+", tag["href"])
     )
     notices = {}
+    maintenance = {}
     for tag in soup.find_all("script"):
         raw = tag.string or ""
         if '"bulletins"' not in raw.replace(r'\"', '"'):
@@ -41,10 +42,13 @@ def article_urls(soup):
                 continue
             for entry in data:
                 if (isinstance(entry, dict) and entry.get("tab") == "notices"
-                        and re.fullmatch(r"[0-9]+", str(entry.get("cid", "")))
-                        and re.search(r"重构寻访|重构申领", str(entry.get("title", "")))):
-                    notices[f"/news/{entry['cid']}"] = None
-    paths = dict.fromkeys([*list(notices)[:3], *homepage])
+                        and re.fullmatch(r"[0-9]+", str(entry.get("cid", "")))):
+                    path, title = f"/news/{entry['cid']}", str(entry.get("title", ""))
+                    if re.search(r"重构寻访|重构申领", title):
+                        notices[path] = None
+                    if "版本更新维护" in title:
+                        maintenance[path] = None
+    paths = dict.fromkeys([*list(maintenance)[:1], *list(notices)[:3], *homepage])
     if not paths:
         raise ValueError("官网首页缺少公告链接")
     return [urljoin(HOME_URL, path) for path in list(paths)[:ARTICLE_LIMIT]]
