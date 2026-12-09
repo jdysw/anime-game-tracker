@@ -4,10 +4,81 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
-from apps.api.banner_previews import PREVIEWS
-from apps.api.game_identity import actual_game_name
-from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, ManualPreview, Source
+from apps.api.banner_previews import OFFICIAL_SOURCES, PREVIEWS
+from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
+from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, EventProposalReview, ManualPreview, Source
 from workers.collection_runs import RUN_TIMEOUT, error_message, timestamp
+from apps.api.title_normalization import resolve_public_kind
+
+
+def recent_launch_leads(db, *, now=None):
+    cutoff = timestamp((now or datetime.now(timezone.utc)) - timedelta(days=30))
+    snapshots = db.scalars(select(CollectionRun.counts).where(
+        CollectionRun.source_key == "launch-discovery-cn", CollectionRun.status == "succeeded",
+        or_(CollectionRun.finished_at >= cutoff, CollectionRun.started_at >= cutoff),
+    ).order_by(CollectionRun.id.desc()))
+    leads = {}
+    for snapshot in snapshots:
+        for item in (snapshot or {}).get("launch_leads", []):
+            leads.setdefault(item["game_id"], item)
+    if not leads:
+        return []
+    published = dict(db.execute(select(Source.key, Event.id).select_from(Source)
+        .join(Announcement, Announcement.source_key == Source.key)
+        .join(AnnouncementRevision, AnnouncementRevision.announcement_id == Announcement.id)
+        .join(EventProposalReview, EventProposalReview.announcement_revision_id == AnnouncementRevision.id)
+        .join(Event, Event.id == EventProposalReview.event_id).where(
+        Source.key.in_(["manual-launch-" + key for key in leads]),
+        Event.kind == "launch", Event.active.is_(True),
+    ).order_by(EventProposalReview.id)).all())
+    return [{**item, "published_event_id": published.get("manual-launch-" + key)}
+            for key, item in leads.items()]
+
+
+def coverage_matrix(db, previews, *, today=None):
+    today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    kinds = ("launch", "version", "banner", "activity")
+    official = {}
+    games = set(OFFICIAL_SOURCES)
+    rows = db.execute(select(Event, Source, AnnouncementRevision).select_from(Event)
+        .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
+        .join(Announcement, AnnouncementRevision.announcement_id == Announcement.id)
+        .join(Source)
+        .where(Event.active.is_(True), Source.region == "CN",
+               func.coalesce(Event.ends_on, Event.starts_on) >= today - timedelta(days=30),
+               Event.starts_on < today + timedelta(days=100))
+        .order_by(Event.starts_on.desc(), Event.id.desc()))
+    for event, source, revision in rows:
+        game = actual_game_name(source, revision)
+        if not game:
+            continue
+        kind = resolve_public_kind(game, event.kind, event.title, event.evidence_excerpt or "")
+        if kind in kinds:
+            games.add(game)
+            official.setdefault((game, kind), {"date": event.starts_on, "source": source.name, "event_id": event.id})
+    for game in db.scalars(select(Source.game).where(
+        Source.region == "CN", Source.game != "", Source.key.not_in((*MULTI_GAME_SOURCES, "launch-discovery-cn")),
+    )):
+        if game not in {"新游开服", "前瞻直播", "聚合卡池"}:
+            games.add(game)
+    forecast = {}
+    for item in previews:
+        if item.get("event_id") is None:
+            games.add(item["game"])
+            key = (item["game"], item["kind"])
+            state = "official_preview" if item["status"] == "official_preview" else "forecast"
+            if key not in forecast or (state == "official_preview" and forecast[key]["state"] == "forecast"):
+                forecast[key] = {"state": state, "date": item["announced_on"] or item["estimated_on"],
+                                 "source": item["source"]}
+    return [{
+        "game": game,
+        "types": {
+            kind: ({"state": "official", **official[game, kind]} if (game, kind) in official
+                   else forecast[game, kind] if (game, kind) in forecast
+                   else {"state": "missing"})
+            for kind in kinds
+        },
+    } for game in sorted(games)]
 
 
 def coverage_gaps(db, *, today: date | None = None) -> list[dict]:
@@ -118,6 +189,7 @@ def collection_status(db, *, before=None):
         "recent_successes": [row for row in results if row["status"] == "succeeded"],
         "alerts": [row for row in results if row["status"] != "succeeded"],
         "launch_discovery": describe(discovery) if discovery else None,
+        "launch_leads": recent_launch_leads(db) if before is None else [],
         "coverage_gaps": coverage_gaps(db),
     }
 

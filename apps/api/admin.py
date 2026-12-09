@@ -19,6 +19,9 @@ from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key,
 from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, ManualPreview, Source
 from apps.api.title_normalization import normalize_event_title, validate_event_title
 from workers.collection_status import collection_status
+from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
+from workers.processors.proposals import LocalDateTime
+from workers.publishers.launch_leads import publish_launch_lead
 from workers.publishers.review_view import batch_details, list_review_batches
 
 bearer = HTTPBearer(auto_error=False)
@@ -50,6 +53,20 @@ class ManualPreviewRequest(BaseModel):
     estimate: str | None = Field(default=None, max_length=200)
     source: str = Field(default="官方前瞻预告", min_length=1, max_length=200)
     url: str = Field(min_length=8, max_length=1000)
+
+
+class CandidateDecision(BaseModel):
+    status: Literal["approved", "rejected"]
+    reason: str = Field(min_length=1, max_length=500)
+    link_event_id: int | None = Field(default=None, gt=0)
+    schedule: ReviewedSchedule | None = None
+
+
+class LaunchLeadDecision(BaseModel):
+    game: str = Field(min_length=1, max_length=150)
+    official_url: str = Field(min_length=8, max_length=1000)
+    evidence: str = Field(min_length=1, max_length=8000)
+    start: LocalDateTime
 
 
 def identify_operator(
@@ -140,13 +157,33 @@ def _list_forecast_candidates(db: Session) -> dict:
     }
 
 
-def review_router(get_engine):
+def review_router(get_engine, get_previews):
     router = APIRouter(prefix="/admin", dependencies=[Depends(identify_operator)])
 
     @router.get("/collection")
     def collection(before: Annotated[int | None, Query(gt=0)] = None):
         with Session(get_engine()) as db:
             return collection_status(db, before=before)
+
+    @router.get("/coverage")
+    def coverage():
+        from workers.collection_status import coverage_matrix
+
+        with Session(get_engine()) as db:
+            return coverage_matrix(db, get_previews())
+
+    @router.post("/launch-leads/{game_id}/publish")
+    def publish_lead(game_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")], payload: LaunchLeadDecision,
+                     operator: Annotated[str, Depends(identify_operator)]):
+        url = urlsplit(payload.official_url)
+        if url.scheme != "https" or not url.hostname or url.username or url.password:
+            raise HTTPException(422, "请填写官方公告的 HTTPS 链接")
+        try:
+            event_id = publish_launch_lead(get_engine(), game_id, payload.game.strip(), payload.official_url,
+                                           payload.evidence, payload.start, operator)
+        except ValueError as error:
+            raise HTTPException(422, str(error), headers={"Cache-Control": "no-store"}) from None
+        return {"event_id": event_id}
 
     @router.get("/batches")
     def batches(pending: bool = False, before: Annotated[int | None, Query(gt=0)] = None, withheld: bool = False):
@@ -160,6 +197,16 @@ def review_router(get_engine):
                 return batch_details(db, batch_id, include_body=True)
         except ValueError as error:
             raise HTTPException(404, str(error), headers={"Cache-Control": "no-store"}) from None
+
+    @router.post("/batches/{batch_id}/candidates/{number}/decision")
+    def candidate_decision(batch_id: int, number: int, payload: CandidateDecision,
+                           operator: Annotated[str, Depends(identify_operator)]):
+        try:
+            review_candidate(get_engine(), batch_id, number, ReviewRequest(reviewer=operator, **payload.model_dump()))
+        except ValueError as error:
+            raise HTTPException(422, str(error), headers={"Cache-Control": "no-store"}) from None
+        with Session(get_engine()) as db:
+            return batch_details(db, batch_id, include_body=True)
 
     @router.get("/forecasts")
     def forecasts():

@@ -103,6 +103,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const [calendarError, setCalendarError] = useState(false);
   const [view, setView] = useState<"month" | "list">("list");
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
+  const [subscribePreviews, setSubscribePreviews] = useState(false);
   const [initialDate, setCalendarDay] = useState(serverDate);
   const [listRows, setListRows] = useState<Schedule[] | null>(null);
   const [listError, setListError] = useState(false);
@@ -416,6 +417,11 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
     hiddenGames: savedFilters.hiddenGames.filter((game) => allGames.includes(game)),
   }), [savedFilters, allGames]);
   const hasFilters = filtersActive(filters);
+  const subscriptionParams = new URLSearchParams();
+  for (const game of filters.games) subscriptionParams.append("game", game);
+  for (const kind of filters.kinds) subscriptionParams.append("kind", kind);
+  if (subscribePreviews) subscriptionParams.set("include_previews", "true");
+  const subscriptionPath = "/backend/calendar.ics" + (subscriptionParams.size ? "?" + subscriptionParams : "");
   const visiblePreviews = reconcileTimelinePreviews(
     schedulePreviews,
     listRows,
@@ -517,6 +523,18 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
             <h2 id="calendar-title" className="text-lg font-extrabold tracking-tight text-foreground">
               日程一览
             </h2>
+            <details className="text-xs">
+              <summary className="cursor-pointer font-medium">订阅日历</summary>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <label><input type="checkbox" checked={subscribePreviews}
+                  onChange={event => setSubscribePreviews(event.target.checked)} /> 包含预告与预测</label>
+                <button type="button" className="underline" onClick={() => {
+                  void navigator.clipboard.writeText(new URL(subscriptionPath, window.location.origin).href)
+                    .then(() => toast.success("已复制订阅地址"), () => toast.error("无法复制，请使用下方链接"));
+                }}>复制订阅地址</button>
+                <a className="underline" href={subscriptionPath}>下载 ICS</a>
+              </div>
+            </details>
             {view === "list" && matchedList && !listError && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums" role="status">
                 {matchedList.length} 项

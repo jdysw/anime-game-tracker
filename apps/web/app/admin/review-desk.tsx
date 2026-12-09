@@ -27,6 +27,8 @@ import type { CollectionStatus } from "./collection-monitor";
 import ForecastManager from "./forecast-manager";
 import type { ForecastCandidate, ForecastList, NewManualPreview } from "./forecast-manager";
 import { prepareManualPreviewPayload } from "./manual-preview";
+import { CandidateDecisionForm, CoverageTable } from "./collection-actions";
+import type { Coverage } from "./collection-actions";
 
 const kinds = {
   launch: "开服",
@@ -77,6 +79,7 @@ type Candidate = {
   start: Point | null;
   end: Point | null;
   automation_note?: string;
+  possible_duplicates?: { id: number; title: string; starts_on: string }[];
   review: {
     status: keyof typeof states;
     reviewer?: string;
@@ -92,6 +95,7 @@ type Batch = {
   game: string;
   source_url: string;
   content_kind?: string;
+  current: boolean;
   candidates: Candidate[];
   body?: string;
   ocr_text?: string | null;
@@ -729,11 +733,19 @@ export default function ReviewDesk() {
         </div>
 
         <TabsContent value="collection">
+          <CoverageTable load={() => adminRequest<Coverage>(token, "/coverage")} />
           <CollectionMonitor
             status={collection}
             error={collectionError}
             refresh={() => void refreshCollection()}
             fetchHistory={(before) => adminRequest<CollectionStatus>(token, `/collection?before=${before}`)}
+            publishLead={async (id, payload) => {
+              const result = await adminRequest<{ event_id: number }>(token, `/launch-leads/${id}/publish`, undefined, {
+                method: "POST", body: JSON.stringify(payload),
+              });
+              void refreshCollection();
+              return result.event_id;
+            }}
           />
         </TabsContent>
 
@@ -983,7 +995,27 @@ export default function ReviewDesk() {
                   <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] xl:items-start">
                     <div className="space-y-3">
                       {batch.candidates.map((candidate) => (
-                        <CandidateResult key={candidate.number} candidate={candidate} />
+                        <div key={candidate.number} className="space-y-2">
+                          <CandidateResult candidate={candidate} />
+                          {batch.current && (candidate.review.status === "pending" || candidate.review.status === "withheld") && (
+                            <CandidateDecisionForm
+                              key={batch.batch_id + "-" + candidate.number}
+                              duplicates={candidate.possible_duplicates ?? []}
+                              canPublish={Boolean(candidate.start)}
+                              submit={async (payload) => {
+                                const result = await adminRequest<Batch>(token,
+                                  `/batches/${batch.batch_id}/candidates/${candidate.number}/decision`, undefined,
+                                  { method: "POST", body: JSON.stringify(payload) });
+                                setBatch(current => current?.batch_id === result.batch_id ? result : current);
+                                const params = new URLSearchParams();
+                                if (withheld) params.set("withheld", "true");
+                                const before = cursors[cursors.length - 1];
+                                if (before) params.set("before", String(before));
+                                void adminRequest<BatchPage>(token, "/batches?" + params).then(setPage).catch(() => undefined);
+                              }}
+                            />
+                          )}
+                        </div>
                       ))}
                       {!batch.candidates.length && (
                         <p className="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground">

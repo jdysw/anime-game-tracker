@@ -69,7 +69,7 @@ def batch_details(db, batch_id, *, include_body=False):
             {**candidate, "number": number,
              "review": review_summary(decisions.get(number), current),
              "possible_duplicates": duplicate_summary(db, source, revision, candidate)
-             if current and number not in decisions else []}
+             if current and (number not in decisions or decisions[number].status == WITHHELD) else []}
             for number, candidate in enumerate(batch.candidates, 1)
         ],
         "published_events": [

@@ -1,11 +1,11 @@
 import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta
-from typing import Literal
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only
@@ -25,6 +25,7 @@ from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window, make_candidate_key, read_forecast_snapshot_full
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
+from apps.api.ical import calendar_feed
 from apps.api.models import (
     Announcement,
     AnnouncementRevision,
@@ -41,7 +42,7 @@ from workers.version_evidence import version_number, version_phase
 
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
-app.include_router(review_router(lambda: engine))
+app.include_router(review_router(lambda: engine, lambda: upcoming_previews()))
 
 
 @app.get("/health")
@@ -215,6 +216,33 @@ def events(start: date, end: date | None = None,
     if any(item["kind"] in {"banner", "version"} for item in result):
         apply_confirmed_preview_metadata(result, _schedule_preview_rows(start))
     return result
+
+
+@app.get("/calendar.ics")
+def calendar_subscription(
+    game: Annotated[list[str] | None, Query()] = None,
+    kind: Annotated[list[Literal["launch", "version", "livestream", "banner", "activity"]] | None, Query()] = None,
+    include_previews: bool = False,
+):
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    start = today - timedelta(days=7)
+    rows = [row for row in events(start, start + timedelta(days=100))
+            if (not game or row["game"] in game) and (not kind or row["kind"] in kind)]
+    with Session(engine) as db:
+        sequences = dict(db.execute(select(EventRevision.event_id, func.max(EventRevision.id))
+            .where(EventRevision.event_id.in_([row["id"] for row in rows]))
+            .group_by(EventRevision.event_id)).all()) if rows else {}
+    previews = []
+    if include_previews:
+        for row in upcoming_previews(today):
+            preview_day = row["announced_on"] or row["estimated_on"]
+            if (row["event_id"] is None and preview_day and (not game or row["game"] in game)
+                    and (not kind or row["kind"] in kind)
+                    and start <= date.fromisoformat(preview_day) < start + timedelta(days=100)):
+                previews.append({**row, "day": preview_day})
+    return Response(calendar_feed(rows, previews, now, sequences), media_type="text/calendar",
+                    headers={"Cache-Control": "public, max-age=300"})
 
 
 @app.get("/banner-previews")

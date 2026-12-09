@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { LaunchLeadForm } from "./collection-actions";
 
 const statuses = {
   running: "采集中",
@@ -42,7 +43,7 @@ const formatter = new Intl.DateTimeFormat("zh-CN", {
   timeStyle: "short",
 });
 
-type LaunchLead = { game_id: string; name: string; hint: string; url: string };
+type LaunchLead = { game_id: string; name: string; hint: string; url: string; published_event_id?: number | null };
 
 type Run = {
   id: number;
@@ -72,6 +73,7 @@ export type CollectionStatus = {
   recent_successes?: Run[];
   alerts: Run[];
   launch_discovery?: Run | null;
+  launch_leads?: LaunchLead[];
   coverage_gaps?: CoverageGap[];
 };
 
@@ -108,17 +110,19 @@ export default function CollectionMonitor({
   error,
   refresh,
   fetchHistory,
+  publishLead,
 }: {
   status: CollectionStatus | null;
   error: boolean;
   refresh: () => void;
   fetchHistory: (before: number) => Promise<CollectionStatus>;
+  publishLead: (id: string, payload: object) => Promise<number>;
 }) {
   const [filter, setFilter] = useState<"all" | "successes" | "issues" | "running">("successes");
   const [query, setQuery] = useState("");
   const [older, setOlder] = useState<{ runs: Run[]; next_before?: number | null } | null>(null);
   const [historyState, setHistoryState] = useState<"idle" | "loading" | "error">("idle");
-  const leads = status?.launch_discovery?.counts?.launch_leads;
+  const leads = status?.launch_leads ?? status?.launch_discovery?.counts?.launch_leads;
   const normalized = query.normalize("NFKC").trim().toLowerCase();
 
   const history = status?.runs ?? [];
@@ -285,12 +289,13 @@ export default function CollectionMonitor({
             {leads && (
               <details className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm">
                 <summary className="cursor-pointer font-semibold text-foreground select-none">
-                  最新新游线索（{leads.length} 条）
+                  新游核验队列（{leads.filter(lead => !lead.published_event_id).length} 条待核验）
                 </summary>
                 {leads.length > 0 ? (
                   <ul className="mt-2.5 space-y-1.5 border-t border-border/70 pt-2.5 text-xs sm:text-sm">
                     {leads.map((lead) => (
-                      <li key={lead.game_id} className="flex flex-wrap items-center justify-between gap-2">
+                      <li key={lead.game_id} className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                         <a
                           href={lead.url}
                           target="_blank"
@@ -301,6 +306,10 @@ export default function CollectionMonitor({
                           <ExternalLink className="size-3" />
                         </a>
                         <span className="text-muted-foreground">{lead.hint}</span>
+                        </div>
+                        {lead.published_event_id
+                          ? <p className="text-xs">已发布开服提醒 · 日程 {lead.published_event_id}</p>
+                          : <LaunchLeadForm name={lead.name} publish={(payload) => publishLead(lead.game_id, payload)} />}
                       </li>
                     ))}
                   </ul>
