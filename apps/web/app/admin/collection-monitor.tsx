@@ -74,6 +74,7 @@ export type CollectionStatus = {
   alerts: Run[];
   launch_discovery?: Run | null;
   launch_leads?: LaunchLead[];
+  bilibili_ocr?: Partial<Record<"pending" | "queued" | "retry" | "done" | "partial" | "empty" | "failed", number>>;
   coverage_gaps?: CoverageGap[];
 };
 
@@ -242,6 +243,15 @@ export default function CollectionMonitor({
                   ))}
                 </ul>
               </section>
+            )}
+            {status.bilibili_ocr && (
+              <p className="text-xs text-muted-foreground" aria-label="B 站图片 OCR 状态">
+                B 站图片 OCR · 已完成 {status.bilibili_ocr.done ?? 0}
+                {" · "}部分识别 {status.bilibili_ocr.partial ?? 0}
+                {" · "}待处理 {(status.bilibili_ocr.pending ?? 0) + (status.bilibili_ocr.queued ?? 0) + (status.bilibili_ocr.retry ?? 0)}
+                {" · "}空白 {status.bilibili_ocr.empty ?? 0}
+                {" · "}失败 {status.bilibili_ocr.failed ?? 0}
+              </p>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -17,12 +17,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
-from apps.api.models import AnnouncementRevision, EventProposalBatch
+from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch
 
 EXTRACTOR = "media-ocr-v1"
 MODEL = "rapidocr-onnxruntime"
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
-MAX_IMAGES_PER_REVISION = 6
+MAX_IMAGES_PER_PASS = 6
+OCR_TILE_HEIGHT = 1280
+OCR_TILE_OVERLAP = 192
+ATTEMPTED_IMAGES = "__attempted_this_round__"
 MAX_IMAGE_WIDTH = 1600
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_IMAGE_SIDE = 12_000
@@ -68,8 +71,6 @@ def extract_image_urls(body: str) -> list[str]:
         line = raw.strip()
         if line and is_allowed_media_url(line) and line not in urls:
             urls.append(line)
-        if len(urls) >= MAX_IMAGES_PER_REVISION:
-            break
     return urls
 
 
@@ -140,34 +141,50 @@ def _default_recognizer():
     engine = RapidOCR()
 
     def recognize(raw: bytes) -> str:
-        result, _ = engine(_decode_image(raw))
-        lines = [
-            text.strip()
-            for _, text, score in (result or [])
-            if score >= 0.55 and text and text.strip()
-        ]
-        return "\n".join(lines)
+        return recognize_image_tiles(_decode_image(raw), engine)
 
     return recognize
+
+
+def recognize_image_tiles(image, engine):
+    width, height = image.size
+    step = OCR_TILE_HEIGHT - OCR_TILE_OVERLAP
+    lines = []
+    for top in range(0, height, step):
+        bottom = min(top + OCR_TILE_HEIGHT, height)
+        result, _ = engine(image.crop((0, top, width, bottom)))
+        for box, text, score in result or ():
+            if score < 0.55 or not text or not text.strip():
+                continue
+            center = sum(point[1] for point in box) / len(box) + top
+            if ((top and center < top + OCR_TILE_OVERLAP / 2)
+                    or (bottom < height and center >= bottom - OCR_TILE_OVERLAP / 2)):
+                continue
+            lines.append(text.strip())
+        if bottom == height:
+            break
+    return "\n".join(lines)
 
 
 def _stamp(moment):
     return moment.isoformat(timespec="microseconds")
 
 
-def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now=None) -> dict:
+def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now=None, revision_id=None) -> dict:
     clock = now or (lambda: datetime.now(timezone.utc))
     latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     with Session(engine) as db:
-        revisions = list(db.scalars(
-            select(AnnouncementRevision).where(
+        query = select(AnnouncementRevision, Announcement.source_key).join(Announcement).where(
                 AnnouncementRevision.id.in_(latest),
                 AnnouncementRevision.content_kind == "official_media",
-                or_(AnnouncementRevision.ocr_status.is_(None), AnnouncementRevision.ocr_status.in_(("retry", "failed"))),
+                or_(AnnouncementRevision.ocr_status.is_(None), AnnouncementRevision.ocr_status.in_(("queued", "retry", "failed"))),
                 AnnouncementRevision.ocr_attempts < MAX_OCR_ATTEMPTS,
                 or_(AnnouncementRevision.ocr_retry_at.is_(None), AnnouncementRevision.ocr_retry_at <= _stamp(clock())),
-            ).order_by(AnnouncementRevision.id).limit(limit)
-        ))
+        )
+        if revision_id is not None:
+            query = query.where(AnnouncementRevision.id == revision_id)
+        revisions = db.execute(query.order_by(AnnouncementRevision.ocr_retry_at.asc().nullsfirst(),
+                                             AnnouncementRevision.id).limit(limit)).all()
     if not revisions:
         return {"processed": 0, "done": 0, "empty": 0, "failed": 0}
 
@@ -176,13 +193,14 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     counts = {"processed": 0, "done": 0, "empty": 0, "failed": 0}
 
-    for rev in revisions:
+    for rev, source_key in revisions:
         counts["processed"] += 1
         urls = extract_image_urls(rev.body)
         images = dict(rev.ocr_images or {})
-        for url in urls:
-            if url in images:
-                continue
+        attempted = set(images.pop(ATTEMPTED_IMAGES, []))
+        untouched = [url for url in urls if url not in images and url not in attempted]
+        for url in untouched[:MAX_IMAGES_PER_PASS]:
+            attempted.add(url)
             try:
                 images[url] = recognize(fetch(url)).strip()
             except SoftTimeLimitExceeded:
@@ -194,25 +212,32 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now
                     images[url] = None
             except Exception:
                 continue
-        attempt = rev.ocr_attempts + 1
+        queued = len(untouched) > MAX_IMAGES_PER_PASS
+        attempt = rev.ocr_attempts + int(not queued)
         pending = any(url not in images for url in urls)
         combined = "\n".join(images[url] for url in urls if images.get(url)).strip()
-        if pending and attempt < MAX_OCR_ATTEMPTS:
+        if queued:
+            status = "queued"
+            images[ATTEMPTED_IMAGES] = [url for url in urls if url in attempted and url not in images]
+        elif pending and attempt < MAX_OCR_ATTEMPTS:
             status = "retry"
         elif pending or any(images.get(url) is None for url in urls):
             status = "partial" if combined else "failed"
         else:
             status = "done" if combined else "empty"
         retry_at = _stamp(clock() + timedelta(minutes=5 * 2 ** (attempt - 1))) if status == "retry" else None
+        if queued:
+            retry_at = _stamp(clock())
         stored_attempt = MAX_OCR_ATTEMPTS if status == "failed" else attempt
         with Session(engine) as db, db.begin():
             result = db.execute(update(AnnouncementRevision).where(
                 AnnouncementRevision.id == rev.id, AnnouncementRevision.ocr_attempts == rev.ocr_attempts,
-            ).values(ocr_text=(combined or None) if status != "retry" else None, ocr_status=status, ocr_attempts=stored_attempt,
+                AnnouncementRevision.ocr_retry_at == rev.ocr_retry_at,
+            ).values(ocr_text=(combined or None) if status not in ("queued", "retry") else None, ocr_status=status, ocr_attempts=stored_attempt,
                      ocr_retry_at=retry_at, ocr_images=images))
             if not result.rowcount:
                 continue
-            if status in ("done", "partial") and combined:
+            if status in ("done", "partial") and combined and not source_key.endswith("-cn-bili"):
                 candidate = {
                     "kind": "activity",
                     "title": rev.title,
@@ -231,18 +256,20 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now
                     candidates=[candidate],
                     created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 ).on_conflict_do_nothing(index_elements=list(keys)))
-        counts[status if status in ("done", "empty") else "failed"] += 1
+        bucket = status if status in ("done", "empty", "queued", "partial") else "failed"
+        counts[bucket] = counts.get(bucket, 0) + 1
     gc.collect()
     return counts
 
 
 def main():
-    parser = argparse.ArgumentParser(description="对纯图片官网公告执行本地 OCR 识别")
+    parser = argparse.ArgumentParser(description="对官网公告和官方动态图片执行本地 OCR 识别")
     parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--revision", type=int)
     args = parser.parse_args()
     engine = make_engine()
     try:
-        result = ocr_pending_revisions(engine, limit=args.limit)
+        result = ocr_pending_revisions(engine, limit=args.limit, revision_id=args.revision)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     finally:
         engine.dispose()

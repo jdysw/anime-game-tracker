@@ -62,13 +62,18 @@ def bilibili_dynamic_candidates(game_key: str, title: str, body: str, versions=(
 
 def run_bilibili_dynamics_review(engine, game_key: str):
     source = BILIBILI_DYNAMIC_SOURCES[game_key]
-    return review_official_source(
+    def extract(title, body, versions=(), *, observed_day=None):
+        return bilibili_dynamic_candidates(game_key, title, body, versions, observed_day=observed_day)
+
+    text_review = review_official_source(
         engine,
         source["source_key"],
         "bilibili-dynamic-v1",
         "自动审核 · B站动态 " + source["game"],
-        lambda title, body, versions=(), *, observed_day=None: bilibili_dynamic_candidates(
-            game_key, title, body, versions, observed_day=observed_day,
-        ),
-        match_version_number=True,
+        extract, match_version_number=True, include_unrecognized_media=True,
     )
+    ocr_review = review_official_source(
+        engine, source["source_key"], "bilibili-dynamic-ocr-v1", "自动审核 · B站图片 " + source["game"],
+        extract, match_version_number=True, use_ocr=True,
+    )
+    return {key: text_review[key] + ocr_review[key] for key in text_review}

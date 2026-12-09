@@ -99,6 +99,7 @@ type Batch = {
   candidates: Candidate[];
   body?: string;
   ocr_text?: string | null;
+  ocr_status?: string | null;
 };
 
 type BatchPage = {
@@ -274,6 +275,14 @@ function Archive({ batch }: { batch: Batch }) {
         </div>
       )}
 
+      {batch.content_kind === "official_media" && (
+        <p className="text-xs text-muted-foreground" role="status">
+          图片 OCR · {({
+            queued: "分批处理中", retry: "等待重试", failed: "识别失败",
+            partial: "部分识别", done: "已完成", empty: "未识别到文字",
+          } as Record<string, string>)[batch.ocr_status ?? ""] ?? "待识别"}
+        </p>
+      )}
       {batch.ocr_text && (
         <div className="space-y-1.5">
           <h4 className="text-xs font-semibold text-muted-foreground">本地 OCR 识别文本</h4>

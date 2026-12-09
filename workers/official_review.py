@@ -86,12 +86,14 @@ def _named_banner(title):
 
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
-                           guard_update=None, revision_id=None):
+                           guard_update=None, revision_id=None, include_unrecognized_media=False, use_ocr=False):
     with Session(engine) as db:
         source = db.get(Source, source_key)
-        query = current_revisions().join(Announcement).where(
+        query = current_revisions(include_unrecognized_media=include_unrecognized_media).join(Announcement).where(
             Announcement.source_key == source_key,
         )
+        if use_ocr:
+            query = query.where(AnnouncementRevision.ocr_status.in_(("done", "partial")))
         if revision_id is not None:
             query = query.where(AnnouncementRevision.id == revision_id)
         revisions = db.scalars(query.order_by(AnnouncementRevision.id)).all()
@@ -104,10 +106,48 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     for revision in revisions:
         keys = {"announcement_revision_id": revision.id, "extractor": extractor, "model": "official-structure"}
-        candidates = _call_extract(
-            extract, revision.title, revision.body, versions,
-            observed_day=_parse_observed_day(revision.observed_at),
-        )
+        candidates = []
+        texts = ([text for url, text in (revision.ocr_images or {}).items()
+                  if url.startswith("https://") and isinstance(text, str) and text]
+                 or [revision.ocr_text]) if use_ocr else [revision.body]
+        for body in texts:
+            if not body:
+                continue
+            for candidate in _call_extract(extract, revision.title, body, versions,
+                                           observed_day=_parse_observed_day(revision.observed_at)):
+                if use_ocr and candidate.get("start") and candidate["kind"] == "activity" and not candidate.get("end"):
+                    candidate = {**candidate, "start": None,
+                                 "automation_note": "图片只识别出单侧活动时间，需核对完整时段。"}
+                if candidate not in candidates:
+                    candidates.append(candidate)
+        if use_ocr and not candidates and revision.ocr_text:
+            candidates = [{
+                "kind": "activity", "title": revision.title, "title_quote": revision.title,
+                "start": None, "end": None,
+                "automation_note": "图片已识别，但未提取出可自动核验的日程，需查看原图。",
+            }]
+        if use_ocr and source is not None and candidates:
+            game = actual_game_name(source, revision) or source.game
+            with Session(engine) as db:
+                confirmed = {
+                    (event.kind, normalize_event_title(game, event.kind, event.title, excerpt=event.evidence_excerpt or ""),
+                     event.starts_on.isoformat(), event.starts_at, event.ends_on.isoformat() if event.ends_on else None,
+                     event.ends_at)
+                    for event in db.scalars(select(Event).where(
+                        Event.announcement_id == revision.announcement_id, Event.active.is_(True),
+                    ))
+                }
+            relevant = []
+            for candidate in candidates:
+                start, end = candidate.get("start") or {}, candidate.get("end") or {}
+                identity = (
+                    candidate["kind"], normalize_event_title(game, candidate["kind"], candidate["title"],
+                                                            excerpt=candidate.get("title_quote") or ""),
+                    start.get("day"), start.get("clock"), end.get("day"), end.get("clock"),
+                )
+                if identity not in confirmed:
+                    relevant.append(candidate)
+            candidates = relevant
         if not candidates:
             continue
         with Session(engine) as db, db.begin():
@@ -162,6 +202,21 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 result["needs_review"] += 1
                 continue
             request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官方公告的北京时间"}
+            if use_ocr and source is not None:
+                game = actual_game_name(source, revision) or source.game
+                candidate_title = normalize_event_title(game, candidate["kind"], candidate["title"],
+                                                        excerpt=candidate.get("title_quote") or "")
+                with Session(engine) as db:
+                    same_announcement = db.scalars(select(Event).where(
+                        Event.announcement_id == revision.announcement_id,
+                        Event.kind == candidate["kind"], Event.active.is_(True),
+                    )).all()
+                if any(event.title == candidate["title"] or normalize_event_title(
+                    game, event.kind, event.title, excerpt=event.evidence_excerpt or "",
+                ) == candidate_title for event in same_announcement):
+                    result["needs_review"] += 1
+                    continue
+                request_kwargs["reason"] = "已核对官方动态图片的日期引文"
             match_r1999 = (source_key in R1999_SOURCES and candidate["kind"] == "activity"
                           and actual_game_name(source, revision) == "重返未来：1999")
             if match_r1999:

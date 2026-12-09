@@ -19,7 +19,7 @@ def complete_unreviewed(engine, *, limit=50):
         counts = select(EventProposalReview.batch_id, func.count().label("total")).group_by(
             EventProposalReview.batch_id,
         ).subquery()
-        active = current_revisions().with_only_columns(AnnouncementRevision.id)
+        active = current_revisions(include_unrecognized_media=True).with_only_columns(AnnouncementRevision.id)
         batches = db.scalars(select(EventProposalBatch).outerjoin(counts, counts.c.batch_id == EventProposalBatch.id)
             .where(EventProposalBatch.announcement_revision_id.in_(active),
                    func.json_array_length(EventProposalBatch.candidates) > func.coalesce(counts.c.total, 0))

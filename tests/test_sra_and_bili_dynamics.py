@@ -80,7 +80,8 @@ def test_bilibili_dynamics_parser_and_wbi_sign():
                                 "opus": {
                                     "title": "",
                                     "summary": {"text": "#重返未来1999#\n4.2版本限时活动长图预告"},
-                                    "pics": [{"url": "https://i0.hdslb.com/bfs/new_dyn/poster.png"}],
+                                    "pics": [{"url": f"http://i0.hdslb.com/bfs/new_dyn/poster{i}.png@400w.webp"}
+                                             for i in range(10)],
                                 }
                             }
                         },
@@ -107,10 +108,11 @@ def test_bilibili_dynamics_parser_and_wbi_sign():
     }
     items = parse_bilibili_dynamics(payload)
     assert len(items) == 2
-    assert items[0].content_kind == "official_article"
+    assert items[0].content_kind == "official_media"
     assert "发布日期：" in items[0].body
     assert items[1].content_kind == "official_media"
-    assert "https://i0.hdslb.com/bfs/new_dyn/poster.png" in items[1].body
+    assert all(f"https://i0.hdslb.com/bfs/new_dyn/poster{i}.png" in items[1].body for i in range(10))
+    assert "@400w" not in items[1].body
 
 
 def test_bilibili_extract_title_keeps_balanced_brackets():

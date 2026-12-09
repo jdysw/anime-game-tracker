@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, Source
 from workers.endfield_review import run_endfield_review
+from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.mihoyo_review import run_mihoyo_review
 from workers import ocr
 from workers.ocr import is_allowed_media_url, ocr_pending_revisions
@@ -165,6 +166,59 @@ def test_ocr_retries_only_images_without_results(tmp_path, monkeypatch):
     with Session(engine) as db:
         assert db.scalar(select(AnnouncementRevision)).ocr_text == f"{first}\n{second}"
     engine.dispose()
+
+
+def test_last_images_are_recognized_without_spending_retry_budget(tmp_path, monkeypatch):
+    engine = _make_db(tmp_path, monkeypatch)
+    urls = [f"https://i0.hdslb.com/announcement-{i}.png" for i in range(8)]
+    _seed(engine, source_key="starrail-cn-bili", source_name="B站官方动态", game="崩坏：星穹铁道",
+          source_url="https://space.bilibili.com/1340190821/dynamic", items=[
+              ("photo", "「位面分裂」活动说明", "https://t.bilibili.com/123", "\n".join(urls), "official_media"),
+          ])
+    window = "活动时间：2026/12/03 04:00 - 2026/12/09 03:59"
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url == urls[0] and calls.count(url) == 1:
+            raise httpx.ReadTimeout("temporary")
+        return (window if url == urls[-1] else "").encode()
+
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    options = dict(fetcher=fetch, recognizer=bytes.decode, now=lambda: now)
+    assert ocr_pending_revisions(engine, **options)["queued"] == 1
+    with Session(engine) as db:
+        assert db.scalar(select(AnnouncementRevision)).ocr_attempts == 0
+    assert ocr_pending_revisions(engine, **options)["failed"] == 1
+    assert calls == urls
+    now += timedelta(minutes=5)
+    assert ocr_pending_revisions(engine, **options)["done"] == 1
+    assert calls == [*urls, urls[0]]
+    run_bilibili_dynamics_review(engine, "starrail")
+    with Session(engine) as db:
+        event = db.scalar(select(Event))
+        assert event is not None
+        assert event.starts_on == date(2026, 12, 3) and event.ends_on == date(2026, 12, 9)
+        assert window.removeprefix("活动时间：") in event.evidence_excerpt
+        assert all(batch.extractor != "media-ocr-v1" for batch in db.scalars(select(EventProposalBatch)))
+    assert run_bilibili_dynamics_review(engine, "starrail")["published"] == 0
+
+
+def test_ocr_tiles_use_overlap_without_repeating_lines():
+    from PIL import Image
+
+    calls = []
+
+    def engine(tile):
+        calls.append(tile.size)
+        def line(y, text):
+            return [[(0, y), (10, y), (10, y + 2), (0, y + 2)], text, 0.9]
+        if len(calls) == 1:
+            return [line(40, "顶部"), line(1200, "交界")], None
+        return [line(112, "交界"), line(300, "底部")], None
+
+    assert ocr.recognize_image_tiles(Image.new("RGB", (300, 1800)), engine) == "顶部\n交界\n底部"
+    assert calls == [(300, 1280), (300, 712)]
 
 
 def test_ocr_rejects_pixel_limit_before_decoding(monkeypatch):

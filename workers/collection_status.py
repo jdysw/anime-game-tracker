@@ -183,6 +183,16 @@ def collection_status(db, *, before=None):
     ).order_by(run.id.desc()).limit(1)).mappings().first()
     history_query = query.where(run.id < before) if before is not None else query
     history = db.execute(history_query.order_by(run.id.desc()).limit(31)).mappings().all()
+    ocr = {}
+    if before is None:
+        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+        ocr_state = func.coalesce(AnnouncementRevision.ocr_status, "pending")
+        ocr = dict(db.execute(select(ocr_state, func.count()).select_from(AnnouncementRevision)
+            .join(Announcement).where(
+                Announcement.source_key.like("%-cn-bili"),
+                AnnouncementRevision.content_kind == "official_media",
+                AnnouncementRevision.id.in_(latest_revisions),
+            ).group_by(ocr_state)).all())
     return {
         "runs": [describe(row) for row in history[:30]],
         "next_before": history[29]["id"] if len(history) > 30 else None,
@@ -190,6 +200,7 @@ def collection_status(db, *, before=None):
         "alerts": [row for row in results if row["status"] != "succeeded"],
         "launch_discovery": describe(discovery) if discovery else None,
         "launch_leads": recent_launch_leads(db) if before is None else [],
+        "bilibili_ocr": ocr,
         "coverage_gaps": coverage_gaps(db),
     }
 

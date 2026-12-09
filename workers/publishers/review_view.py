@@ -7,13 +7,13 @@ from workers.publishers.event_matching import possible_duplicates
 from workers.publishers.review import WITHHELD
 
 
-def current_revisions():
+def current_revisions(*, include_unrecognized_media=False):
     latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     return select(AnnouncementRevision).where(
         AnnouncementRevision.id.in_(latest),
         or_(
             AnnouncementRevision.content_kind == "official_article",
-            and_(
+            (AnnouncementRevision.content_kind == "official_media") if include_unrecognized_media else and_(
                 AnnouncementRevision.content_kind == "official_media",
                 AnnouncementRevision.ocr_text.is_not(None),
                 AnnouncementRevision.ocr_text != "",
@@ -29,7 +29,9 @@ def list_review_batches(db, *, pending, before, withheld=False, limit=20):
     ).group_by(EventProposalReview.batch_id).subquery()
     remaining = func.json_array_length(EventProposalBatch.candidates) - func.coalesce(review_counts.c.reviewed, 0)
     withheld_count = func.coalesce(review_counts.c.withheld, 0)
-    current = AnnouncementRevision.id.in_(current_revisions().with_only_columns(AnnouncementRevision.id))
+    current = AnnouncementRevision.id.in_(
+        current_revisions(include_unrecognized_media=True).with_only_columns(AnnouncementRevision.id),
+    )
     query = select(
         EventProposalBatch.id, AnnouncementRevision.title, Source.game, Source.name.label("source"),
         current.label("current"), remaining.label("remaining"), withheld_count.label("withheld"),
@@ -56,7 +58,9 @@ def batch_details(db, batch_id, *, include_body=False):
     revision = db.get(AnnouncementRevision, batch.announcement_revision_id)
     announcement = db.get(Announcement, revision.announcement_id)
     source = db.get(Source, announcement.source_key)
-    current = db.scalar(current_revisions().where(AnnouncementRevision.id == revision.id)) is not None
+    current = db.scalar(current_revisions(include_unrecognized_media=source.key.endswith("-cn-bili")).where(
+        AnnouncementRevision.id == revision.id,
+    )) is not None
     decisions = {row.candidate_index: row for row in db.scalars(
         select(EventProposalReview).filter_by(batch_id=batch.id),
     )}
@@ -64,7 +68,8 @@ def batch_details(db, batch_id, *, include_body=False):
         "batch_id": batch.id, "revision_id": revision.id, "source_url": announcement.public_url(revision.url),
         "title": revision.title, "source": source.name, "game": source.game,
         "current": current, "model": batch.model, "content_kind": revision.content_kind,
-        **({"body": revision.body, "ocr_text": revision.ocr_text} if include_body else {}),
+        **({"body": revision.body, "ocr_text": revision.ocr_text, "ocr_status": revision.ocr_status}
+           if include_body else {}),
         "candidates": [
             {**candidate, "number": number,
              "review": review_summary(decisions.get(number), current),

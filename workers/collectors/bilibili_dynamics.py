@@ -63,7 +63,6 @@ BILIBILI_DYNAMIC_SOURCES: dict[str, dict] = {
 INCLUDE_RE = re.compile(r"征集|活动|版本|研募|棋盘|概率提升|概率UP|限时|卡池|更新|维护|前瞻|汇总|情报|公测")
 SUMMARY_PIC_RE = re.compile(r"前瞻|汇总|情报|一图流|版本(?:说明|更新|内容)|公测")
 EXCLUDE_RE = re.compile(r"转发抽奖|抽送|周边|壁纸|表情包|音乐会|同人|创作征集|作品征集|攻略征集|封禁公示")
-DATE_HINT_RE = re.compile(r"(?:\d{4}[/-年])?\d{1,2}[月/]\d{1,2}日?")
 HASHTAG_RE = re.compile(r"#[^#\n]+#")
 
 
@@ -101,6 +100,23 @@ def _read_json(response: httpx.Response, label: str) -> dict:
     return payload
 
 
+def _picture_url(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value.startswith(("http://", "https://", "//")):
+        return None
+    try:
+        url = urllib.parse.urlsplit(urllib.parse.urljoin("https://i0.hdslb.com/", value))
+        if (url.scheme not in {"http", "https"} or not url.hostname or not url.hostname.endswith(".hdslb.com")
+                or url.username or url.password or url.port is not None
+                or not re.fullmatch(r"/[^?#]+\.(?:png|jpe?g|webp)(?:@[^/]*)?", url.path, re.IGNORECASE)):
+            return None
+    except ValueError:
+        return None
+    return url._replace(scheme="https", path=url.path.split("@", 1)[0], query="", fragment="").geturl()
+
+
 def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
     if not isinstance(payload, dict):
         raise ArchiveUnavailable("B站动态接口响应格式异常（非 JSON 对象）")
@@ -126,16 +142,17 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
         opus = major.get("opus") or {}
         opus_title = (opus.get("title") or "").strip()
         text = ((opus.get("summary") or {}).get("text") or (mod_dyn.get("desc") or {}).get("text") or "").strip()
-        pics = [
-            p.get("url").strip()
-            for p in (opus.get("pics") or [])
-            if isinstance(p, dict) and isinstance(p.get("url"), str) and p.get("url").startswith("https://")
-        ]
+        pictures = [*(opus.get("pics") or []), *((major.get("draw") or {}).get("items") or [])]
+        pics = list(dict.fromkeys(url for p in pictures if isinstance(p, dict)
+                                  if (url := _picture_url(p.get("url") or p.get("src")))))
+        has_long_image = any(isinstance(p, dict) and isinstance(p.get("height"), int)
+                             and isinstance(p.get("width"), int) and p["height"] >= 1200
+                             and p["height"] >= 1.5 * p["width"] for p in pictures)
         combined = f"{opus_title}\n{text}".strip()
-        if not combined or not INCLUDE_RE.search(combined) or EXCLUDE_RE.search(combined):
+        if not (INCLUDE_RE.search(combined) or pics and (has_long_image or not combined)):
             continue
-        title = _extract_title(opus_title, text)
-        if not title:
+        title = _extract_title(opus_title, text) or "官方图片动态"
+        if EXCLUDE_RE.search(title) or (not SUMMARY_PIC_RE.search(combined) and EXCLUDE_RE.search(combined)):
             continue
         pub_line = ""
         try:
@@ -145,12 +162,10 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
         if pub_ts_int > 1_700_000_000:
             pub_day = datetime.fromtimestamp(pub_ts_int, TZ_SHANGHAI).strftime("%Y-%m-%d")
             pub_line = f"发布日期：{pub_day}"
-        has_date_in_text = bool(DATE_HINT_RE.search(text))
-        is_summary_post = bool(SUMMARY_PIC_RE.search(combined))
         body_parts = [part for part in (pub_line, text) if part]
         content_kind = "official_article"
-        if pics and (not has_date_in_text or is_summary_post):
-            body_parts.extend(pics[:4])
+        if pics:
+            body_parts.extend(pics)
             content_kind = "official_media"
         results.append(CollectedAnnouncement(
             external_id=f"bili-dyn-{dyn_id}",
