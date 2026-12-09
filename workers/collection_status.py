@@ -7,7 +7,7 @@ from sqlalchemy.orm import aliased
 from apps.api.banner_previews import PREVIEWS
 from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, ManualPreview, Source
-from workers.collection_runs import ERROR_LABELS, RUN_TIMEOUT, timestamp
+from workers.collection_runs import RUN_TIMEOUT, error_message, timestamp
 
 
 def coverage_gaps(db, *, today: date | None = None) -> list[dict]:
@@ -120,4 +120,4 @@ def collection_status(db):
 
 
 def describe(row):
-    return {**row, "error_message": ERROR_LABELS.get(row["error_code"])}
+    return {**row, "error_message": error_message(row["error_code"])}

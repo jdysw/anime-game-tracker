@@ -39,6 +39,17 @@ def test_scheduled_collection_defaults_to_archive():
         tasks.scheduled_collections(59)
 
 
+@pytest.mark.parametrize(("code", "retryable"), [(405, False), (412, False), (429, True)])
+def test_http_error_preserves_status_without_request_details(code, retryable):
+    request = httpx.Request("GET", "https://example.com/private")
+    response = httpx.Response(code, request=request)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        response.raise_for_status()
+    failure = collection_runs.classify(error.value)
+    assert (failure.code, failure.retryable) == (f"http_{code}", retryable)
+    assert str(failure) == f"来源返回 HTTP {code}"
+
+
 def test_queue_attempts_persist_retry_then_success(engine, monkeypatch):
     calls = []
 

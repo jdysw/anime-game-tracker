@@ -21,6 +21,12 @@ ERROR_LABELS = {
 }
 
 
+def error_message(code):
+    if code and code.startswith("http_") and code[5:].isdigit():
+        return f"来源返回 HTTP {code[5:]}"
+    return ERROR_LABELS.get(code)
+
+
 def timestamp(moment):
     return moment.isoformat(timespec="microseconds")
 
@@ -32,7 +38,7 @@ class CollectionFailed(Exception):
         self.retryable = retryable
 
     def __str__(self):
-        return ERROR_LABELS[self.code]
+        return error_message(self.code) or self.code
 
 
 def classify(error):
@@ -42,7 +48,7 @@ def classify(error):
         return CollectionFailed("network", True)
     if isinstance(error, httpx.HTTPStatusError):
         code = error.response.status_code
-        return CollectionFailed("http_status", code in (408, 429) or code >= 500)
+        return CollectionFailed(f"http_{code}", code in (408, 429) or code >= 500)
     if isinstance(error, FileNotFoundError):
         return CollectionFailed("file_missing")
     if isinstance(error, ValueError):
