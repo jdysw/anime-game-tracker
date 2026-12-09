@@ -88,7 +88,7 @@ def test_queue_attempts_persist_retry_then_success(engine, monkeypatch):
     with Session(engine) as db:
         rows = db.scalars(select(CollectionRun).order_by(CollectionRun.attempt)).all()
         assert [(row.task_id, row.attempt, row.status, row.error_code) for row in rows] == [
-            ("test-retry", 1, "retrying", "network"), ("test-retry", 2, "succeeded", None),
+            ("test-retry", 1, "retrying", "network_ReadTimeout"), ("test-retry", 2, "succeeded", None),
         ]
         result = collection_status(db)
         assert result["alerts"] == []
@@ -106,7 +106,7 @@ def test_exhausted_retries_create_one_active_alert(engine, monkeypatch):
         result = collection_status(db)
         assert [row["status"] for row in result["runs"]] == ["failed", "retrying", "retrying", "retrying"]
         alert, = result["alerts"]
-        assert (alert["attempt"], alert["error_code"]) == (4, "network")
+        assert (alert["attempt"], alert["error_code"]) == (4, "network_ReadTimeout")
         assert result["recent_successes"] == []
 
 
@@ -156,3 +156,24 @@ def test_expired_running_and_missing_retry_are_reported(engine):
     assert collection_runs.start_run(engine, "run", "new", 1, "scheduled") is not None
     with Session(engine) as db:
         assert db.scalar(select(CollectionRun.status).filter_by(task_id="old")) == "interrupted"
+
+
+def test_collection_history_pages_preserve_errors_and_partial_success(engine):
+    with Session(engine) as db, db.begin():
+        db.add_all([
+            CollectionRun(id=i, task_id=f"run-{i}", attempt=1, source_key="test", trigger="scheduled",
+                          started_at="2026-12-10T00:00:00+00:00", status="failed" if i == 1 else "succeeded",
+                          error_code="http_302" if i == 1 else None,
+                          counts={"skipped_articles": [{"url": "https://www.sina.cn/news/detail/2.html",
+                                                       "reason": "HTTP 302"}]} if i == 2 else None)
+            for i in range(1, 33)
+        ])
+    with Session(engine) as db:
+        recent = collection_status(db)
+        older = collection_status(db, before=recent["next_before"])
+        assert [row["id"] for row in recent["runs"]] == list(range(32, 2, -1))
+        assert [row["id"] for row in older["runs"]] == [2, 1]
+        assert older["runs"][0]["counts"]["skipped_articles"][0]["reason"] == "HTTP 302"
+        assert older["runs"][1]["error_message"] == "来源返回 HTTP 302"
+        assert older["next_before"] is None
+        assert older["alerts"] == []

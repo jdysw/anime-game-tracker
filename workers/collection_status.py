@@ -82,7 +82,7 @@ def coverage_gaps(db, *, today: date | None = None) -> list[dict]:
     return gaps
 
 
-def collection_status(db):
+def collection_status(db, *, before=None):
     run = CollectionRun
     next_attempt = aliased(run)
     cutoff = timestamp(datetime.now(timezone.utc) - RUN_TIMEOUT)
@@ -110,8 +110,11 @@ def collection_status(db):
     discovery = db.execute(query.where(
         run.source_key == "launch-discovery-cn", run.status == "succeeded",
     ).order_by(run.id.desc()).limit(1)).mappings().first()
+    history_query = query.where(run.id < before) if before is not None else query
+    history = db.execute(history_query.order_by(run.id.desc()).limit(31)).mappings().all()
     return {
-        "runs": [describe(row) for row in db.execute(query.order_by(run.id.desc()).limit(30)).mappings()],
+        "runs": [describe(row) for row in history[:30]],
+        "next_before": history[29]["id"] if len(history) > 30 else None,
         "recent_successes": [row for row in results if row["status"] == "succeeded"],
         "alerts": [row for row in results if row["status"] != "succeeded"],
         "launch_discovery": describe(discovery) if discovery else None,

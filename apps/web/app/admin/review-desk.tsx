@@ -729,7 +729,12 @@ export default function ReviewDesk() {
         </div>
 
         <TabsContent value="collection">
-          <CollectionMonitor status={collection} error={collectionError} refresh={() => void refreshCollection()} />
+          <CollectionMonitor
+            status={collection}
+            error={collectionError}
+            refresh={() => void refreshCollection()}
+            fetchHistory={(before) => adminRequest<CollectionStatus>(token, `/collection?before=${before}`)}
+          />
         </TabsContent>
 
         <TabsContent value="forecasts">

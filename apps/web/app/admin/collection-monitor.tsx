@@ -51,16 +51,24 @@ type Run = {
   trigger: keyof typeof triggers;
   attempt: number;
   status: keyof typeof statuses;
+  error_code?: string | null;
   started_at: string;
   finished_at: string | null;
   error_message: string | null;
-  counts: { announcements: number; events: number; rejected: number; launch_leads?: LaunchLead[] } | null;
+  counts: {
+    announcements: number;
+    events: number;
+    rejected: number;
+    launch_leads?: LaunchLead[];
+    skipped_articles?: { url: string; reason: string }[];
+  } | null;
 };
 
 type CoverageGap = { game: string; reason: string; hint: string };
 
 export type CollectionStatus = {
   runs: Run[];
+  next_before?: number | null;
   recent_successes?: Run[];
   alerts: Run[];
   launch_discovery?: Run | null;
@@ -99,17 +107,24 @@ export default function CollectionMonitor({
   status,
   error,
   refresh,
+  fetchHistory,
 }: {
   status: CollectionStatus | null;
   error: boolean;
   refresh: () => void;
+  fetchHistory: (before: number) => Promise<CollectionStatus>;
 }) {
   const [filter, setFilter] = useState<"all" | "successes" | "issues" | "running">("successes");
   const [query, setQuery] = useState("");
+  const [older, setOlder] = useState<{ runs: Run[]; next_before?: number | null } | null>(null);
+  const [historyState, setHistoryState] = useState<"idle" | "loading" | "error">("idle");
   const leads = status?.launch_discovery?.counts?.launch_leads;
   const normalized = query.normalize("NFKC").trim().toLowerCase();
 
   const history = status?.runs ?? [];
+  const oldest = older ? older.next_before : status?.next_before;
+  const currentIds = new Set(history.map((run) => run.id));
+  const attempts = [...history, ...(older?.runs ?? []).filter((run) => !currentIds.has(run.id))];
   const successes = status?.recent_successes ?? [];
   const issues = status?.alerts ?? [];
   const latestAttempts = new Map<string, Run>();
@@ -120,7 +135,7 @@ export default function CollectionMonitor({
   const inProgress = [...latestAttempts.values()].filter(
     (run) => run.status === "running" || run.status === "retrying",
   );
-  const groups = { all: history, successes, issues, running: inProgress };
+  const groups = { all: attempts, successes, issues, running: inProgress };
   const runs = groups[filter].filter((run) => {
     if (!normalized) return true;
     const text = `${sourceLabel(run.source_key)} ${run.source_key} ${run.error_message ?? ""}`.toLowerCase();
@@ -131,8 +146,23 @@ export default function CollectionMonitor({
     { key: "successes", label: "最近成功", count: successes.length },
     { key: "issues", label: "未恢复异常", count: issues.length },
     { key: "running", label: "进行中", count: inProgress.length },
-    { key: "all", label: "尝试记录", count: history.length },
+    { key: "all", label: "尝试记录", count: attempts.length },
   ];
+
+  async function loadOlder() {
+    if (!oldest || historyState === "loading") return;
+    setHistoryState("loading");
+    try {
+      const page = await fetchHistory(oldest);
+      setOlder((previous) => ({
+        runs: [...(previous?.runs ?? history), ...page.runs],
+        next_before: page.next_before,
+      }));
+      setHistoryState("idle");
+    } catch {
+      setHistoryState("error");
+    }
+  }
 
   return (
     <Card className="gap-4 py-5 shadow-xs" aria-label="采集运行与告警">
@@ -329,12 +359,15 @@ export default function CollectionMonitor({
                             variant="outline"
                             className={cn("font-semibold", statusBadgeStyles[run.status])}
                           >
-                            {statuses[run.status]}
+                            {run.error_code === "bilibili_cooldown"
+                              ? "冷却跳过"
+                              : run.counts?.skipped_articles?.length ? "部分成功" : statuses[run.status]}
                           </Badge>
                         </TableCell>
                         <TableCell className="max-w-[340px] px-3.5 py-2.5 text-xs whitespace-normal">
                           {run.error_message ? (
-                            <span className="font-medium text-[var(--status-danger-fg)]">{run.error_message}</span>
+                            <span className={cn("font-medium", run.status === "skipped"
+                              ? "text-muted-foreground" : "text-[var(--status-danger-fg)]")}>{run.error_message}</span>
                           ) : run.counts?.launch_leads ? (
                             <span className="text-muted-foreground">
                               新游线索 {run.counts.launch_leads.length}
@@ -346,11 +379,32 @@ export default function CollectionMonitor({
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
+                          {Boolean(run.counts?.skipped_articles?.length) && (
+                            <details className="mt-1 text-[var(--status-warn-fg)]">
+                              <summary className="cursor-pointer">跳过 {run.counts?.skipped_articles?.length} 篇公告</summary>
+                              <ul className="mt-1 space-y-1">
+                                {run.counts?.skipped_articles?.map((article) => (
+                                  <li key={article.url}>
+                                    <a className="underline" href={article.url} target="_blank" rel="noreferrer">原公告</a>
+                                    {" · "}{article.reason}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+              </div>
+            )}
+            {filter === "all" && oldest && (
+              <div className="flex items-center gap-3">
+                <Button type="button" variant="outline" size="sm" disabled={historyState === "loading"} onClick={loadOlder}>
+                  {historyState === "loading" ? "正在加载…" : "加载更早记录"}
+                </Button>
+                {historyState === "error" && <span role="status">加载失败，请重试。</span>}
               </div>
             )}
           </>

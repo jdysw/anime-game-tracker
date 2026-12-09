@@ -1,6 +1,9 @@
+import asyncio
 from datetime import date
 from hashlib import sha256
 
+import httpx
+import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -9,9 +12,44 @@ from apps.api.models import Announcement, AnnouncementRevision, Event, EventProp
 from workers.cn_games_review import cn_official_candidates, re1999_weibo_candidates, run_cn_game_review
 from workers.collectors.nte import parse_nte_article, parse_nte_index
 from workers.collectors.re1999 import parse_re1999_payload
-from workers.collectors.re1999_weibo import parse_weibo_article
+from workers.collectors.re1999_weibo import AUTHOR_CERTIFICATION, AUTHOR_URL, parse_weibo_article, read_official_weibo
 from workers.collectors.wuwa import parse_wuwa_article
 from workers.tasks import scheduled_collections
+
+
+def test_sina_partial_redirect_preserves_other_articles(monkeypatch):
+    seen = []
+    real_client = httpx.AsyncClient
+    valid_article = (
+        f'<div class="user-meta">{AUTHOR_CERTIFICATION}'
+        '<span class="pub-time">26-12-10 01:00</span></div>'
+        '<article class="article-content"><p>活动公告</p></article>'
+    )
+
+    def handle(request):
+        seen.append(request.url)
+        path = request.url.path
+        if path.startswith("/media/"):
+            links = "".join(f'<a href="/news/detail/{i}.html">公告</a>' for i in (1, 2, 3))
+            return httpx.Response(200, text=AUTHOR_CERTIFICATION + links)
+        if path.endswith("/1.html"):
+            return httpx.Response(302, headers={"Location": "https://example.test/login"})
+        if path.endswith("/2.html"):
+            return httpx.Response(302, headers={"Location": "/news/detail/3.html"})
+        return httpx.Response(200, text=valid_article)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(
+        **kwargs, transport=httpx.MockTransport(handle),
+    ))
+    skipped = []
+    items = asyncio.run(read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION, skipped_articles=skipped))
+    assert [item.url for item in items] == ["https://www.sina.cn/news/detail/3.html"]
+    assert skipped == [{"url": "https://www.sina.cn/news/detail/1.html", "reason": "HTTP 302"}]
+    assert {url.host for url in seen} == {"www.sina.cn"}
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(read_official_weibo(
+            AUTHOR_URL, AUTHOR_CERTIFICATION, article_url="https://www.sina.cn/news/detail/1.html",
+        ))
 
 
 def test_collectors_parse_official_payloads():

@@ -65,7 +65,8 @@ def parse_weibo_article(url: str, page: str, certification=AUTHOR_CERTIFICATION)
 
 
 async def read_official_weibo(author_url: str, certification: str, *, limit=16,
-                              article_url: str | None = None) -> list[CollectedAnnouncement]:
+                              article_url: str | None = None,
+                              skipped_articles: list[dict] | None = None) -> list[CollectedAnnouncement]:
     if article_url is not None and not (
         article_url.startswith(SINA) and ARTICLE_PATH.fullmatch(article_url.removeprefix(SINA))
     ):
@@ -77,18 +78,44 @@ async def read_official_weibo(author_url: str, certification: str, *, limit=16,
             urls = parse_weibo_links(listing.text, certification, limit=limit)
         else:
             urls = [article_url]
-        items = []
+        items = {}
+        redirect_error = None
         for url in urls:
             article = await client.get(url)
-            article.raise_for_status()
+            if article.is_redirect:
+                target = article.next_request.url if article.next_request else None
+                if target and target.scheme == "https" and target.netloc == b"www.sina.cn" and (
+                    ARTICLE_PATH.fullmatch(target.path) and target != article.url
+                ):
+                    redirected = await client.get(target)
+                    if redirected.is_success:
+                        article = redirected
             try:
-                items.append(parse_weibo_article(url, article.text, certification))
+                article.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if article_url is not None or not exc.response.is_redirect:
+                    raise
+                redirect_error = exc
+                if skipped_articles is not None:
+                    skipped_articles.append({"url": url, "reason": f"HTTP {article.status_code}"})
+                logger.warning("Skipped redirected Sina article %s (HTTP %s)", url, article.status_code)
+                continue
+            try:
+                canonical_url = SINA + article.url.path
+                item = parse_weibo_article(canonical_url, article.text, certification)
+                items.setdefault(item.external_id, item)
             except ArchiveUnavailable as exc:
+                if skipped_articles is not None:
+                    skipped_articles.append({"url": url, "reason": str(exc)})
                 logger.warning("Skipped Sina article %s: %s", url, exc)
         if not items:
+            if redirect_error is not None:
+                raise redirect_error
             raise ArchiveUnavailable("新浪列表中的公告均无法解析")
-    return items
+    return list(items.values())
 
 
-async def read_re1999_weibo(*, article_url: str | None = None) -> list[CollectedAnnouncement]:
-    return await read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION, article_url=article_url)
+async def read_re1999_weibo(*, article_url: str | None = None,
+                          skipped_articles: list[dict] | None = None) -> list[CollectedAnnouncement]:
+    return await read_official_weibo(AUTHOR_URL, AUTHOR_CERTIFICATION, article_url=article_url,
+                                     skipped_articles=skipped_articles)

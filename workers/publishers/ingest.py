@@ -36,6 +36,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
     if collector == "launch_discovery":
         return discover_launches()
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    skipped_articles = []
     readers = {
         "arknights": read_arknights_news,
         "endfield": read_endfield_news,
@@ -57,8 +58,10 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
             or collector in bili_dyn_by_collector or collector == "community_forecasts"):
         if publish_structured:
             raise ValueError("真实公告应先归档")
-        if collector == "re1999_weibo" and location:
-            items = asyncio.run(read_re1999_weibo(article_url=location))
+        if collector == "re1999_weibo":
+            items = asyncio.run(read_re1999_weibo(article_url=location, skipped_articles=skipped_articles))
+        elif collector == "silverpalace_launch":
+            items = asyncio.run(read_silverpalace_launch(skipped_articles=skipped_articles))
         elif collector in readers:
             items = asyncio.run(readers[collector]())
         elif collector == "community_forecasts":
@@ -74,6 +77,8 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
     else:
         raise ValueError(f"未知采集器: {collector}")
     counts = {"announcements": 0, "events": 0, "rejected": 0}
+    if skipped_articles:
+        counts["skipped_articles"] = skipped_articles
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     with Session(engine) as db, db.begin():
         db.execute(insert(Source).values(

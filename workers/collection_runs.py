@@ -25,6 +25,8 @@ ERROR_LABELS = {
 def error_message(code):
     if code and code.startswith("http_") and code[5:].isdigit():
         return f"来源返回 HTTP {code[5:]}"
+    if code and code.startswith("network_"):
+        return "网络请求失败（" + code.removeprefix("network_") + "）"
     return ERROR_LABELS.get(code)
 
 
@@ -46,7 +48,8 @@ def classify(error):
     if isinstance(error, ArchiveUnavailable):
         return CollectionFailed("source_unavailable", True)
     if isinstance(error, httpx.TransportError):
-        return CollectionFailed("network", True)
+        name = type(error).__name__
+        return CollectionFailed(f"network_{name}" if len(name) <= 24 else "network", True)
     if isinstance(error, httpx.HTTPStatusError):
         code = error.response.status_code
         return CollectionFailed(f"http_{code}", code in (408, 429) or code >= 500)

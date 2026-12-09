@@ -12,9 +12,10 @@ SILVERPALACE_SOURCE = {
 }
 
 
-async def read_silverpalace_launch():
+async def read_silverpalace_launch(*, skipped_articles=None):
     source = SILVERPALACE_SOURCE
-    rows = await read_official_weibo(source["source_url"], CERTIFICATION, limit=12)
+    options_for_reader = {"skipped_articles": skipped_articles} if skipped_articles is not None else {}
+    rows = await read_official_weibo(source["source_url"], CERTIFICATION, limit=12, **options_for_reader)
     options = []
     banners = []
     for row in rows:

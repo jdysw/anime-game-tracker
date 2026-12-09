@@ -144,9 +144,9 @@ def review_router(get_engine):
     router = APIRouter(prefix="/admin", dependencies=[Depends(identify_operator)])
 
     @router.get("/collection")
-    def collection():
+    def collection(before: Annotated[int | None, Query(gt=0)] = None):
         with Session(get_engine()) as db:
-            return collection_status(db)
+            return collection_status(db, before=before)
 
     @router.get("/batches")
     def batches(pending: bool = False, before: Annotated[int | None, Query(gt=0)] = None, withheld: bool = False):
