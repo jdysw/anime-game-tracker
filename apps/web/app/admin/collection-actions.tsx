@@ -82,6 +82,11 @@ export function CandidateDecisionForm({ duplicates, canPublish, submit }: {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const start = point(data, "start");
+    const end = point(data, "end");
+    if (end && !start) {
+      setError("补录结束时间时，请一并填写开始时间和引文。");
+      return;
+    }
     const link = String(data.get("link") ?? "");
     setBusy(true);
     setError("");
@@ -89,7 +94,7 @@ export function CandidateDecisionForm({ duplicates, canPublish, submit }: {
       status: mode === "reject" ? "rejected" : "approved",
       reason: data.get("reason"),
       ...(mode === "link" && link ? { link_event_id: Number(link) } : {}),
-      ...(start ? { schedule: { start, end: point(data, "end") } } : {}),
+      ...(start ? { schedule: { start, end } } : {}),
     }).catch(issue => setError(issue instanceof Error ? issue.message : "审核失败。")).finally(() => setBusy(false));
   }
   return <details className="rounded-lg border p-3">

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -63,7 +63,7 @@ class CandidateDecision(BaseModel):
 
 
 class LaunchLeadDecision(BaseModel):
-    game: str = Field(min_length=1, max_length=150)
+    game: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
     official_url: str = Field(min_length=8, max_length=1000)
     evidence: str = Field(min_length=1, max_length=8000)
     start: LocalDateTime
@@ -175,10 +175,10 @@ def review_router(get_engine, get_previews):
     @router.post("/launch-leads/{game_id}/publish")
     def publish_lead(game_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")], payload: LaunchLeadDecision,
                      operator: Annotated[str, Depends(identify_operator)]):
-        url = urlsplit(payload.official_url)
-        if url.scheme != "https" or not url.hostname or url.username or url.password:
-            raise HTTPException(422, "请填写官方公告的 HTTPS 链接")
         try:
+            url = urlsplit(payload.official_url)
+            if url.scheme != "https" or not url.hostname or url.username or url.password:
+                raise ValueError("请填写官方公告的 HTTPS 链接")
             event_id = publish_launch_lead(get_engine(), game_id, payload.game.strip(), payload.official_url,
                                            payload.evidence, payload.start, operator)
         except ValueError as error:

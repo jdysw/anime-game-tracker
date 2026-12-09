@@ -152,7 +152,7 @@ def test_link_preserves_one_event_and_keeps_each_versions_sources(tmp_path, monk
         engine.dispose()
 
 
-def test_admin_api_is_read_only_and_shows_automatic_decisions(tmp_path, monkeypatch):
+def test_admin_api_shows_automatic_decisions_and_preserves_terminal_reviews(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
     monkeypatch.delenv("TRACKER_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "operator")
@@ -182,7 +182,9 @@ def test_admin_api_is_read_only_and_shows_automatic_decisions(tmp_path, monkeypa
             assert client.get("/admin/batches?withheld=true", headers=headers).json()["batches"][0]["withheld"] == 2
             history = client.get("/admin/batches?pending=false", headers=headers).json()["batches"]
             assert [(batch["id"], batch["current"]) for batch in history] == [(current, True), (original, False)]
-            assert client.post(decision, headers=headers, json={"status": "approved"}).status_code == 404
+            assert client.post(decision, json={"status": "rejected", "reason": "越权测试"}).status_code == 401
+            assert client.post(decision, headers=headers,
+                               json={"status": "rejected", "reason": "已结案记录不可覆盖"}).status_code == 422
             detail = client.get(base, headers=headers).json()
             assert detail["candidates"][0]["review"]["reviewer"] == "自动审核"
             assert detail["candidates"][0]["review"]["status"] == "approved"
