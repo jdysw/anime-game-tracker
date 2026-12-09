@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import os
 import re
 import time
 import urllib.parse
@@ -163,24 +164,29 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
 
 async def read_bilibili_dynamics(game_key: str) -> list[CollectedAnnouncement]:
     uid = BILIBILI_DYNAMIC_UIDS[game_key]
+    cookie = os.getenv("TRACKER_BILIBILI_DYNAMIC_COOKIE", "").strip()
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Referer": f"https://space.bilibili.com/{uid}/dynamic",
     }
     transport = httpx.AsyncHTTPTransport(retries=2)
     async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport, follow_redirects=True) as client:
-        spi_resp = await client.get(BILIBILI_SPI_API)
-        spi_resp.raise_for_status()
-        spi_payload = _read_json(spi_resp, "B站 SPI 接口")
-        if spi_payload.get("code") != 0 or not isinstance(spi_payload.get("data"), dict):
-            raise ArchiveUnavailable(f"B站 SPI 接口返回异常 code={spi_payload.get('code')}")
-        spi = spi_payload["data"]
-        if spi.get("b_3"):
-            client.cookies.set("buvid3", spi["b_3"], domain=".bilibili.com")
-        if spi.get("b_4"):
-            client.cookies.set("buvid4", spi["b_4"], domain=".bilibili.com")
-        await asyncio.sleep(0.3)
-        nav_resp = await client.get(BILIBILI_NAV_API)
+        request_options = {}
+        if cookie:
+            request_options = {"headers": {"Cookie": cookie}, "follow_redirects": False}
+        else:
+            spi_resp = await client.get(BILIBILI_SPI_API)
+            spi_resp.raise_for_status()
+            spi_payload = _read_json(spi_resp, "B站 SPI 接口")
+            if spi_payload.get("code") != 0 or not isinstance(spi_payload.get("data"), dict):
+                raise ArchiveUnavailable(f"B站 SPI 接口返回异常 code={spi_payload.get('code')}")
+            spi = spi_payload["data"]
+            if spi.get("b_3"):
+                client.cookies.set("buvid3", spi["b_3"], domain=".bilibili.com")
+            if spi.get("b_4"):
+                client.cookies.set("buvid4", spi["b_4"], domain=".bilibili.com")
+            await asyncio.sleep(0.3)
+        nav_resp = await client.get(BILIBILI_NAV_API, **request_options)
         nav_resp.raise_for_status()
         nav_payload = _read_json(nav_resp, "B站 WBI 导航接口")
         nav_data = nav_payload.get("data")
@@ -193,6 +199,6 @@ async def read_bilibili_dynamics(game_key: str) -> list[CollectedAnnouncement]:
         sub_key = sub_url.rsplit("/", 1)[-1].split(".")[0]
         params = sign_wbi({"host_mid": uid, "features": "itemOpusStyle"}, img_key, sub_key)
         await asyncio.sleep(0.3)
-        feed_resp = await client.get(BILIBILI_DYNAMIC_API, params=params)
+        feed_resp = await client.get(BILIBILI_DYNAMIC_API, params=params, **request_options)
         feed_resp.raise_for_status()
         return parse_bilibili_dynamics(_read_json(feed_resp, "B站动态接口"))

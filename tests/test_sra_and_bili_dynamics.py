@@ -363,3 +363,33 @@ def test_collector_silent_failures_trigger_retry_and_alerts(tmp_path, monkeypatc
             sra.parse_sra_payload("nte", {"unexpected": True})
     finally:
         engine.dispose()
+def test_bilibili_login_cookie_is_not_forwarded_on_redirect(monkeypatch):
+    import asyncio
+
+    import httpx
+    import pytest
+
+    from workers.collectors import bilibili_dynamics
+
+    requests = []
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        requests.append(request)
+        if request.url.path.endswith("/nav"):
+            return httpx.Response(200, json={"code": 0, "data": {"wbi_img": {
+                "img_url": "https://i0.hdslb.com/bfs/wbi/" + "a" * 32 + ".png",
+                "sub_url": "https://i0.hdslb.com/bfs/wbi/" + "b" * 32 + ".png",
+            }}})
+        return httpx.Response(302, headers={"Location": "https://example.test/other"})
+
+    def client(**kwargs):
+        return real_client(**{**kwargs, "transport": httpx.MockTransport(handler)})
+
+    monkeypatch.setenv("TRACKER_BILIBILI_DYNAMIC_COOKIE", "SESSDATA=test; buvid3=test-device")
+    monkeypatch.setattr(bilibili_dynamics.httpx, "AsyncClient", client)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        asyncio.run(bilibili_dynamics.read_bilibili_dynamics("wuwa"))
+    assert error.value.response.status_code == 302
+    assert [request.url.host for request in requests] == ["api.bilibili.com", "api.bilibili.com"]
+    assert all(request.headers["cookie"] == "SESSDATA=test; buvid3=test-device" for request in requests)
