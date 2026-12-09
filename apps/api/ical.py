@@ -45,7 +45,7 @@ def calendar_feed(rows, previews, now, sequences):
             "LAST-MODIFIED:" + stamp.strftime("%Y%m%dT%H%M%SZ"),
             "DTSTART" + (";" if not start_time else "") + event_date(start, start_time),
             "SUMMARY:" + escape(row["game"] + " · " + row["title"]),
-            "DESCRIPTION:" + escape(evidence["url"]),
+            "DESCRIPTION:" + escape("\n".join(filter(None, (row.get("end_hint"), evidence["url"])))),
         ]
         if end and start_time and end_time:
             lines.append("DTEND" + event_date(end, end_time))

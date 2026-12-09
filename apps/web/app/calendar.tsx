@@ -463,7 +463,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
 
   const filteredAgenda = agenda?.filter((item) => matchesSchedule(item, filters));
   const today = filteredAgenda
-    ?.filter((item) => item.starts_on <= initialDate && (item.ends_on || item.starts_on) >= initialDate)
+    ?.filter((item) => item.starts_on <= initialDate && (item.end_hint || (item.ends_on || item.starts_on) >= initialDate))
     .sort(
       (left, right) =>
         compareSchedulePriority(left, right) ||

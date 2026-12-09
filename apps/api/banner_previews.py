@@ -214,7 +214,7 @@ def with_community_updates(snapshots, decisions=None):
                 estimated_on=day, source_checked_at=observed_at, community_feed=feed.key,
             ))
     return result
-WEAPON_TITLE = re.compile(r"武器|弧盘|限时独白|光锥|音擎|神铸赋形|武库申领|羁点观测")
+WEAPON_TITLE = re.compile(r"武器|弧盘|限时独白|光锥|音擎|神铸赋形|(?:武库|重构)申领|羁点观测")
 MIXED_TITLE = re.compile(r"(?:角色|代理人|干员)\s*[/／、与和]\s*(?:武器|音擎|光锥)")
 PHASES = {
     "上半": ("上半", "第一期"), "下半": ("下半", "第二期"),

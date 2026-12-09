@@ -6,9 +6,9 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Response
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, aliased, load_only
 
 from apps.api.title_normalization import normalize_event_title
 
@@ -75,10 +75,16 @@ def evidence(revision, event_key, excerpt, announcement):
 
 def event_fields(item, *, public_kind: str | None = None):
     spans_days = item.kind == "version" and item.ends_on is not None and item.ends_on > item.starts_on
+    before_maintenance = (
+        item.kind == "activity" and item.ends_on is None
+        and ("重构寻访" in item.title or "重构申领" in item.title)
+        and "版本更新维护前" in (item.evidence_excerpt or "")
+    )
     return {
         "title": item.title, "kind": public_kind or item.kind, "starts_on": item.starts_on,
         "ends_on": None if spans_days else item.ends_on, "active": item.active,
         "starts_at": item.starts_at, "ends_at": None if spans_days else item.ends_at,
+        **({"end_hint": "版本更新维护前"} if before_maintenance else {}),
     }
 
 
@@ -186,8 +192,20 @@ def events(start: date, end: date | None = None,
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
     end = end or (start + timedelta(days=min(100, (date.max - start).days)))
+    next_event, next_announcement = aliased(Event), aliased(Announcement)
+    maintenance_already_started = select(next_event.id).join(
+        next_announcement, next_event.announcement_id == next_announcement.id,
+    ).where(next_announcement.source_key == "endfield-cn", next_event.kind == "version",
+            next_event.active.is_(True), next_event.starts_on > Event.starts_on,
+            next_event.starts_on < start).exists()
+    open_reconstruction = and_(
+        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
+        or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
+        Event.evidence_excerpt.contains("版本更新维护前"), ~maintenance_already_started,
+    )
     query = active_schedules().where(
-        func.coalesce(Event.ends_on, Event.starts_on) >= start, Event.starts_on < end,
+        or_(func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction),
+        Event.starts_on < end,
     )
     if kind in ("launch", "version", "livestream"):
         query = query.where(Event.kind == kind)

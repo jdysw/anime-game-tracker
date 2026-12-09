@@ -120,18 +120,18 @@ export default function EventDetailSheet({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <span className="block text-[11px] font-medium text-muted-foreground">
-                      {selected.ends_on ? "开始时间（北京时间）" : "日程日期（北京时间）"}
+                      {selected.ends_on || selected.end_hint ? "开始时间（北京时间）" : "日程日期（北京时间）"}
                     </span>
                     <strong className="mt-0.5 block text-sm font-bold text-foreground tabular-nums">
                       {selected.starts_on}
                       {selected.starts_at ? " " + selected.starts_at : ""}
                     </strong>
                   </div>
-                  {selected.ends_on && (
+                  {(selected.ends_on || selected.end_hint) && (
                     <div>
                       <span className="block text-[11px] font-medium text-muted-foreground">结束时间</span>
                       <strong className="mt-0.5 block text-sm font-bold text-foreground tabular-nums">
-                        {selected.ends_on}
+                        {selected.ends_on || selected.end_hint}
                         {selected.ends_at ? " " + selected.ends_at : ""}
                       </strong>
                     </div>

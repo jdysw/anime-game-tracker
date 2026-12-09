@@ -26,6 +26,7 @@ export type Schedule = {
   ends_on: string | null;
   starts_at: string | null;
   ends_at: string | null;
+  end_hint?: string;
   game: string;
   source?: string;
   evidence: Evidence;
@@ -99,9 +100,9 @@ export function nextDay(day: string, days = 1) {
   return value.toISOString().slice(0, 10);
 }
 
-export function dateRange(item: Pick<Schedule, "starts_on" | "ends_on" | "starts_at" | "ends_at">) {
+export function dateRange(item: Pick<Schedule, "starts_on" | "ends_on" | "starts_at" | "ends_at" | "end_hint">) {
   const start = item.starts_at ? item.starts_on + " " + item.starts_at : item.starts_on;
-  if (!item.ends_on) return start;
+  if (!item.ends_on) return item.end_hint ? start + " 至" + item.end_hint : start;
   if (item.ends_on !== item.starts_on) {
     return start + " 至 " + item.ends_on + (item.ends_at ? " " + item.ends_at : "");
   }
@@ -125,7 +126,7 @@ export function detailStatus(
   today: string,
 ): { label: string; tone: "active" | "upcoming" | "ended" } {
   const end = item.ends_on || item.starts_on;
-  if (end < today) return { label: "已结束", tone: "ended" };
+  if (!item.end_hint && end < today) return { label: "已结束", tone: "ended" };
   if (item.starts_on > today) {
     const diff = daysBetween(today, item.starts_on);
     return { label: diff === 1 ? "明日开启" : `${diff} 天后开启`, tone: "upcoming" };
@@ -135,7 +136,7 @@ export function detailStatus(
     return { label: `进行中 · 剩 ${left} 天`, tone: "active" };
   }
   if (item.ends_on === today) return { label: "今日截止", tone: "active" };
-  return { label: "今日进行", tone: "active" };
+  return { label: item.end_hint ? "进行中" : "今日进行", tone: "active" };
 }
 
 export function agendaTiming(item: Schedule, today: string) {
@@ -206,6 +207,7 @@ export function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) 
 export function timelineTiming(item: Schedule, day: string) {
   if (item.starts_on < day) return dateRange(item);
   const start = item.starts_at || "";
+  if (item.end_hint) return [start, "至" + item.end_hint].filter(Boolean).join(" ");
   if (item.ends_on && item.ends_on !== day) {
     return [start, "至 " + shortDate(item.ends_on), item.ends_at].filter(Boolean).join(" ");
   }

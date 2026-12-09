@@ -1,11 +1,18 @@
+import json
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
 from bs4 import BeautifulSoup
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
+from apps.api import main
+from apps.api.db import Base
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, Source
 from workers.collectors.endfield import HOME_URL, article_urls, parse_article
-from workers.endfield_review import endfield_candidates
+from workers.endfield_review import endfield_candidates, run_endfield_review
 from workers.tasks import scheduled_collections
 
 
@@ -22,6 +29,16 @@ def test_endfield_home_only_uses_canonical_news_paths():
     assert article_urls(home) == [HOME_URL + "news/0042", HOME_URL + "news/001"]
     with pytest.raises(ValueError, match="缺少公告链接"):
         article_urls(soup('<a href="/news">列表</a>'))
+
+
+def test_endfield_collects_reconstruction_notices_from_embedded_official_list():
+    bulletins = [
+        {"cid": "7201", "tab": "notices", "title": "「致每一个飘游之愿」重构寻访1与「飘行申领」重构申领1开放"},
+        {"cid": "9999", "tab": "news", "title": "社区重构寻访介绍"},
+    ]
+    fragment = "6:" + json.dumps(["$", "$L1", None, {"value": {"bulletins": bulletins}}], ensure_ascii=False)
+    home = soup(f'<script>self.__next_f.push({json.dumps([1, fragment])})</script><a href="/news/5979">版本</a>')
+    assert article_urls(home) == [HOME_URL + "news/7201", HOME_URL + "news/5979"]
 
 
 def test_endfield_checks_article_identity_and_extracts_text():
@@ -75,3 +92,49 @@ def test_endfield_exact_maintenance_and_relative_event_dates():
     assert anchored["start"]["day"] == "2026-11-25"
     assert anchored["start"]["anchored_event_id"] == 12
     assert anchored["end"]["day"] == "2026-12-23"
+
+
+def test_endfield_reconstruction_publishes_all_four_and_links_the_dedicated_notice(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'endfield.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    version_title = "「穿越甚大蘑境与你相逢」版本更新说明"
+    initial = "「穿越甚大蘑境与你相逢」版本更新后 - 2026/12/16 11:59（服务器时间）"
+    later = "2026/12/16 12:00（服务器时间） - 版本更新维护前"
+    operator = "「致每一个飘游之愿」重构寻访1中，6星干员〖洁尔佩塔〗获取概率提升。"
+    weapon = "「飘行申领」重构申领1中，概率提升的6星武器为〖使命必达（施术单元）〗。"
+    version_body = "\n".join([
+        "■ 更新维护时间", "2026/11/25 06:00 - 2026/11/25 12:00（UTC+8）",
+        "■ 全新寻访及申领",
+        "3.「致每一个飘游之愿」重构寻访1", "· 开放时间：" + initial, operator,
+        "4.「飘行申领」重构申领1开放", "· 开放时间：" + initial, weapon,
+        "5.「绯红瑰宝」重构寻访1", "· 开放时间：" + later,
+        "「绯红瑰宝」重构寻访1中，6星干员〖洛茜〗获取概率提升。",
+        "6.「赤獠申领」重构申领1开放", "· 开放时间：" + later,
+        "「赤獠申领」重构申领1中，概率提升的6星武器为〖狼之绯（单手剑）〗。",
+    ])
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="endfield-cn", name="终末地官网", game="明日方舟：终末地", url=HOME_URL, region="CN"))
+        db.flush()
+        for key, title, body in (
+            ("5979", version_title, version_body),
+            ("7201", "「致每一个飘游之愿」重构寻访1与「飘行申领」重构申领1开放",
+             f"{operator}\n{weapon}\n▼//开放时间\n{initial}\n▼//开放条件"),
+        ):
+            announcement = Announcement(source_key="endfield-cn", external_id=key, observed_at="2026-11-24")
+            db.add(announcement)
+            db.flush()
+            db.add(AnnouncementRevision(announcement_id=announcement.id, title=title, body=body,
+                                        digest=key, url=HOME_URL + "news/" + key, observed_at="2026-11-24",
+                                        content_kind="official_article"))
+    assert run_endfield_review(engine) == {"published": 7, "needs_review": 0}
+    assert run_endfield_review(engine) == {"published": 0, "needs_review": 0}
+    with Session(engine) as db:
+        assert len(db.scalars(select(Event).where(Event.kind == "activity")).all()) == 4
+        assert len(db.scalars(select(EventProposalReview).where(EventProposalReview.linked_event_revision_id.is_not(None))).all()) == 2
+    with TestClient(main.app) as client:
+        first = client.get("/events", params={"start": "2026-12-10", "end": "2026-12-17", "kind": "banner"}).json()
+        assert len(first) == 4
+        second = client.get("/events", params={"start": "2026-12-17", "end": "2026-12-20", "kind": "banner"}).json()
+        assert len(second) == 2
+        assert all(row["end_hint"] == "版本更新维护前" and row["ends_on"] is None for row in second)

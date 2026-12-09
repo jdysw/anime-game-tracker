@@ -39,6 +39,7 @@ type Filterable = {
   ends_on: string | null;
   starts_at: string | null;
   ends_at: string | null;
+  end_hint?: string;
   activity_type?: "banner" | "other" | null;
 };
 
@@ -80,7 +81,7 @@ export function matchesSchedule(item: Filterable, filters: Filters) {
     filters.hiddenGames.includes(item.game) ||
     !matchesKind ||
     (filters.games.length && !filters.games.includes(item.game)) ||
-    (filters.from && end < filters.from) ||
+    (filters.from && !item.end_hint && end < filters.from) ||
     (filters.to && item.starts_on > filters.to)
   ) {
     return false;

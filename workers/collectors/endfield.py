@@ -1,3 +1,4 @@
+import json
 import re
 from hashlib import sha256
 from urllib.parse import urljoin, urlsplit
@@ -6,7 +7,7 @@ from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import article_text, read_official_pages
 
 HOME_URL = "https://endfield.hypergryph.com/"
-ARTICLE_LIMIT = 6
+ARTICLE_LIMIT = 8
 ENDFIELD_SOURCE = {
     "collector": "endfield", "source_key": "endfield-cn", "source_name": "明日方舟：终末地国服官网",
     "game": "明日方舟：终末地", "source_url": HOME_URL,
@@ -14,9 +15,36 @@ ENDFIELD_SOURCE = {
 
 
 def article_urls(soup):
-    paths = dict.fromkeys(
+    homepage = dict.fromkeys(
         tag["href"] for tag in soup.select("a[href]") if re.fullmatch(r"/news/[0-9]+", tag["href"])
     )
+    notices = {}
+    for tag in soup.find_all("script"):
+        raw = tag.string or ""
+        if '"bulletins"' not in raw.replace(r'\"', '"'):
+            continue
+        match = re.fullmatch(r"self\.__next_f\.push\((.*)\)", raw, re.DOTALL)
+        if not match:
+            continue
+        try:
+            fragment = json.loads(match[1])[1]
+        except (ValueError, IndexError, TypeError):
+            continue
+        if not isinstance(fragment, str):
+            continue
+        for line in fragment.splitlines():
+            if '"bulletins":' not in line:
+                continue
+            try:
+                data = json.loads(line.partition(":")[2])[3]["value"]["bulletins"]
+            except (ValueError, KeyError, IndexError, TypeError):
+                continue
+            for entry in data:
+                if (isinstance(entry, dict) and entry.get("tab") == "notices"
+                        and re.fullmatch(r"[0-9]+", str(entry.get("cid", "")))
+                        and re.search(r"重构寻访|重构申领", str(entry.get("title", "")))):
+                    notices[f"/news/{entry['cid']}"] = None
+    paths = dict.fromkeys([*list(notices)[:3], *homepage])
     if not paths:
         raise ValueError("官网首页缺少公告链接")
     return [urljoin(HOME_URL, path) for path in list(paths)[:ARTICLE_LIMIT]]
