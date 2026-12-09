@@ -1,13 +1,18 @@
 import os
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from celery import Celery
 from celery.exceptions import Retry
+from celery.schedules import schedstate, schedule as IntervalSchedule
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from apps.api.community_forecasts import FEEDS
 from apps.api.db import make_engine
+from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
-from workers.collection_runs import CollectionFailed, collect, finish_run, start_run
+from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
 from workers.arknights_auto import run_auto_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
@@ -45,6 +50,24 @@ from workers.sra_review import run_sra_review
 from workers.taptap_review import run_taptap_launch_review
 
 MAX_RETRIES = 3
+BILIBILI_DYNAMIC_KEYS = tuple(source["source_key"] for source in BILIBILI_DYNAMIC_SOURCES.values())
+BILIBILI_COOLDOWN = timedelta(minutes=30)
+
+
+class StaggeredCollectionSchedule(IntervalSchedule):
+    def __init__(self, run_every, offset=0):
+        super().__init__(run_every)
+        self.offset = offset
+
+    def is_due(self, last_run_at):
+        now = self.now().timestamp()
+        interval = self.seconds
+        current_slot = now - (now - self.offset) % interval
+        due = now - current_slot < min(60, interval / len(BILIBILI_DYNAMIC_KEYS))
+        return schedstate(due and last_run_at.timestamp() < current_slot, current_slot + interval - now)
+
+    def __reduce__(self):
+        return type(self), (self.run_every, self.offset)
 
 
 def scheduled_collections(
@@ -91,6 +114,10 @@ def scheduled_collections(
             "kwargs": {"trigger": "scheduled", **source},
             "options": {"expires": seconds},
         }
+    if bilibili_dynamics_interval:
+        for index, key in enumerate(BILIBILI_DYNAMIC_KEYS):
+            offset = index * bilibili_dynamics_interval // len(BILIBILI_DYNAMIC_KEYS)
+            schedule[key + "-archive"]["schedule"] = StaggeredCollectionSchedule(bilibili_dynamics_interval, offset)
     return schedule
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
@@ -398,6 +425,17 @@ def ingest_feed(self, location, *, trigger="queued", **source):
         run_id = start_run(engine, source["source_key"], task_id, self.request.retries + 1, trigger)
         if run_id is None:
             return {"status": "skipped"}
+        if source["source_key"] in BILIBILI_DYNAMIC_KEYS:
+            cutoff = timestamp(datetime.now(timezone.utc) - BILIBILI_COOLDOWN)
+            with Session(engine) as db:
+                cooling_down = db.scalar(select(CollectionRun.id).where(
+                    CollectionRun.source_key.in_(BILIBILI_DYNAMIC_KEYS),
+                    CollectionRun.error_code == "http_412",
+                    CollectionRun.finished_at > cutoff,
+                ).limit(1)) is not None
+            if cooling_down:
+                finish_run(engine, run_id, "skipped", error_code="bilibili_cooldown")
+                return {"status": "skipped", "reason": "bilibili_cooldown"}
         can_retry = not self.request.called_directly and self.request.retries < self.max_retries
         try:
             return collect(engine, run_id, location, source, can_retry=can_retry)

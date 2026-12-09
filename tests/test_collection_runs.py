@@ -39,6 +39,30 @@ def test_scheduled_collection_defaults_to_archive():
         tasks.scheduled_collections(59)
 
 
+def test_bilibili_schedules_spread_over_interval_and_do_not_replay_missed_slots(monkeypatch):
+    entries = tasks.scheduled_collections(0, bilibili_dynamics_interval=7200)
+    schedules = [entries[key + "-archive"]["schedule"] for key in tasks.BILIBILI_DYNAMIC_KEYS]
+    assert [schedule.offset for schedule in schedules] == list(range(0, 7200, 720))
+    now = datetime(2026, 12, 10, 0, 24, 1, tzinfo=timezone.utc)
+    for schedule in schedules:
+        monkeypatch.setattr(schedule, "now", lambda: now)
+    earlier = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    assert [schedule.offset for schedule in schedules if schedule.is_due(earlier).is_due] == [1440]
+
+
+def test_bilibili_cooldown_skips_other_dynamic_sources(engine, monkeypatch):
+    first, second = tasks.BILIBILI_DYNAMIC_KEYS[:2]
+    run = collection_runs.start_run(engine, first, "first", 1, "scheduled")
+    collection_runs.finish_run(engine, run, "failed", error_code="http_412")
+    monkeypatch.setattr(collection_runs, "ingest", lambda *args, **kwargs: pytest.fail("unexpected request"))
+    result = tasks.ingest_feed.apply(
+        args=(None,), kwargs={"source_key": second}, task_id="cooldown",
+    ).get()
+    assert result == {"status": "skipped", "reason": "bilibili_cooldown"}
+    with Session(engine) as db:
+        assert db.scalar(select(CollectionRun.status).filter_by(task_id="cooldown")) == "skipped"
+
+
 @pytest.mark.parametrize(("code", "retryable"), [(405, False), (412, False), (429, True)])
 def test_http_error_preserves_status_without_request_details(code, retryable):
     request = httpx.Request("GET", "https://example.com/private")

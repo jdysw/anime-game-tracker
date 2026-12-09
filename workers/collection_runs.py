@@ -14,6 +14,7 @@ ERROR_LABELS = {
     "source_unavailable": "官网暂不可用或页面格式发生变化",
     "network": "网络请求失败",
     "http_status": "来源返回异常状态",
+    "bilibili_cooldown": "B 站返回 HTTP 412，冷却期间跳过本轮",
     "file_missing": "采集文件不存在",
     "input_invalid": "采集配置或数据格式无效",
     "retry_dispatch": "重试任务未能入队",
