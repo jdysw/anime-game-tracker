@@ -22,6 +22,93 @@ function isTwoColumnKind(kind: TimelineItem["kind"]) {
   return kind === "banner" || kind === "activity";
 }
 
+const WEAPON_BANNER_RE =
+  /神铸赋形|武库申领|重构申领|羁点观测|限时独白|武器(?:活动)?(?:祈愿|唤取|跃迁|频段|申领)|音擎频段|流光定影|弧盘研募|武器池/;
+
+function isWeaponBanner(item: TimelineItem): boolean {
+  if (!("evidence" in item) && item.pool === "weapon") return true;
+  return WEAPON_BANNER_RE.test(item.title);
+}
+
+function bannerFamily(title: string): string | null {
+  if (/重构寻访|重构申领/.test(title)) return "reconstruction";
+  if (/特许寻访|武库申领/.test(title)) return "chartered";
+  if (/弦定观测|羁点观测/.test(title)) return "promilia";
+  if (/限时剧目|限时独白/.test(title)) return "silverpalace";
+  return null;
+}
+
+function quotedPoolName(title: string): string | null {
+  const m = title.match(/「([^」]+)」/);
+  return m ? m[1] : null;
+}
+
+function sameScheduleWindow(a: TimelineItem, b: TimelineItem): boolean {
+  if ("evidence" in a && "evidence" in b) {
+    return a.starts_on === b.starts_on && a.ends_on === b.ends_on;
+  }
+  if (!("evidence" in a) && !("evidence" in b)) {
+    return Boolean(a.version && a.version === b.version && a.phase === b.phase);
+  }
+  return false;
+}
+
+function sameStartDay(a: TimelineItem, b: TimelineItem): boolean {
+  const startA = "evidence" in a ? a.starts_on : a.announced_on || a.estimated_on || a.starts_on;
+  const startB = "evidence" in b ? b.starts_on : b.announced_on || b.estimated_on || b.starts_on;
+  return Boolean(startA && startB && startA === startB);
+}
+
+function pairMatchScore(role: TimelineItem, weapon: TimelineItem): number {
+  if ("evidence" in role && "evidence" in weapon) {
+    const pool = quotedPoolName(role.title);
+    if (pool && weapon.evidence.excerpt?.includes(`「${pool}」`)) return 4;
+  }
+  const famRole = bannerFamily(role.title);
+  const famWeapon = bannerFamily(weapon.title);
+  const sameWin = sameScheduleWindow(role, weapon);
+  if (famRole && famRole === famWeapon && sameWin) return 3;
+  if (sameWin) return 2;
+  if (famRole && famRole === famWeapon && sameStartDay(role, weapon)) return 2;
+  if (sameStartDay(role, weapon)) return 1;
+  return 1;
+}
+
+function orderPairedBanners(group: TimelineItem[]): { item: TimelineItem; pairRole?: "role" | "weapon" }[] {
+  const roles = group.filter((item) => !isWeaponBanner(item));
+  const weapons = group.filter((item) => isWeaponBanner(item));
+  if (roles.length === 0 || weapons.length === 0) {
+    return group.map((item) => ({ item }));
+  }
+
+  const usedRoles = new Set<number>();
+  const paired: { item: TimelineItem; pairRole?: "role" | "weapon" }[] = [];
+  const unmatchedWeapons: TimelineItem[] = [];
+
+  for (const weapon of weapons) {
+    let bestIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < roles.length; i += 1) {
+      if (usedRoles.has(i)) continue;
+      const score = pairMatchScore(roles[i], weapon);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      usedRoles.add(bestIdx);
+      paired.push({ item: roles[bestIdx], pairRole: "role" }, { item: weapon, pairRole: "weapon" });
+    } else {
+      unmatchedWeapons.push(weapon);
+    }
+  }
+
+  const unmatchedRoles = roles.filter((_, idx) => !usedRoles.has(idx));
+  const leftovers = group.filter((item) => unmatchedRoles.includes(item) || unmatchedWeapons.includes(item));
+  return [...paired, ...leftovers.map((item) => ({ item }))];
+}
+
 function groupDailyBanners(items: TimelineItem[]) {
   const groups: TimelineItem[][] = [];
   const bannersByGame = new Map<string, TimelineItem[]>();
@@ -222,8 +309,9 @@ export default function TimelineList({
                 );
               };
 
-              const renderCompactBannerCard = (item: TimelineItem) => {
+              const renderCompactBannerCard = (item: TimelineItem, pairRole?: "role" | "weapon") => {
                 const versionLabel = bannerVersionLabel(item);
+                const roleLabel = pairRole === "role" ? "角色池" : pairRole === "weapon" ? "武器池" : null;
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
@@ -246,6 +334,11 @@ export default function TimelineList({
                           <span>
                             {dateCopy} · {item.source}
                           </span>
+                          {roleLabel && (
+                            <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                              {roleLabel}
+                            </span>
+                          )}
                           {(versionLabel || item.version) && (
                             <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
                               {versionLabel ?? `${item.version}${item.phase ? " · " + item.phase : ""}`}
@@ -268,9 +361,11 @@ export default function TimelineList({
                 }
 
                 const href = sourceUrl(item.evidence.url);
-                const timing = timelineTiming(item, day);
+                const rawTiming = timelineTiming(item, day);
+                const timing =
+                  rawTiming || (item.evidence.excerpt?.includes("版本更新后") ? "版本更新后开启" : "当日开启");
                 const phaseTag = versionLabel ?? (item.version_phase || null);
-                const metaLine = [timing, phaseTag].filter(Boolean).join(" · ");
+                const metaLine = [timing, roleLabel, phaseTag].filter(Boolean).join(" · ");
 
                 return (
                   <li
@@ -285,14 +380,12 @@ export default function TimelineList({
                       <strong className="block break-words text-sm leading-snug font-semibold text-foreground">
                         {item.title}
                       </strong>
-                      {metaLine && (
-                        <span
-                          title={phaseTag ? item.version?.title : undefined}
-                          className="block text-xs text-muted-foreground tabular-nums"
-                        >
-                          {metaLine}
-                        </span>
-                      )}
+                      <span
+                        title={phaseTag ? item.version?.title : undefined}
+                        className="block text-xs text-muted-foreground tabular-nums"
+                      >
+                        {metaLine}
+                      </span>
                     </button>
 
                     {href && (
@@ -371,7 +464,9 @@ export default function TimelineList({
                             aria-label={leader.game + "卡池"}
                             className="grid grid-cols-1 gap-2 px-2.5 pb-2.5 md:grid-cols-2"
                           >
-                            {group.map((item) => renderCompactBannerCard(item))}
+                            {orderPairedBanners(group).map(({ item, pairRole }) =>
+                              renderCompactBannerCard(item, pairRole),
+                            )}
                           </ul>
                         </li>
                       );

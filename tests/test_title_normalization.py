@@ -124,3 +124,11 @@ def test_review_gate_normalizes_valid_and_blocks_non_compliant_banner(tmp_path):
         assert ev is not None
         assert ev.title == "4.7版本活动跃迁 · 黄泉 / 景元（返场）"
     engine.dispose()
+
+
+def test_genshin_weapon_wish_normalization_preserves_other_titles():
+    assert (
+        normalize_event_title("原神", "activity", "「神铸赋形」武器祈愿 · 弓·银昼、双手剑·春潮")
+        == "「神铸赋形」祈愿 · 弓·银昼 / 双手剑·春潮"
+    )
+    assert normalize_event_title("白银之城", "banner", "石中流火之谜 · 她心、炉芯") == "石中流火之谜 · 她心、炉芯"

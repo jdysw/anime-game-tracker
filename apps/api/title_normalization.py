@@ -149,12 +149,19 @@ def _normalize_livestream(game: str, text: str) -> str:
     return _clean_spaces(body)
 
 
+BANNER_POOL_MARKERS = (
+    "祈愿", "寻访", "跃迁", "唤取", "征集", "频段", "申领", "棋盘", "研募", "观测",
+)
+
+
 def _normalize_banner(game: str, text: str) -> str:
     body = _strip_game_prefix(game, text)
     body = TRAILING_PUNCT.sub("", body)
     body = _normalize_interpunct(body)
     body = _normalize_leading_brackets(body)
     body = re.sub(r"(?:即将开启|现已开启|限时开启)$", "", body).strip()
+    if game == "原神":
+        body = re.sub(r"「神铸赋形」\s*武器祈愿", "「神铸赋形」祈愿", body)
 
     # Genshin wish format: 「池名」祈愿：「角色/武器」概率UP！
     if m := GENSHIN_WISH_SPLIT.match(body):
@@ -176,7 +183,12 @@ def _normalize_banner(game: str, text: str) -> str:
         rerun = bool(BANNER_TRAILING_RERUN.search(right))
         if rerun:
             right = BANNER_TRAILING_RERUN.sub("", right).strip()
-        parts = [_clean_spaces(p) for p in re.split(r"\s*/\s*", right) if p.strip()]
+        split_pattern = (
+            r"\s*[/／、]\s*"
+            if ("「" in left or any(marker in left for marker in BANNER_POOL_MARKERS))
+            else r"\s*/\s*"
+        )
+        parts = [_clean_spaces(p) for p in re.split(split_pattern, right) if p.strip()]
         right_norm = " / ".join(parts)
         if rerun and right_norm:
             right_norm += "（返场）"
