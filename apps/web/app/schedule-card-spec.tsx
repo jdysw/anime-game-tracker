@@ -26,7 +26,7 @@ export function isGroupableKind(kind: Kind): boolean {
 }
 
 const WEAPON_BANNER_RE =
-  /神铸赋形|武库申领|重构申领|羁点观测|限时独白|武器(?:活动)?(?:祈愿|唤取|跃迁|频段|申领)|音擎频段|流光定影|弧盘研募|武器池/;
+  /神铸赋形|武库申领|重构申领|羁点观测|限时独白|武器(?:活动)?(?:祈愿|唤取|跃迁|频段|申领)|光锥(?:活动)?跃迁|音擎频段|流光定影|弧盘研募|武器池/;
 
 export function isWeaponBanner(item: TimelineItem): boolean {
   if (!("evidence" in item) && item.pool === "weapon") return true;

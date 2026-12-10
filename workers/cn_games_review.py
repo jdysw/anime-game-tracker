@@ -38,25 +38,54 @@ def _pad_clock(hour: str, minute: str) -> str:
 WUWA_ROLE_CONVENES = re.compile(
     r"((?:[\[「【][^\]」】\n]{2,20}[\]」】][ \t]*[、，,]?[ \t]*)+)角色活动唤取"
 )
+WUWA_WEAPON_CONVENES = re.compile(
+    r"((?:[\[「【][^\]」】\n]{2,20}[\]」】][ \t]*[、，,]?[ \t]*)+)武器活动唤取"
+)
 WUWA_POOL_NAME = re.compile(r"[\[「【]([^\]」】\n]{2,20})[\]」】]")
+WUWA_POOL_TARGET = re.compile(r"^(.+?)[（(]([^）)]+)[）)]$")
 
 
-def _wuwa_banner_details(title: str, body: str) -> tuple[str, str]:
+def _wuwa_split_banners(title: str, body: str) -> list[tuple[str, str]]:
     if "唤取" not in title and "唤取" not in body:
-        return title, title
-    if " · " in title:
-        return title, title
-    m = WUWA_ROLE_CONVENES.search(body)
-    if not m:
-        return title, title
-    pools = list(dict.fromkeys(p.strip() for p in WUWA_POOL_NAME.findall(m.group(1)) if p.strip()))
-    if not pools:
-        return title, title
-    merged_title = f"角色活动唤取 · {' / '.join(f'「{p}」' for p in pools)}"
-    quote_line = next((line.strip() for line in body.splitlines() if m.group(0) in line), m.group(0))
-    if len(quote_line) > 400:
-        quote_line = m.group(0)
-    return merged_title, quote_line
+        return []
+
+    role_entries: list[tuple[str, str]] = []
+    weapon_entries: list[tuple[str, str]] = []
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        for prefix, bucket in (("角色活动唤取：", role_entries), ("武器活动唤取：", weapon_entries)):
+            if not line.startswith(prefix):
+                continue
+            pool_kind = prefix.rstrip("：")
+            for item in re.split(r"[、，,]", line.removeprefix(prefix)):
+                clean = item.strip()
+                if not clean:
+                    continue
+                if m := WUWA_POOL_TARGET.match(clean):
+                    formatted = f"「{m.group(1).strip()}」{pool_kind} · {m.group(2).strip()}"
+                else:
+                    formatted = f"{pool_kind} · {clean}"
+                bucket.append((formatted, line[:400]))
+
+    if role_entries or weapon_entries:
+        if len(role_entries) == len(weapon_entries) and role_entries:
+            return [entry for pair in zip(role_entries, weapon_entries) for entry in pair]
+        return [*role_entries, *weapon_entries]
+
+    def _extract_bracketed(pattern, pool_kind):
+        m = pattern.search(body)
+        if not m:
+            return []
+        pools = list(dict.fromkeys(p.strip() for p in WUWA_POOL_NAME.findall(m.group(1)) if p.strip()))
+        quote_line = next((line.strip() for line in body.splitlines() if m.group(0) in line), m.group(0))
+        quote = quote_line[:400]
+        return [(f"{pool_kind} · 「{p}」", quote) for p in pools]
+
+    roles = _extract_bracketed(WUWA_ROLE_CONVENES, "角色活动唤取")
+    weapons = _extract_bracketed(WUWA_WEAPON_CONVENES, "武器活动唤取")
+    if len(roles) == len(weapons) and roles:
+        return [entry for pair in zip(roles, weapons) for entry in pair]
+    return [*roles, *weapons]
 
 
 def _explicit_pub_date(body: str) -> date | None:
@@ -200,19 +229,15 @@ def cn_official_candidates(
                     "quote": quote, "year_inferred": False,
                 }
             if end["day"] - start["day"] <= timedelta(days=120):
-                banner_summary = "\n".join(
-                    line.strip() for line in body.splitlines()
-                    if line.strip().startswith(("角色活动唤取：", "武器活动唤取："))
-                )
-                event_title, wuwa_quote = _wuwa_banner_details(title, body)
-                if banner_summary and len(banner_summary) <= 400:
-                    title_quote = banner_summary
-                elif wuwa_quote != title:
-                    title_quote = wuwa_quote
+                split_entries = _wuwa_split_banners(title, body) if kind == "activity" else []
+                if split_entries:
+                    events = [
+                        {"kind": kind, "title": ev_title, "title_quote": title_quote, "start": start, "end": end}
+                        for ev_title, title_quote in split_entries
+                    ]
                 else:
-                    title_quote = title
-                data = {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
-                return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+                    events = [{"kind": kind, "title": title, "title_quote": title, "start": start, "end": end}]
+                return ground_proposals(Proposals.model_validate({"events": events}), body, title)
         except ValueError:
             pass
 

@@ -48,8 +48,7 @@ def test_gacha_core_parser_and_reviewer():
     assert len(items) == 3
 
     nte_cands = gacha_core_candidates(items[0].title, items[0].body)
-    assert len(nte_cands) == 1
-    assert nte_cands[0]["title"] == "限定棋盘 & 返场限定棋盘 · Exe / 卡厄斯"
+    assert [c["title"] for c in nte_cands] == ["限定棋盘 · Exe", "返场限定棋盘 · 卡厄斯"]
     assert nte_cands[0]["title_quote"] == "UP角色：Exe / 卡厄斯"
 
     nte_ev_cands = gacha_core_candidates(items[1].title, items[1].body)

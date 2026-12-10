@@ -50,21 +50,22 @@ def test_version_anchored_relative_activity_and_inline_time():
 def test_starrail_multi_banner_warp_extraction():
     body = (
         "亲爱的开拓者：\n"
-        "限定5星角色「星神★阿哈（欢愉•量子）」跃迁成功概率限时提升，跃迁时间为 2026/11/11 4.7版本更新后 - 2026/12/22 15:00。\n"
-        "限定5星角色「黄泉（虚无•雷）」「景元（智识•雷）」将会返场，跃迁时间为 2026/12/02 12:00 - 2026/12/22 15:00。\n"
+        "限定5星角色「星神★阿哈（欢愉•量子）」与限定5星光锥「当第一声『阿哈』响起（欢愉）」跃迁成功概率限时提升，跃迁时间为 2026/11/11 4.7版本更新后 - 2026/12/22 15:00。\n"
+        "限定5星角色「黄泉（虚无•雷）」「景元（智识•雷）」与限定5星光锥「行于流逝的岸（虚无）」「拂晓之前（智识）」将会返场，跃迁时间为 2026/12/02 12:00 - 2026/12/22 15:00。\n"
         "▌活动跃迁详细规则\n"
     )
     items = official_candidates("4.7版本活动跃迁（其二）", body)
-    assert len(items) == 2
-    assert (items[0]["title"], items[0]["start"]["day"], items[0]["end"]["day"]) == (
-        "4.7版本活动跃迁 · 星神★阿哈", "2026-11-11", "2026-12-22",
-    )
-    assert (items[1]["title"], items[1]["start"]["day"], items[1]["start"]["clock"]) == (
-        "4.7版本活动跃迁 · 黄泉 / 景元 返场", "2026-12-02", "12:00",
-    )
+    assert [(item["title"], item["start"]["day"], item["start"]["clock"], item["end"]["day"]) for item in items] == [
+        ("4.7版本角色活动跃迁 · 星神★阿哈", "2026-11-11", None, "2026-12-22"),
+        ("4.7版本光锥活动跃迁 · 当第一声『阿哈』响起", "2026-11-11", None, "2026-12-22"),
+        ("4.7版本角色活动跃迁 · 黄泉（返场）", "2026-12-02", "12:00", "2026-12-22"),
+        ("4.7版本光锥活动跃迁 · 行于流逝的岸（返场）", "2026-12-02", "12:00", "2026-12-22"),
+        ("4.7版本角色活动跃迁 · 景元（返场）", "2026-12-02", "12:00", "2026-12-22"),
+        ("4.7版本光锥活动跃迁 · 拂晓之前（返场）", "2026-12-02", "12:00", "2026-12-22"),
+    ]
 
 
-def test_zzz_banner_merges_agents_and_engines_into_title_and_excerpt():
+def test_zzz_banner_splits_agents_and_engines_into_individual_pools():
     from datetime import date
     from types import SimpleNamespace
 
@@ -75,10 +76,15 @@ def test_zzz_banner_merges_agents_and_engines_into_title_and_excerpt():
         "活动期间，限定S级音擎[蜃炎梦火(锋御))]、[星韵流彩(防护)]的调频获取概率将大幅提升！\n"
     )
     versions = [SimpleNamespace(id=15, title="3.4版本「长日终尽」更新公告", starts_on=date(2026, 12, 2))]
-    item, = official_candidates("3.4版本限时频段", body, versions)
-    assert item["title"] == "3.4版本限时频段 · 挽昼 / 知更鸟"
-    assert "限定S级代理人[挽昼(燎源·锋御)]" in item["title_quote"]
-    assert "限定S级音擎[蜃炎梦火(锋御))]" in item["title_quote"]
+    items = official_candidates("3.4版本限时频段", body, versions)
+    assert [item["title"] for item in items] == [
+        "3.4版本独家频段 · 挽昼",
+        "3.4版本音擎频段 · 蜃炎梦火",
+        "3.4版本独家频段 · 知更鸟",
+        "3.4版本音擎频段 · 星韵流彩",
+    ]
+    assert "限定S级代理人[挽昼(燎源·锋御)]" in items[0]["title_quote"]
+    assert "限定S级音擎[蜃炎梦火(锋御))]" in items[1]["title_quote"]
 
 
 def test_starrail_warp_without_up_characters_is_not_auto_published():

@@ -218,10 +218,33 @@ def test_wuwa_and_re1999_bili_banner_auto_extraction_without_pub_date():
         "✦活动时间：2026年12月3日10:00 ~ 2026年12月21日11:59（服务器时间）"
     )
     wuwa_items = bilibili_dynamic_candidates("wuwa", "【3.8版本】[角色/武器活动唤取・第二期]", wuwa_body)
-    assert len(wuwa_items) == 1
-    assert wuwa_items[0]["title"] == "角色活动唤取 · 「牵翎祈万声」 / 「斟雨祝荷风」 / 「雪色所映千般未来」"
+    assert [item["title"] for item in wuwa_items] == [
+        "角色活动唤取 · 「牵翎祈万声」",
+        "武器活动唤取 · 「天之苍苍」",
+        "角色活动唤取 · 「斟雨祝荷风」",
+        "武器活动唤取 · 「栖霞饮露」",
+        "角色活动唤取 · 「雪色所映千般未来」",
+        "武器活动唤取 · 「灼霜」",
+    ]
     assert wuwa_items[0]["start"]["day"] == "2026-12-03"
     assert wuwa_items[0]["end"]["day"] == "2026-12-21"
+
+    from workers.cn_games_review import cn_official_candidates
+
+    wuwa_summary_body = (
+        "唤取时间：2026-12-03 10:00 ~ 2026-12-21 11:59\n"
+        "角色活动唤取：牵翎祈万声（秧秧·玄翎）、斟雨祝荷风（穗穗）、雪色所映千般未来（绯雪）\n"
+        "武器活动唤取：天之苍苍、栖霞饮露、灼霜"
+    )
+    summary_items = cn_official_candidates("角色活动唤取 · 秧秧·玄翎 / 穗穗 / 绯雪", wuwa_summary_body)
+    assert [item["title"] for item in summary_items] == [
+        "「牵翎祈万声」角色活动唤取 · 秧秧·玄翎",
+        "武器活动唤取 · 天之苍苍",
+        "「斟雨祝荷风」角色活动唤取 · 穗穗",
+        "武器活动唤取 · 栖霞饮露",
+        "「雪色所映千般未来」角色活动唤取 · 绯雪",
+        "武器活动唤取 · 灼霜",
+    ]
 
     # RE1999 Bilibili dynamic without 发布日期 line falls back to observed_day
     re1999_body = (

@@ -21,29 +21,50 @@ WARP_TIME = re.compile(
     rf"跃迁时间为\s*(?:{DAY_TIME}|({DAY_ONLY}\s+\d+\.\d+版本更新后)){ZONE}\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}"
 )
 FIVE_STAR = re.compile(r"限定5星角色((?:「[^」]+」)+)")
+FIVE_STAR_CONE = re.compile(r"限定5星光锥((?:「[^」]+」)+)")
 ZZZ_BANNER_AGENTS = re.compile(
     r"限定S级代理人\s*((?:\[[^\]]+\]\s*[、，,]?\s*)+)"
 )
-ZZZ_BANNER_BLOCK = re.compile(
-    r"活动期间，限定S级代理人[\s\S]{1,220}?限定S级音擎[\s\S]{1,160}?概率将大幅提升[！!。.]"
-    r"|活动期间，限定S级代理人[\s\S]{1,220}?概率将大幅提升[！!。.]"
+ZZZ_BANNER_WENGINES = re.compile(
+    r"限定S级音擎\s*((?:\[[^\]]+\]\s*[、，,]?\s*)+)"
 )
 ZZZ_BRACKET_NAME = re.compile(r"\[([^\]()（）]+)")
 
 
-def _zzz_banner_details(title, body):
+def _zzz_banner_entries(title, body):
     if "限时频段" not in title:
-        return title, title
+        return [(title, title)]
+    ver_match = re.match(r"^(\d+\.\d+版本)", title)
+    ver_prefix = ver_match.group(1) if ver_match else ""
     agents_match = ZZZ_BANNER_AGENTS.search(body)
-    if not agents_match:
-        return title, title
-    names = [name.strip() for name in ZZZ_BRACKET_NAME.findall(agents_match.group(1)) if name.strip()]
-    if not names:
-        return title, title
-    merged_title = f"{title} · {' / '.join(dict.fromkeys(names))}"
-    block_match = ZZZ_BANNER_BLOCK.search(body)
-    title_quote = block_match.group(0).strip() if block_match and len(block_match.group(0).strip()) <= 400 else title
-    return merged_title, title_quote
+    wengines_match = ZZZ_BANNER_WENGINES.search(body)
+    agents = (
+        list(dict.fromkeys(n.strip() for n in ZZZ_BRACKET_NAME.findall(agents_match.group(1)) if n.strip()))
+        if agents_match else []
+    )
+    wengines = (
+        list(dict.fromkeys(n.strip() for n in ZZZ_BRACKET_NAME.findall(wengines_match.group(1)) if n.strip()))
+        if wengines_match else []
+    )
+    if not agents and not wengines:
+        return [(title, title)]
+
+    def _quote_for(match):
+        if not match:
+            return title
+        line = next((row.strip() for row in body.splitlines() if match.group(0) in row), match.group(0))
+        return line[:400]
+
+    agent_quote = _quote_for(agents_match)
+    wengine_quote = _quote_for(wengines_match)
+    role_entries = [(f"{ver_prefix}独家频段 · {name}", agent_quote) for name in agents]
+    cone_entries = [(f"{ver_prefix}音擎频段 · {name}", wengine_quote) for name in wengines]
+    if len(role_entries) == len(cone_entries) and role_entries:
+        entries = []
+        for role_entry, cone_entry in zip(role_entries, cone_entries):
+            entries.extend((role_entry, cone_entry))
+        return entries
+    return [*role_entries, *cone_entries]
 
 
 def time_quotes(body, headings, *, inline=True):
@@ -73,8 +94,16 @@ def _anchor_version(version_num, versions):
 def _warp_candidates(title, body):
     candidates = []
     seen_titles = set()
-    version_prefix = re.match(r"^(\d+\.\d+版本活动跃迁)", title)
-    base_title = version_prefix.group(1) if version_prefix else title
+    version_prefix = re.match(r"^(\d+\.\d+版本)", title)
+    base_prefix = version_prefix.group(1) if version_prefix else title
+
+    def _clean_names(raw_block):
+        return list(dict.fromkeys(
+            re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
+            for raw in re.findall(r"「([^」]+)」", raw_block)
+            if raw.strip()
+        ))
+
     for line in body.splitlines():
         if line.startswith("▌"):
             break
@@ -105,29 +134,30 @@ def _warp_candidates(title, body):
         if end["day"] - start["day"] > timedelta(days=120):
             continue
         chars_match = FIVE_STAR.search(line)
-        if not chars_match:
+        cones_match = FIVE_STAR_CONE.search(line)
+        roles = _clean_names(chars_match.group(1)) if chars_match else []
+        cones = _clean_names(cones_match.group(1)) if cones_match else []
+        if not roles and not cones:
             continue
-        names = list(dict.fromkeys(
-            re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
-            for raw in re.findall(r"「([^」]+)」", chars_match.group(1))
-            if raw.strip()
-        ))
-        if not names:
-            continue
-        lead = " / ".join(names)
-        suffix = " 返场" if "返场" in line else ""
-        item_title = f"{base_title} · {lead}{suffix}"
-        if item_title in seen_titles:
-            continue
-        seen_titles.add(item_title)
-        try:
-            data = {
-                "kind": "activity", "title": item_title, "title_quote": line[:400],
-                "start": start, "end": end,
-            }
-            candidates.extend(ground_proposals(Proposals.model_validate({"events": [data]}), body, title))
-        except ValueError:
-            continue
+        suffix = "（返场）" if "返场" in line else ""
+        role_titles = [f"{base_prefix}角色活动跃迁 · {name}{suffix}" for name in roles]
+        cone_titles = [f"{base_prefix}光锥活动跃迁 · {name}{suffix}" for name in cones]
+        if len(role_titles) == len(cone_titles) and role_titles:
+            pool_titles = [t for pair in zip(role_titles, cone_titles) for t in pair]
+        else:
+            pool_titles = [*role_titles, *cone_titles]
+        for item_title in pool_titles:
+            if item_title in seen_titles:
+                continue
+            seen_titles.add(item_title)
+            try:
+                data = {
+                    "kind": "activity", "title": item_title, "title_quote": line[:400],
+                    "start": start, "end": end,
+                }
+                candidates.extend(ground_proposals(Proposals.model_validate({"events": [data]}), body, title))
+            except ValueError:
+                continue
     return candidates
 
 
@@ -188,10 +218,12 @@ def official_candidates(title, body, versions=()):
             end = point(interval.groups()[4:]) if interval else None
         if end and end["day"] - start["day"] > timedelta(days=120):
             return [entry]
-        event_title, title_quote = _zzz_banner_details(title, body)
-        data = {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
+        events = [
+            {"kind": kind, "title": event_title, "title_quote": title_quote, "start": start, "end": end}
+            for event_title, title_quote in _zzz_banner_entries(title, body)
+        ]
         return ground_proposals(
-            Proposals.model_validate({"events": [data]}), body, title, anchored_events=anchored_events,
+            Proposals.model_validate({"events": events}), body, title, anchored_events=anchored_events,
         )
     except ValueError:
         return [entry]

@@ -272,6 +272,10 @@ def validate_event_title(
         errors.append("标题残留未清洗的公告体裁前后缀")
 
     public_kind = resolve_public_kind(game, kind, clean, excerpt)
+    if public_kind == "banner":
+        pool_prefix = clean.split(" · ", 1)[0]
+        if re.search(r"[&＆]", pool_prefix):
+            errors.append("多卡池不应合并在同一日程中，需按独立卡池拆分")
     if public_kind == "banner" and strict_banner_up and not is_compliant_banner_title(clean):
         errors.append("卡池标题缺少具体 UP 角色/武器信息或明确池名，不符合卡池规范")
     if public_kind == "version" and re.search(r"\d+\.\d+版本.+版本更新", clean):

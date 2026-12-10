@@ -41,16 +41,27 @@ def gacha_core_candidates(title: str, body: str):
     except ValueError:
         return []
     up_line = next((row.strip() for row in body.splitlines() if row.strip().startswith("UP角色：")), None)
-    data = {
-        "kind": "activity",
-        "title": title,
-        "title_quote": up_line or title,
-        "start": {"day": start_day, "clock": clock,
-                  "quote": evidence("公告开始原文：") if official else line, "year_inferred": official},
-        "end": end,
-    }
+    titles = [title]
+    if " · " in title:
+        pool_part, _, target_part = title.partition(" · ")
+        if "&" in pool_part or "＆" in pool_part:
+            pools = [p.strip() for p in re.split(r"\s*[&＆]\s*", pool_part) if p.strip()]
+            targets = [t.strip() for t in re.split(r"\s*/\s*", target_part) if t.strip()]
+            if len(pools) >= 2 and len(pools) == len(targets):
+                titles = [f"{p} · {t}" for p, t in zip(pools, targets)]
+    events = [
+        {
+            "kind": "activity",
+            "title": item_title,
+            "title_quote": up_line or title,
+            "start": {"day": start_day, "clock": clock,
+                      "quote": evidence("公告开始原文：") if official else line, "year_inferred": official},
+            "end": end,
+        }
+        for item_title in titles
+    ]
     try:
-        return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+        return ground_proposals(Proposals.model_validate({"events": events}), body, title)
     except ValueError:
         return []
 

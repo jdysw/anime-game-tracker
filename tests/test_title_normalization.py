@@ -132,3 +132,4 @@ def test_genshin_weapon_wish_normalization_preserves_other_titles():
         == "「神铸赋形」祈愿 · 弓·银昼 / 双手剑·春潮"
     )
     assert normalize_event_title("白银之城", "banner", "石中流火之谜 · 她心、炉芯") == "石中流火之谜 · 她心、炉芯"
+    assert any("多卡池不应合并" in err for err in validate_event_title("异环", "activity", "限定棋盘 & 返场限定棋盘 · Exe / 卡厄斯"))
