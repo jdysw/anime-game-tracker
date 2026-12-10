@@ -69,3 +69,30 @@ def test_focus_recognizes_banner_terms_across_games():
     assert not visible_on_calendar("白银之城", "activity", "公测预抽卡活动")
     assert visible_on_calendar("明日方舟", "version", "礼包上架资源更新维护公告")
     assert visible_on_calendar("白银之城", "launch", "白银之城公测开服")
+
+
+def test_r1999_sra_style_activity_filtering():
+    for filtered in (
+        "衣着风尚",
+        "活动奖励衣着 | 以舞曲描摹",
+        "吼吼点唱机：荒野二元论",
+        "「烛光所及之处」网页活动",
+        "「众声漫游夜」现场原声专辑和主题音乐活动",
+        "狂想与解构",
+        "焦点闪回",
+        "星光礼赠",
+        "蜡泪所栖",
+    ):
+        assert not visible_on_calendar("重返未来：1999", "activity", filtered, hide_other_activities=False)
+
+    for kept in (
+        "荒野或仙境",
+        "「白岸的誓约」",
+        "「荒野或仙境·上篇」签到活动",
+        "「爱丝琳·浮游」角色剧情活动",
+        "鬃毛邮报",
+        "鬃毛邮报·时代遗留物",
+        "双重谐振",
+        "和平角斗场",
+    ):
+        assert visible_on_calendar("重返未来：1999", "activity", kept, hide_other_activities=False)
