@@ -48,7 +48,8 @@ export type ForecastCandidate = {
   estimated_on: string | null;
   evidence: string;
   observed_at: string;
-  status: "pending" | "published" | "approved" | "ignored";
+  status: "pending" | "published" | "approved" | "ignored" | "superseded";
+  official?: { title: string; url: string; status: "confirmed" | "official_preview"; event_id: number | null };
   needs_name: boolean;
   reviewer: string | null;
   reviewed_at: string | null;
@@ -75,6 +76,7 @@ const statusLabels: Record<ForecastCandidate["status"], string> = {
   published: "自动上线",
   approved: "已人工通过",
   ignored: "已忽略",
+  superseded: "已被官方取代",
 };
 
 export default function ForecastManager({
@@ -104,7 +106,7 @@ export default function ForecastManager({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
-  const [filter, setFilter] = useState<"all" | "pending" | "live" | "ignored">("all");
+  const [filter, setFilter] = useState<"all" | "pending" | "live" | "ignored" | "superseded">("all");
   const [query, setQuery] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -207,6 +209,8 @@ export default function ForecastManager({
   const allItems = data?.items ?? [];
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const filtered = allItems.filter((item) => {
+    if (filter === "all" && item.status === "superseded") return false;
+    if (filter === "superseded" && item.status !== "superseded") return false;
     if (filter === "pending" && item.status !== "pending") return false;
     if (filter === "live" && item.status !== "published" && item.status !== "approved") return false;
     if (filter === "ignored" && item.status !== "ignored") return false;
@@ -218,11 +222,13 @@ export default function ForecastManager({
   const liveCount = allItems.filter((item) => item.status === "published" || item.status === "approved").length;
   const ignoredCount = allItems.filter((item) => item.status === "ignored").length;
 
-  const filterPills: { key: "all" | "pending" | "live" | "ignored"; label: string; count: number }[] = [
-    { key: "all", label: "全部", count: allItems.length },
+  const archivedCount = allItems.filter((item) => item.status === "superseded").length;
+  const filterPills: { key: typeof filter; label: string; count: number }[] = [
+    { key: "all", label: "全部候选", count: allItems.length - archivedCount },
     { key: "pending", label: "待核名", count: data?.pending_count ?? 0 },
     { key: "live", label: "已上线", count: liveCount },
     { key: "ignored", label: "已忽略", count: ignoredCount },
+    { key: "superseded", label: "官方归档", count: archivedCount },
   ];
 
   const gameOptions = data?.supported_games && data.supported_games.length > 0 ? data.supported_games : DEFAULT_GAMES;
@@ -684,7 +690,12 @@ export default function ForecastManager({
                           {item.evidence}
                         </blockquote>
 
-                        <div className="grid gap-3 pt-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
+                        {item.official && (
+                          <a href={item.official.url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
+                            {item.official.status === "confirmed" ? "正式日程" : "官方预告"} · {item.official.title}
+                          </a>
+                        )}
+                        {item.status !== "superseded" && <div className="grid gap-3 pt-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
                           <label className="space-y-1">
                             <span className="text-xs font-semibold text-muted-foreground">中文名称</span>
                             <Input
@@ -739,7 +750,7 @@ export default function ForecastManager({
                               </Button>
                             )}
                           </div>
-                        </div>
+                        </div>}
                       </CardContent>
                     </Card>
                   );

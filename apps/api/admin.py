@@ -1,4 +1,6 @@
 import os
+import re
+import unicodedata
 from datetime import date, datetime, timezone
 from secrets import compare_digest
 from typing import Annotated, Literal
@@ -9,6 +11,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from apps.api.banner_previews import (
     OFFICIAL_SOURCES,
@@ -16,7 +20,9 @@ from apps.api.banner_previews import (
     normalize_preview_version,
 )
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
-from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, ManualPreview, Source
+from apps.api.models import Announcement, AnnouncementRevision, ForecastArchive, ForecastDecision, ManualPreview, Source
+from apps.api.game_registry import infer_pool_type
+from apps.api.version_context import banner_phase_from_text
 from apps.api.title_normalization import normalize_event_title, validate_event_title
 from workers.collection_status import collection_status
 from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
@@ -84,7 +90,38 @@ def identify_operator(
     return operator
 
 
-def _list_forecast_candidates(db: Session) -> dict:
+def _official_forecast_replacement(candidate, previews):
+    def normalized(value):
+        return unicodedata.normalize("NFKC", value).casefold().strip()
+
+    matches = {}
+    for row in previews:
+        if (row["status"] not in {"confirmed", "official_preview"}
+                or any(row[key] != candidate[key] for key in ("game", "version", "kind"))):
+            continue
+        if row["status"] == "official_preview" and not row.get("announced_on"):
+            continue
+        if candidate["kind"] == "banner":
+            phase = banner_phase_from_text(candidate["phase"])
+            if not phase or phase != banner_phase_from_text(row.get("phase")):
+                continue
+            pool = infer_pool_type(candidate["game"], candidate["title"], candidate.get("pool", ""))
+            if pool != (row.get("pool_type") or infer_pool_type(row["game"], row["title"], row.get("pool", ""))):
+                continue
+            names = {normalized(n) for n in [candidate["title"], *candidate["aliases"]] if len(n.strip()) >= 2}
+            tokens = set(re.split(r"[\s·/「」【】（）()]+", normalized(row["title"])))
+            if normalized(row["title"]) not in names and not (tokens & names):
+                continue
+        matches.setdefault((row["status"], row.get("event_id") or row["url"]), row)
+    confirmed = [row for row in matches.values() if row["status"] == "confirmed"]
+    options = confirmed or list(matches.values())
+    if len(options) != 1:
+        return None
+    row = options[0]
+    return {key: row.get(key) for key in ("title", "url", "status", "event_id", "announced_on")}
+
+
+def _list_forecast_candidates(db: Session, previews=()) -> dict:
     latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     snapshots = db.execute(
         select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
@@ -124,6 +161,7 @@ def _list_forecast_candidates(db: Session) -> dict:
                     "version": row["version"],
                     "phase": row.get("phase", ""),
                     "kind": row["kind"],
+                    "pool": row.get("pool", ""),
                     "raw_slug": raw_slug,
                     "title": decision.title if decision and decision.title else row["title"],
                     "raw_title": row["title"],
@@ -136,6 +174,30 @@ def _list_forecast_candidates(db: Session) -> dict:
                     "reviewer": decision.reviewer if decision else None,
                     "reviewed_at": decision.reviewed_at if decision else None,
                 })
+    archived = {entry.candidate_key: entry.payload for entry in db.scalars(select(ForecastArchive))}
+    latest_keys = {item["candidate_key"] for item in items}
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
+    seen = set()
+    for item in [*items, *archived.values()]:
+        key = item["candidate_key"]
+        if key in seen:
+            continue
+        seen.add(key)
+        previous = archived.get(key)
+        official = _official_forecast_replacement(item, previews)
+        if previous or official and item["status"] != "ignored":
+            if not previous or (official and previous["official"]["status"] != "confirmed"):
+                original_status = previous.get("original_status") if previous else item["status"]
+                item.update(status="superseded", original_status=original_status, needs_name=False, official=official)
+                statement = insert(ForecastArchive).values(candidate_key=key, payload=item)
+                db.execute(statement.on_conflict_do_update(
+                    index_elements=["candidate_key"], set_={"payload": statement.excluded.payload},
+                    where=ForecastArchive.payload["official"]["status"].as_string() != "confirmed",
+                ))
+            else:
+                item.update(previous)
+            if key not in latest_keys:
+                items.append(item)
     items.sort(key=lambda item: (
         0 if item["status"] == "pending" else 1 if item["status"] in ("published", "approved") else 2,
         item["game"], item["version"], item["phase"], item["candidate_key"],
@@ -217,12 +279,15 @@ def review_router(get_engine, get_previews):
 
     @router.get("/forecasts")
     def forecasts():
-        with Session(get_engine()) as db:
-            return _list_forecast_candidates(db)
+        previews = get_previews()
+        with Session(get_engine()) as db, db.begin():
+            return _list_forecast_candidates(db, previews)
 
     @router.post("/forecasts/decision")
     def decide_forecast(payload: ForecastDecisionRequest, operator: Annotated[str, Depends(identify_operator)]):
         with Session(get_engine()) as db, db.begin():
+            if db.get(ForecastArchive, payload.candidate_key):
+                raise HTTPException(409, "候选已被官方日程取代")
             existing = db.scalar(select(ForecastDecision).where(
                 ForecastDecision.candidate_key == payload.candidate_key,
             ))

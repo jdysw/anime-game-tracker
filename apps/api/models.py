@@ -174,6 +174,13 @@ class ForecastDecision(Base):
     reviewed_at: Mapped[str] = mapped_column(String(32))
 
 
+class ForecastArchive(Base):
+    __tablename__ = "forecast_archives"
+
+    candidate_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
 class ManualPreview(Base):
     __tablename__ = "manual_previews"
 

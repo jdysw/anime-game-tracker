@@ -318,9 +318,16 @@ def review_bilibili_livestreams():
 
 @app.task
 def complete_review():
+    from apps.api.admin import _list_forecast_candidates
+    from apps.api.main import upcoming_previews
+
     engine = make_engine()
     try:
-        return complete_unreviewed(engine)
+        result = complete_unreviewed(engine)
+        previews = upcoming_previews()
+        with Session(engine) as db, db.begin():
+            _list_forecast_candidates(db, previews)
+        return result
     finally:
         engine.dispose()
 

@@ -236,3 +236,25 @@ def test_version_cycle_estimator_projects_next_version_and_yields_to_official(tm
                  if item["game"] == "绝区零" and item["kind"] == "version"]
         assert after == []
     engine.dispose()
+def test_official_archive_only_matches_same_pool_phase_and_survives_preview_expiry(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'archive.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "x" * 32)
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
+    use_feed(monkeypatch, TAPTAP, [(200, taptap_post(17))])
+    assert ingest(engine, None, **TAPTAP.source)["announcements"] == 1
+    preview = {"game": "异环", "version": "1.6", "kind": "banner", "title": "「流彩理论」限定棋盘 · 妮夏",
+               "phase": "上半", "status": "confirmed", "pool_type": "role", "event_id": 183,
+               "url": "https://t.bilibili.com/1279812467280576535"}
+    headers = {"Authorization": "Bearer " + "x" * 32}
+    with TestClient(main.app) as client:
+        monkeypatch.setattr(main, "upcoming_previews", lambda: [{**preview, "pool_type": "weapon"}])
+        assert all(row["status"] != "superseded" for row in client.get("/admin/forecasts", headers=headers).json()["items"])
+        monkeypatch.setattr(main, "upcoming_previews", lambda: [preview])
+        items = client.get("/admin/forecasts", headers=headers).json()["items"]
+        row, = [item for item in items if item["status"] == "superseded"]
+        assert row["official"]["event_id"] == 183
+        assert any("绘莉" in item["title"] and item["status"] != "superseded" for item in items)
+        monkeypatch.setattr(main, "upcoming_previews", lambda: [])
+        assert any(item["status"] == "superseded" for item in client.get("/admin/forecasts", headers=headers).json()["items"])
