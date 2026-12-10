@@ -115,7 +115,9 @@ def test_another_game_uses_same_catalog_and_preserves_other_pools_in_same_phase(
             "confirmed", "https://example.test/wish/2", None,
         )
         second = catalog["genshin-73-danica"]
-        assert (second["status"], second["estimated_on"]) == ("official_preview", "2026-12-16")
+        assert (second["status"], second["announced_on"], second["estimate"]) == (
+            "official_preview", "2026-12-16", None,
+        )
     engine.dispose()
 
 
@@ -589,3 +591,27 @@ def test_banner_title_preserves_details_until_official_lineup_replaces_them():
     assert _preview_title(
         preview, preview.title, "「新池」祈愿：「角色丙」概率UP！", complete_lineup=True,
     ) == "「新池」祈愿 · 角色丙"
+
+
+def test_announced_version_date_promotes_official_phase1_previews(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'propagate.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+
+    with TestClient(main.app) as client:
+        items = {item["id"]: item for item in client.get("/schedule-previews", params={"as_of": "2026-12-10"}).json()}
+        for pid in ("genshin-73-anastasia", "genshin-73-danica"):
+            assert items[pid]["status"] == "official_preview"
+            assert items[pid]["announced_on"] == "2026-12-16"
+            assert items[pid]["estimated_on"] is None
+            assert items[pid]["estimate"] is None
+
+        for pid in ("genshin-73-nicole", "genshin-73-varka"):
+            assert items[pid]["announced_on"] is None
+            assert items[pid]["estimated_on"] == "2026-12-16"
+            assert items[pid]["estimate"] == "下半日期待公布 · 暂按 7.3 版本日期"
+
+        assert items["wuwa-anna"]["status"] == "forecast"
+        assert items["wuwa-anna"]["announced_on"] is None
+        assert items["wuwa-anna"]["estimated_on"] == "2026-12-22"
+    engine.dispose()

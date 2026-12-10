@@ -22,6 +22,26 @@ function isTwoColumnKind(kind: TimelineItem["kind"]) {
   return kind === "banner" || kind === "activity";
 }
 
+function itemVersionNumber(item: TimelineItem): string | null {
+  if ("evidence" in item) return item.version?.number?.trim() || null;
+  return item.version?.trim() || null;
+}
+
+function itemPhaseLabel(item: TimelineItem): string | null {
+  return bannerVersionLabel(item) ?? ("evidence" in item ? item.version_phase || null : null);
+}
+
+function itemPreviewStatus(item: TimelineItem): "forecast" | "official_preview" | null {
+  if ("evidence" in item) return null;
+  return item.status === "forecast" ? "forecast" : "official_preview";
+}
+
+function uniformValue<T>(values: (T | null)[]): T | null {
+  if (values.length === 0 || values.some((value) => value === null)) return null;
+  const first = values[0] as T;
+  return values.every((value) => value === first) ? first : null;
+}
+
 const WEAPON_BANNER_RE =
   /神铸赋形|武库申领|重构申领|羁点观测|限时独白|武器(?:活动)?(?:祈愿|唤取|跃迁|频段|申领)|音擎频段|流光定影|弧盘研募|武器池/;
 
@@ -211,11 +231,6 @@ export default function TimelineList({
                               {item.game} {item.version}
                               {item.kind !== "banner" && item.phase && " · " + item.phase}
                             </span>
-                            {versionLabel && (
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-                                {versionLabel}
-                              </span>
-                            )}
                             <Badge
                               variant="outline"
                               className={cn(
@@ -225,6 +240,11 @@ export default function TimelineList({
                             >
                               {labels[item.kind]}
                             </Badge>
+                            {versionLabel && (
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                                {versionLabel}
+                              </span>
+                            )}
                             <Badge
                               variant="outline"
                               className={cn(
@@ -309,9 +329,58 @@ export default function TimelineList({
                 );
               };
 
-              const renderCompactBannerCard = (item: TimelineItem, pairRole?: "role" | "weapon") => {
-                const versionLabel = bannerVersionLabel(item);
+              const renderCompactBannerCard = (
+                item: TimelineItem,
+                options: {
+                  pairRole?: "role" | "weapon";
+                  showPhase: boolean;
+                  showPreviewStatus: boolean;
+                },
+              ) => {
+                const { pairRole, showPhase, showPreviewStatus } = options;
+                const phaseTag = itemPhaseLabel(item);
                 const roleLabel = pairRole === "role" ? "角色池" : pairRole === "weapon" ? "武器池" : null;
+                const visiblePhase = showPhase ? phaseTag : null;
+                const previewStatus = showPreviewStatus ? itemPreviewStatus(item) : null;
+                const hasBadges = Boolean(roleLabel || visiblePhase || previewStatus);
+
+                const badgeRow = hasBadges ? (
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    {roleLabel && (
+                      <span
+                        className={cn(
+                          "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                          pairRole === "role"
+                            ? "bg-primary/10 text-primary"
+                            : "bg-[#e8eef7] text-[#3f5878]",
+                        )}
+                      >
+                        {roleLabel}
+                      </span>
+                    )}
+                    {visiblePhase && (
+                      <span
+                        title={"evidence" in item ? item.version?.title : undefined}
+                        className="rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                      >
+                        {visiblePhase}
+                      </span>
+                    )}
+                    {previewStatus && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "rounded px-1.5 py-0 text-[10px] font-semibold",
+                          previewStatus === "forecast"
+                            ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
+                            : "border-border bg-secondary text-primary",
+                        )}
+                      >
+                        {previewStatus === "forecast" ? "预测" : "官方预告"}
+                      </Badge>
+                    )}
+                  </span>
+                ) : null;
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
@@ -327,33 +396,12 @@ export default function TimelineList({
                         rel="noopener noreferrer"
                         className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-inherit no-underline"
                       >
-                        <strong className="block break-words text-sm leading-snug font-semibold text-foreground">
+                        {badgeRow}
+                        <strong className="block break-words text-sm leading-snug font-bold text-foreground">
                           {item.title}
                         </strong>
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                          <span>
-                            {dateCopy} · {item.source}
-                          </span>
-                          {roleLabel && (
-                            <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
-                              {roleLabel}
-                            </span>
-                          )}
-                          {(versionLabel || item.version) && (
-                            <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
-                              {versionLabel ?? `${item.version}${item.phase ? " · " + item.phase : ""}`}
-                            </span>
-                          )}
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                              item.status === "forecast"
-                                ? "bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
-                                : "bg-secondary text-primary",
-                            )}
-                          >
-                            {item.status === "forecast" ? "预测" : "官方预告"}
-                          </span>
+                        <span className="block text-xs text-muted-foreground tabular-nums">
+                          {dateCopy} · {item.source}
                         </span>
                       </a>
                     </li>
@@ -363,9 +411,10 @@ export default function TimelineList({
                 const href = sourceUrl(item.evidence.url);
                 const rawTiming = timelineTiming(item, day);
                 const timing =
-                  rawTiming || (item.evidence.excerpt?.includes("版本更新后") ? "版本更新后开启" : "当日开启");
-                const phaseTag = versionLabel ?? (item.version_phase || null);
-                const metaLine = [timing, roleLabel, phaseTag].filter(Boolean).join(" · ");
+                  rawTiming ||
+                  (item.evidence.excerpt?.includes("版本更新后")
+                    ? `${shortDate(item.starts_on)} · 版本更新后开启`
+                    : `${shortDate(item.starts_on)}开启`);
 
                 return (
                   <li
@@ -377,15 +426,11 @@ export default function TimelineList({
                       onClick={() => onSelectEvent(item)}
                       className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left"
                     >
-                      <strong className="block break-words text-sm leading-snug font-semibold text-foreground">
+                      {badgeRow}
+                      <strong className="block break-words text-sm leading-snug font-bold text-foreground">
                         {item.title}
                       </strong>
-                      <span
-                        title={phaseTag ? item.version?.title : undefined}
-                        className="block text-xs text-muted-foreground tabular-nums"
-                      >
-                        {metaLine}
-                      </span>
+                      <span className="block text-xs text-muted-foreground tabular-nums">{timing}</span>
                     </button>
 
                     {href && (
@@ -436,17 +481,24 @@ export default function TimelineList({
                       const groupIconUrl = group.find(
                         (item): item is Schedule => "evidence" in item && Boolean(item.icon_url),
                       )?.icon_url;
+                      const versionSet = new Set(
+                        group.map(itemVersionNumber).filter((value): value is string => Boolean(value)),
+                      );
+                      const sharedVersion = versionSet.size === 1 ? [...versionSet][0] : null;
+                      const sharedPhase = uniformValue(group.map(itemPhaseLabel));
+                      const sharedPreviewStatus = uniformValue(group.map(itemPreviewStatus));
 
                       return (
                         <li
                           key={"banners-" + leader.game}
                           className={cn(
-                            "rounded-xl border border-border/75 bg-card md:col-span-2",
+                            "rounded-xl border bg-card md:col-span-2",
+                            sharedPreviewStatus ? "border-dashed border-border/75" : "border-border/75",
                             badge.tone,
                           )}
                         >
                           <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <TimelineIcon
                                 game={leader.game}
                                 iconUrl={groupIconUrl}
@@ -455,8 +507,40 @@ export default function TimelineList({
                               <strong className="text-sm font-bold text-[var(--game-accent)]">
                                 {leader.game}
                               </strong>
+                              {sharedVersion && (
+                                <span className="text-xs font-semibold text-muted-foreground tabular-nums">
+                                  {sharedVersion}
+                                </span>
+                              )}
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "rounded px-1.5 py-0 text-[10px] font-bold",
+                                  KIND_BADGE_STYLES.banner,
+                                )}
+                              >
+                                {labels.banner}
+                              </Badge>
+                              {sharedPhase && (
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  {sharedPhase}
+                                </span>
+                              )}
+                              {sharedPreviewStatus && (
+                                <Badge
+                                  variant="outline"
+                                  className={cn(
+                                    "rounded px-1.5 py-0 text-[10px] font-semibold",
+                                    sharedPreviewStatus === "forecast"
+                                      ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
+                                      : "border-border bg-secondary text-primary",
+                                  )}
+                                >
+                                  {sharedPreviewStatus === "forecast" ? "预测" : "官方预告"}
+                                </Badge>
+                              )}
                             </div>
-                            <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                            <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
                               {group.length} 个卡池
                             </span>
                           </div>
@@ -465,7 +549,11 @@ export default function TimelineList({
                             className="grid grid-cols-1 gap-2 px-2.5 pb-2.5 md:grid-cols-2"
                           >
                             {orderPairedBanners(group).map(({ item, pairRole }) =>
-                              renderCompactBannerCard(item, pairRole),
+                              renderCompactBannerCard(item, {
+                                pairRole,
+                                showPhase: !sharedPhase,
+                                showPreviewStatus: !sharedPreviewStatus,
+                              }),
                             )}
                           </ul>
                         </li>
