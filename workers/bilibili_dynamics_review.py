@@ -83,12 +83,13 @@ def run_bilibili_dynamics_review(engine, game_key: str):
         engine, source["source_key"], "bilibili-dynamic-ocr-v1", "自动审核 · B站图片 " + source["game"],
         ocr_extract, match_version_number=True, use_ocr=True,
     )
-    def nte_supplement(title, body, *, observed_day=None):
-        return (nte_recap_activity_candidates(title, body, observed_day=observed_day)
-                + nte_recap_weapon_candidates(title, body, observed_day=observed_day))
-
     activities = (review_official_source(
         engine, source["source_key"], "bilibili-nte-activity-ocr-v1", "自动审核 · 异环官方长图活动",
-        nte_supplement, use_ocr=True, ocr_fallback=False,
+        nte_recap_activity_candidates, use_ocr=True, ocr_fallback=False,
     ) if game_key == "nte" else {})
-    return {key: text_review[key] + ocr_review[key] + activities.get(key, 0) for key in text_review}
+    weapons = (review_official_source(
+        engine, source["source_key"], "bilibili-nte-weapon-ocr-v2", "自动审核 · 异环官方长图弧盘",
+        nte_recap_weapon_candidates, use_ocr=True, ocr_fallback=False,
+    ) if game_key == "nte" else {})
+    return {key: text_review[key] + ocr_review[key] + activities.get(key, 0) + weapons.get(key, 0)
+            for key in text_review}
