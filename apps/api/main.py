@@ -10,8 +10,6 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only
 
-from apps.api.title_normalization import normalize_event_title
-
 from apps.api.admin import review_router
 from apps.api.banner_previews import (
     OFFICIAL_SOURCES,
@@ -523,12 +521,17 @@ def _event_history(db, event_id, hide_other_activities, *, row=None):
         proof = evidence(revision, event.event_key, change.evidence_excerpt, announcement)
         game = display_game_name(source, revision)
         fields = event_fields(change, public_kind=public_kind_for(change, game))
-        # Snapshot IDs and observation times can change without changing the published evidence.
-        comparable_fields = {
-            **fields,
-            "title": normalize_event_title(game, change.kind, change.title, excerpt=proof["excerpt"] or ""),
-        }
-        identity = (announcement.id, proof["url"], proof["title"], proof["excerpt"], comparable_fields)
+        # Cosmetic title normalizations and excerpt enrichments on the same announcement and schedule should not duplicate history entries.
+        schedule_signature = (
+            change.kind,
+            fields["starts_on"],
+            fields["starts_at"],
+            fields["ends_on"],
+            fields["ends_at"],
+            fields.get("end_hint"),
+            fields["active"],
+        )
+        identity = (announcement.id, proof["url"], proof["title"], schedule_signature)
         if identity == previous:
             linked = {item["id"]: item for item in changes[-1]["related_sources"]}
             for item in related[change.id].values():

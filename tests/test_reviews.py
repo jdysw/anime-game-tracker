@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
+from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source
+from workers.publishers.event_history import record as record_event_revision
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.review_completion import complete_unreviewed
 
@@ -190,5 +191,60 @@ def test_admin_api_shows_automatic_decisions_and_preserves_terminal_reviews(tmp_
             assert detail["candidates"][0]["review"]["status"] == "approved"
             assert detail["candidates"][1]["review"]["status"] == "withheld"
             assert response.json()["batches"][0]["remaining"] == 0
+    finally:
+        engine.dispose()
+
+
+def test_event_history_deduplicates_cosmetic_revisions_and_avoids_redundant_writes(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    monkeypatch.setattr(main, "engine", engine)
+
+    try:
+        batch_id = store_batch(engine, "17")
+        _, event_id = review_candidate(engine, batch_id, 1, ReviewRequest(status="approved", reviewer="自动审核"))
+
+        # Write-side guard: recording same evidence & schedule with enriched title/excerpt updates latest row in place.
+        with Session(engine) as db, db.begin():
+            ev = db.get(Event, event_id)
+            ev.title = "规范化卡池标题 · 角色"
+            record_event_revision(db, ev, ev.evidence_id, active=True, replace_primary=False, excerpt="补充后的摘要")
+            revs = db.scalars(select(EventRevision).where(EventRevision.event_id == event_id)).all()
+            assert len(revs) == 1
+            assert revs[0].title == "规范化卡池标题 · 角色"
+            assert revs[0].evidence_excerpt == "补充后的摘要"
+
+            # Legacy older row + newer normalized row with identical schedule & announcement.
+            revs[0].title = "旧公告标题"
+            revs[0].evidence_excerpt = "旧摘要"
+            db.add(EventRevision(
+                event_id=event_id,
+                evidence_id=ev.evidence_id,
+                active=True,
+                title="规范化卡池标题 · 角色",
+                kind=ev.kind,
+                starts_on=ev.starts_on,
+                ends_on=ev.ends_on,
+                starts_at=ev.starts_at,
+                ends_at=ev.ends_at,
+                evidence_excerpt="补充后的摘要",
+            ))
+
+        with TestClient(main.app) as client:
+            history = client.get(f"/events/{event_id}/history", params={"hide_other_activities": "false"}).json()
+            assert len(history) == 1
+            assert history[0]["title"] == "规范化卡池标题 · 角色"
+            assert history[0]["evidence"]["excerpt"] == "补充后的摘要"
+
+            # Real schedule change from a new revision still shows both entries.
+            revised_batch = store_batch(engine, "18")
+            review_candidate(
+                engine, revised_batch, 1,
+                ReviewRequest(status="approved", reviewer="自动审核", event_id=event_id),
+            )
+            updated_history = client.get(f"/events/{event_id}/history", params={"hide_other_activities": "false"}).json()
+            assert len(updated_history) == 2
+            assert [row["starts_on"] for row in updated_history] == ["2026-12-18", "2026-12-17"]
     finally:
         engine.dispose()
