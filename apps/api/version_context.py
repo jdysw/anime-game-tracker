@@ -13,6 +13,12 @@ BANNER_PHASE = re.compile(
     r"([上下])半(?!年)(?:期|场|阶段)?|(?<![\d一二三四五六七八九十])(?:第\s*)?([一二12])\s*期"
 )
 PERMANENT_BANNER = re.compile(r"^\s*常驻|常驻(?:卡池|祈愿|跃迁|寻访|征集|招募|频段|调频|唤取)")
+# Official recap windows cover every simultaneous role and weapon pool,
+# including reruns without a separate preview record.
+OFFICIAL_BANNER_PHASE_WINDOWS = {
+    ("nte-cn-bili", "1.6", "2026-12-17", "2027-01-07", "05:59"): "上半",
+    ("nte-cn-bili", "1.6", "2027-01-07", "2027-01-28", "05:59"): "下半",
+}
 
 
 def banner_phase_from_text(text):
@@ -166,6 +172,11 @@ class VersionContext:
             return None
         for text in (event.title, event.evidence_excerpt, revision.title):
             if phase := banner_phase_from_text(text):
+                return phase
+        if event.ends_on is not None:
+            window = (source.key, version_number(revision.title), event.starts_on.isoformat(),
+                      event.ends_on.isoformat(), event.ends_at)
+            if phase := OFFICIAL_BANNER_PHASE_WINDOWS.get(window):
                 return phase
         if parent is None:
             return "同期" if "版本同期" in event.title else None

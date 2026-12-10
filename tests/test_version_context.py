@@ -12,6 +12,24 @@ from apps.api.version_context import VersionContext
 from workers.cn_games_review import cn_official_candidates, wuwa_version_activities
 
 
+def test_nte_official_phase_applies_to_role_and_arc_pools_without_version_event():
+    context = VersionContext([], [])
+    source = Source(key="nte-cn-bili", game="异环")
+    revision = AnnouncementRevision(title="《异环》1.6版本前瞻特别节目回顾", body="")
+    for phase, start, end, titles in [
+        ("上半", date(2026, 12, 17), date(2027, 1, 7),
+         ("流彩理论 限定棋盘", "生命线 限定棋盘", "终局特刊 弧盘研募", "启门特刊 弧盘研募")),
+        ("下半", date(2027, 1, 7), date(2027, 1, 28),
+         ("人偶的悖论 限定棋盘", "惑心请影 限定棋盘", "花礼特刊 弧盘研募", "摄心特刊 弧盘研募")),
+    ]:
+        for title in titles:
+            event = Event(kind="activity", title=title, starts_on=start, ends_on=end, ends_at="05:59")
+            assert context.for_banner_phase((event, source, revision, None), None) == phase
+            assert context.for_banner_phase(
+                (event, source, AnnouncementRevision(title="异环1.7版本前瞻回顾"), None), None,
+            ) is None
+
+
 def test_banner_phase_uses_timed_handoff_and_keeps_whole_version_pool_generic():
     source = Source(key="example-cn", game="示例游戏")
 
