@@ -14,6 +14,7 @@ from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from apps.api.title_normalization import normalize_event_title
 from workers.publishers.event_matching import R1999_SOURCES, bracketed_lead_name, game_event_rows
+from workers.processors.proposals import announcement_reference_day
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 from workers.version_evidence import version_number, version_phase
@@ -85,6 +86,11 @@ def _named_banner(title):
     return bool(clean and not GENERIC_BANNER_ALIAS.fullmatch(clean))
 
 
+NON_SCHEDULE_OCR_TITLE_RE = re.compile(
+    r"互动抽奖|四格漫画|倒计时|预约人数|角色扉页|同谋情报|EP丨|壁纸|表情包|答谢"
+)
+
+
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
                            guard_update=None, revision_id=None, include_unrecognized_media=False, use_ocr=False):
     with Session(engine) as db:
@@ -110,17 +116,21 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
         texts = ([text for url, text in (revision.ocr_images or {}).items()
                   if url.startswith("https://") and isinstance(text, str) and text]
                  or [revision.ocr_text]) if use_ocr else [revision.body]
+        observed_day = (
+            announcement_reference_day(revision.body, revision.observed_at)
+            if use_ocr
+            else _parse_observed_day(revision.observed_at)
+        )
         for body in texts:
             if not body:
                 continue
-            for candidate in _call_extract(extract, revision.title, body, versions,
-                                           observed_day=_parse_observed_day(revision.observed_at)):
+            for candidate in _call_extract(extract, revision.title, body, versions, observed_day=observed_day):
                 if use_ocr and candidate.get("start") and candidate["kind"] == "activity" and not candidate.get("end"):
                     candidate = {**candidate, "start": None,
                                  "automation_note": "图片只识别出单侧活动时间，需核对完整时段。"}
                 if candidate not in candidates:
                     candidates.append(candidate)
-        if use_ocr and not candidates and revision.ocr_text:
+        if use_ocr and not candidates and revision.ocr_text and not NON_SCHEDULE_OCR_TITLE_RE.search(revision.title):
             candidates = [{
                 "kind": "activity", "title": revision.title, "title_quote": revision.title,
                 "start": None, "end": None,

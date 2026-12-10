@@ -7,6 +7,7 @@ from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.endfield_review import endfield_candidates
 from workers.genshin_review import genshin_candidates
 from workers.mihoyo_review import official_candidates as mihoyo_candidates
+from workers.ocr_recap_extract import ocr_recap_candidates
 from workers.official_review import review_official_source
 from workers.promilia_review import promilia_candidates
 from workers.silverpalace_banner_review import silverpalace_banner_candidates
@@ -65,6 +66,12 @@ def run_bilibili_dynamics_review(engine, game_key: str):
     def extract(title, body, versions=(), *, observed_day=None):
         return bilibili_dynamic_candidates(game_key, title, body, versions, observed_day=observed_day)
 
+    def ocr_extract(title, body, versions=(), *, observed_day=None):
+        recap = ocr_recap_candidates(game_key, title, body, versions, observed_day=observed_day)
+        if recap:
+            return recap
+        return bilibili_dynamic_candidates(game_key, title, body, versions, observed_day=observed_day)
+
     text_review = review_official_source(
         engine,
         source["source_key"],
@@ -74,6 +81,6 @@ def run_bilibili_dynamics_review(engine, game_key: str):
     )
     ocr_review = review_official_source(
         engine, source["source_key"], "bilibili-dynamic-ocr-v1", "自动审核 · B站图片 " + source["game"],
-        extract, match_version_number=True, use_ocr=True,
+        ocr_extract, match_version_number=True, use_ocr=True,
     )
     return {key: text_review[key] + ocr_review[key] for key in text_review}
