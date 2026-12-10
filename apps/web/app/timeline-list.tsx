@@ -10,13 +10,14 @@ import {
   bannerVersionLabel,
   monthAbbr,
   monthLabel,
+  previewTiming,
   scheduleLabel,
   shortDate,
   sourceUrl,
   timelineTiming,
   weekdayLabel,
 } from "./calendar-types";
-import type { Schedule, TimelineItem } from "./calendar-types";
+import type { Schedule, SchedulePreview, TimelineItem } from "./calendar-types";
 
 function isTwoColumnKind(kind: TimelineItem["kind"]) {
   return kind === "banner" || kind === "activity";
@@ -187,9 +188,11 @@ function shouldSpanFullWidth(groups: TimelineItem[][], index: number) {
 export default function TimelineList({
   months,
   onSelectEvent,
+  onSelectPreview,
 }: {
   months: Map<string, Map<string, TimelineItem[]>>;
   onSelectEvent: (item: Schedule) => void;
+  onSelectPreview: (item: SchedulePreview) => void;
 }) {
   return (
     <div className="space-y-7">
@@ -217,25 +220,25 @@ export default function TimelineList({
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
+                  const dateCopy = previewTiming(item);
                   return (
                     <li
                       key={item.id}
                       className={cn(
-                        "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border/75 bg-card transition hover:border-primary/35 hover:bg-secondary/30",
+                        "flex items-center gap-1 rounded-xl border border-dashed border-border/75 bg-card pr-2 transition hover:border-primary/35 hover:bg-secondary/30",
                         span && "md:col-span-2",
                         badge.tone,
                       )}
                     >
-                      <a
-                        href={href || undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-inherit no-underline"
+                      <button
+                        type="button"
+                        onClick={() => onSelectPreview(item)}
+                        className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left"
                       >
                         <TimelineIcon game={item.game} />
                         <span className="min-w-0 flex-1 space-y-1">
                           <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                            <span className="font-medium text-foreground/85">
+                            <span className="font-semibold text-[var(--game-accent)]">
                               {item.game} {item.version}
                               {item.kind !== "banner" && item.phase && " · " + item.phase}
                             </span>
@@ -277,11 +280,23 @@ export default function TimelineList({
                             {item.title}
                           </strong>
                           <span className="block text-xs text-muted-foreground tabular-nums">
-                            {item.announced_on ? shortDate(item.announced_on) : item.estimate || "日期待公布"} ·{" "}
-                            {item.source}
+                            {dateCopy} · {item.source}
                           </span>
                         </span>
-                      </a>
+                      </button>
+
+                      {href && (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={item.status === "forecast" ? "查看来源" : "打开官方公告"}
+                          aria-label={(item.status === "forecast" ? "查看来源：" : "打开官方公告：") + item.title}
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-secondary hover:text-primary"
+                        >
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      )}
                     </li>
                   );
                 }
@@ -398,17 +413,16 @@ export default function TimelineList({
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
-                  const dateCopy = item.announced_on ? shortDate(item.announced_on) : item.estimate || "日期待公布";
+                  const dateCopy = previewTiming(item);
                   return (
                     <li
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-muted/35 transition hover:bg-secondary/50 md:last:odd:col-span-2"
+                      className="flex items-center gap-1 rounded-lg bg-muted/35 pr-1.5 transition hover:bg-secondary/50 md:last:odd:col-span-2"
                     >
-                      <a
-                        href={href || undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-inherit no-underline"
+                      <button
+                        type="button"
+                        onClick={() => onSelectPreview(item)}
+                        className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left"
                       >
                         {badgeRow}
                         <strong className="block break-words text-sm leading-snug font-bold text-foreground">
@@ -417,7 +431,20 @@ export default function TimelineList({
                         <span className="block text-xs text-muted-foreground tabular-nums">
                           {dateCopy} · {item.source}
                         </span>
-                      </a>
+                      </button>
+
+                      {href && (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={item.status === "forecast" ? "查看来源" : "打开官方公告"}
+                          aria-label={(item.status === "forecast" ? "查看来源：" : "打开官方公告：") + item.title}
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-card/80 hover:text-primary"
+                        >
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      )}
                     </li>
                   );
                 }

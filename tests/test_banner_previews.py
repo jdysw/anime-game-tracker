@@ -632,7 +632,10 @@ def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(
             id=1, announcement_id=1, digest="recap-16",
             title="《异环》1.6版本前瞻特别节目回顾",
             body="《异环》1.6版本「绯愿的终幕曲」将于12月17日版本更新后开启！",
-            ocr_text="限定棋盘\n妮夏\n限定棋盘\n绘莉",
+            ocr_text=(
+                "限定棋盘\n流彩理论\n妮夏\n12月17日版本更新后-1月7日05:59\n"
+                "限定棋盘\n绘莉\n惑心请影\n残虹\n1月7日更新维护后-1月28日05:59"
+            ),
             url="https://t.bilibili.com/1279812467280576535",
             observed_at="2026-12-10",
             content_kind="official_media",
@@ -653,11 +656,22 @@ def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(
         )
         assert items["version-nte-16"]["source"] == "B站官方动态 · 异环"
 
-        assert (items["nte-nitsa"]["status"], items["nte-nitsa"]["announced_on"], items["nte-nitsa"]["estimate"], items["nte-nitsa"]["title"]) == (
-            "official_preview", "2026-12-17", None, "妮夏",
-        )
-        assert (items["nte-hotori"]["status"], items["nte-hotori"]["announced_on"], items["nte-hotori"]["estimated_on"], items["nte-hotori"]["title"]) == (
-            "official_preview", None, "2026-12-17", "绘莉",
-        )
+        assert (
+            items["nte-nitsa"]["status"],
+            items["nte-nitsa"]["announced_on"],
+            items["nte-nitsa"]["ends_on"],
+            items["nte-nitsa"]["ends_at"],
+            items["nte-nitsa"]["estimate"],
+            items["nte-nitsa"]["title"],
+        ) == ("official_preview", "2026-12-17", "2027-01-07", "05:59", None, "妮夏")
+        assert (
+            items["nte-hotori"]["status"],
+            items["nte-hotori"]["announced_on"],
+            items["nte-hotori"]["ends_on"],
+            items["nte-hotori"]["ends_at"],
+            items["nte-hotori"]["estimated_on"],
+            items["nte-hotori"]["estimate"],
+            items["nte-hotori"]["title"],
+        ) == ("official_preview", "2027-01-07", "2027-01-28", "05:59", None, None, "绘莉")
         assert items["version-genshin-73"]["title"] == "7.3版本「她所眷爱的世界」"
     engine.dispose()

@@ -12,7 +12,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { gameBadge } from "./calendar-filters";
+import { gameBadge, labels } from "./calendar-filters";
 import {
   KIND_BADGE_STYLES,
   TimelineIcon,
@@ -22,7 +22,7 @@ import {
   scheduleLabel,
   sourceUrl,
 } from "./calendar-types";
-import type { Relations, Schedule, ScheduleChange } from "./calendar-types";
+import type { Relations, Schedule, ScheduleChange, SchedulePreview } from "./calendar-types";
 
 const statusBadgeStyles = {
   active: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
@@ -38,6 +38,7 @@ const historyDateFormatter = new Intl.DateTimeFormat("zh-CN", {
 
 export default function EventDetailSheet({
   selected,
+  selectedPreview = null,
   initialDate,
   relations,
   changes,
@@ -46,6 +47,7 @@ export default function EventDetailSheet({
   onSelectEvent,
 }: {
   selected: Schedule | null;
+  selectedPreview?: SchedulePreview | null;
   initialDate: string;
   relations: Relations | null;
   changes: ScheduleChange[];
@@ -54,13 +56,13 @@ export default function EventDetailSheet({
   onSelectEvent: (item: Schedule) => void;
 }) {
   const status = selected ? detailStatus(selected, initialDate) : null;
-  const badge = selected ? gameBadge(selected.game) : null;
-  const officialHref = selected ? sourceUrl(selected.evidence.url) : "";
-  const versionLabel = selected ? bannerVersionLabel(selected) : null;
+  const badge = selected ? gameBadge(selected.game) : selectedPreview ? gameBadge(selectedPreview.game) : null;
+  const officialHref = selected ? sourceUrl(selected.evidence.url) : selectedPreview ? sourceUrl(selectedPreview.url) : "";
+  const versionLabel = selected ? bannerVersionLabel(selected) : selectedPreview ? bannerVersionLabel(selectedPreview) : null;
 
   return (
     <Sheet
-      open={Boolean(selected)}
+      open={Boolean(selected || selectedPreview)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -71,12 +73,7 @@ export default function EventDetailSheet({
         className="flex w-full flex-col gap-0 bg-card p-0 sm:max-w-[472px]"
         aria-label="日程详情"
       >
-        {!selected || !status || !badge ? (
-          <SheetHeader className="sr-only">
-            <SheetTitle>日程详情</SheetTitle>
-            <SheetDescription>查看所选日程的时间与官方原文证据</SheetDescription>
-          </SheetHeader>
-        ) : (
+        {selected && status && badge ? (
           <>
             <SheetHeader className={cn("gap-3 border-b border-border bg-card px-5 py-4 pr-12", badge.tone)}>
               <div className="flex items-start gap-3">
@@ -341,6 +338,108 @@ export default function EventDetailSheet({
               </Button>
             </SheetFooter>
           </>
+        ) : selectedPreview && badge ? (
+          <>
+            <SheetHeader className={cn("gap-3 border-b border-border bg-card px-5 py-4 pr-12", badge.tone)}>
+              <div className="flex items-start gap-3">
+                <TimelineIcon game={selectedPreview.game} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded bg-[var(--game-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--game-accent)]">
+                      <i className="inline-block size-1.5 rounded-full bg-[var(--game-accent)]" aria-hidden="true" />
+                      {selectedPreview.game} {selectedPreview.version}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[selectedPreview.kind])}
+                    >
+                      {labels[selectedPreview.kind]}
+                    </Badge>
+                    {versionLabel && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {versionLabel}
+                      </span>
+                    )}
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "rounded px-1.5 py-0 text-[10px] font-semibold",
+                        selectedPreview.status === "forecast"
+                          ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
+                          : "border-border bg-secondary text-primary",
+                      )}
+                    >
+                      {selectedPreview.status === "forecast" ? "预测" : "官方预告"}
+                    </Badge>
+                  </div>
+                  <SheetDescription className="text-xs text-muted-foreground">
+                    {selectedPreview.source}
+                  </SheetDescription>
+                </div>
+              </div>
+              <SheetTitle className="text-lg leading-snug font-bold text-foreground">{selectedPreview.title}</SheetTitle>
+            </SheetHeader>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+              <div className="space-y-3 rounded-xl border border-border bg-background/70 p-3.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <span className="block text-[11px] font-medium text-muted-foreground">
+                      {selectedPreview.ends_on ? "开始时间（北京时间）" : "日程日期（北京时间）"}
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-bold text-foreground tabular-nums">
+                      {selectedPreview.announced_on ||
+                        selectedPreview.starts_on ||
+                        selectedPreview.estimated_on ||
+                        selectedPreview.estimate ||
+                        "日期待公布"}
+                      {selectedPreview.starts_at ? " " + selectedPreview.starts_at : ""}
+                    </strong>
+                  </div>
+                  {selectedPreview.ends_on && (
+                    <div>
+                      <span className="block text-[11px] font-medium text-muted-foreground">结束时间</span>
+                      <strong className="mt-0.5 block text-sm font-bold text-foreground tabular-nums">
+                        {selectedPreview.ends_on}
+                        {selectedPreview.ends_at ? " " + selectedPreview.ends_at : ""}
+                      </strong>
+                    </div>
+                  )}
+                </div>
+
+                {selectedPreview.estimate && (
+                  <p className="text-xs text-muted-foreground">{selectedPreview.estimate}</p>
+                )}
+
+                <p className="rounded-r-md border-l-3 border-[#5b9374] bg-secondary/75 px-3 py-2 text-xs leading-relaxed text-foreground">
+                  {selectedPreview.status === "forecast"
+                    ? "当前为社区预测信息，待官方公告发布并经核验后将自动关联更新。"
+                    : "当前为官方前瞻/预告信息，正式公告或更新说明发布后将自动关联完整档期。"}
+                </p>
+              </div>
+            </div>
+
+            <SheetFooter className="flex-row items-center justify-between gap-2 border-t border-border bg-card px-5 py-3">
+              {officialHref ? (
+                <Button size="sm" asChild>
+                  <a href={officialHref} target="_blank" rel="noopener noreferrer">
+                    {selectedPreview.status === "forecast" ? "查看来源" : "查看官方公告"}
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                关闭
+              </Button>
+            </SheetFooter>
+          </>
+        ) : (
+          <SheetHeader className="sr-only">
+            <SheetTitle>日程详情</SheetTitle>
+            <SheetDescription>查看所选日程的时间与官方原文证据</SheetDescription>
+          </SheetHeader>
         )}
       </SheetContent>
     </Sheet>

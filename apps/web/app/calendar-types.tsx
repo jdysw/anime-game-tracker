@@ -215,6 +215,20 @@ export function timelineTiming(item: Schedule, day: string) {
   return start;
 }
 
+export function previewTiming(item: SchedulePreview): string {
+  const start = item.announced_on || item.starts_on;
+  if (start && item.ends_on) {
+    return dateRange({
+      starts_on: start,
+      starts_at: item.starts_at,
+      ends_on: item.ends_on,
+      ends_at: item.ends_at ?? null,
+    });
+  }
+  if (start) return item.starts_at ? `${shortDate(start)} ${item.starts_at}` : shortDate(start);
+  return item.estimate || "日期待公布";
+}
+
 export function timelineDay(item: TimelineItem, today: string) {
   if ("evidence" in item) return item.starts_on < today ? today : item.starts_on;
   const day = item.announced_on || item.estimated_on || item.starts_on;

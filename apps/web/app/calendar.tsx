@@ -101,6 +101,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const selectedId = useRef<number | null>(null);
   const [savedFilters, setFilters] = useState<Filters>(emptyFilters);
   const [selected, setSelected] = useState<Schedule | null>(null);
+  const [selectedPreview, setSelectedPreview] = useState<SchedulePreview | null>(null);
   const [visibleRange, setVisibleRange] = useState<{ start: string; end: string } | null>(null);
   const [calendarRows, setCalendarRows] = useState<Schedule[] | null>(null);
   const [calendarError, setCalendarError] = useState(false);
@@ -366,6 +367,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
 
   function selectEvent(item: Schedule) {
     selectedId.current = item.id;
+    setSelectedPreview(null);
     setSelected(item);
     setChanges([]);
     setRelations(null);
@@ -373,10 +375,21 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
     void refreshDetail();
   }
 
+  function selectPreview(item: SchedulePreview) {
+    selectedId.current = null;
+    syncControllerRef.current?.cancelDetail();
+    setSelected(null);
+    setChanges([]);
+    setRelations(null);
+    setHistoryStatus("");
+    setSelectedPreview(item);
+  }
+
   function closeDetail() {
     selectedId.current = null;
     syncControllerRef.current?.cancelDetail();
     setSelected(null);
+    setSelectedPreview(null);
   }
 
   function changeFilters(next: Filters) {
@@ -619,7 +632,11 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                   所选日期内没有符合条件的日程。
                 </p>
               ) : (
-                <TimelineList months={months} onSelectEvent={(item) => void selectEvent(item)} />
+                <TimelineList
+                  months={months}
+                  onSelectEvent={(item) => void selectEvent(item)}
+                  onSelectPreview={selectPreview}
+                />
               )}
             </>
           ) : (
@@ -698,6 +715,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
 
       <EventDetailSheet
         selected={selected}
+        selectedPreview={selectedPreview}
         initialDate={initialDate}
         relations={relations}
         changes={changes}

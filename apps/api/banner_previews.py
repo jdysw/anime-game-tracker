@@ -231,6 +231,15 @@ BANNER_SECTION_RE = re.compile(
     r"限定棋盘|弧盘研募|活动祈愿|神铸赋形|活动跃迁|活动唤取|特许寻访|重构寻访|"
     r"武库申领|重构申领|限时寻访|活动征集|限时征集|独家频段|音擎频段|弦定观测|羁点观测|限时剧目|限时独白"
 )
+BANNER_WINDOW_RE = re.compile(
+    r"(?:(20\d{2})\s*[年./-])?\s*(\d{1,2})\s*[月./]\s*(\d{1,2})\s*日?"
+    r"(?:\s*(\d{1,2})\s*[:：]\s*([0-5]\d))?"
+    r"(?:\s*(?:(?:版本|级本)?(?:更新|维护)+(?:完成)?后))?"
+    r"\s*[-~～—至]\s*"
+    r"(?:(20\d{2})\s*[年./-])?\s*(\d{1,2})\s*[月./]\s*(\d{1,2})\s*日?"
+    r"(?:\s*(\d{1,2})\s*[:：]\s*([0-5]\d))?"
+)
+RECAP_SECTION_STOP_RE = re.compile(r"^(?:弧盘研募|全新角色|全新版本活动|版本福利|新区域|新角色预告)")
 
 
 def _official_source(preview, source, revision, announcement):
@@ -272,6 +281,64 @@ def _announced_release_day(preview, revision):
                 if lower <= candidate <= upper:
                     dates.add(candidate.isoformat())
     return next(iter(dates)) if len(dates) == 1 else None
+
+
+def _announced_banner_window(preview, revision):
+    raw_lines = (revision.body + "\n" + (getattr(revision, "ocr_text", None) or "")).splitlines()
+    lines = [line.strip() for line in raw_lines if line.strip()]
+    if not lines:
+        return None
+    in_section = False
+    hits: list[tuple[int, bool]] = []
+    for idx, line in enumerate(lines):
+        if BANNER_SECTION_RE.search(line):
+            in_section = True
+        elif RECAP_SECTION_STOP_RE.match(line):
+            in_section = False
+        if _mentions(line, preview.aliases):
+            hits.append((idx, in_section))
+    section_hits = [idx for idx, sec in hits if sec]
+    candidates_idx = section_hits or [idx for idx, _ in hits]
+    if not candidates_idx:
+        return None
+
+    lower, upper = map(date.fromisoformat, (preview.earliest, preview.latest))
+    found: set[tuple[str, str | None, str, str | None]] = set()
+    for idx in candidates_idx:
+        for j in range(idx, min(len(lines), idx + 7)):
+            if j > idx and RECAP_SECTION_STOP_RE.match(lines[j]):
+                break
+            match = BANNER_WINDOW_RE.search(lines[j])
+            if not match:
+                continue
+            s_year, s_month, s_day, s_hour, s_min, e_year, e_month, e_day, e_hour, e_min = match.groups()
+            start_candidates = []
+            for y in (int(s_year),) if s_year else range(lower.year, upper.year + 1):
+                try:
+                    d = date(y, int(s_month), int(s_day))
+                except ValueError:
+                    continue
+                if lower <= d <= upper:
+                    start_candidates.append(d)
+            if not start_candidates:
+                continue
+            start_day = start_candidates[0]
+            end_candidates = []
+            for y in (int(e_year),) if e_year else (start_day.year, start_day.year + 1):
+                try:
+                    d = date(y, int(e_month), int(e_day))
+                except ValueError:
+                    continue
+                if start_day <= d <= start_day + timedelta(days=90):
+                    end_candidates.append(d)
+            if not end_candidates:
+                continue
+            end_day = end_candidates[0]
+            starts_at = f"{int(s_hour):02d}:{s_min}" if s_hour else None
+            ends_at = f"{int(e_hour):02d}:{e_min}" if e_hour else None
+            found.add((start_day.isoformat(), starts_at, end_day.isoformat(), ends_at))
+            break
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def _official_match(preview, row, edition, catalog):
@@ -601,6 +668,14 @@ def schedule_previews(rows, announcements, active, catalog):
                             if verified and preview.kind == "version" else preview.announced_on)
             estimate = None if verified else preview.estimate
             estimated_on = None if verified else preview.estimated_on
+            starts_at = None
+            ends_on = None
+            ends_at = None
+            if verified and preview.kind == "banner":
+                if window := _announced_banner_window(preview, verified[0]):
+                    announced_on, starts_at, ends_on, ends_at = window
+                    estimated_on = None
+                    estimate = None
             if preview.kind == "banner" and not announced_on:
                 anchor = anchors.get((preview.game, preview.version))
                 if anchor:
@@ -611,7 +686,7 @@ def schedule_previews(rows, announcements, active, catalog):
                         estimate = None
                     elif not estimated_on:
                         estimated_on = anchor_day
-                        if not verified and not estimate:
+                        if not estimate:
                             anchor_label = "开服" if anchor_kind == "launch" else "版本"
                             if preview.phase in ("下半", "第二期"):
                                 estimate = f"{preview.phase}日期待公布 · 暂按 {preview.version} {anchor_label}日期"
@@ -620,9 +695,9 @@ def schedule_previews(rows, announcements, active, catalog):
             result.append({
                 **common, "title": title, "status": "official_preview" if is_official_preview else "forecast",
                 "estimate": estimate,
-                "estimated_on": estimated_on, "starts_on": None, "ends_on": None,
+                "estimated_on": estimated_on, "starts_on": None, "ends_on": ends_on,
                 "announced_on": announced_on,
-                "starts_at": None, "ends_at": None, "source": source_name, "url": url, "event_id": None,
+                "starts_at": starts_at, "ends_at": ends_at, "source": source_name, "url": url, "event_id": None,
                 "source_checked_at": None if verified else preview.source_checked_at,
             })
     return result
