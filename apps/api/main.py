@@ -75,16 +75,19 @@ def evidence(revision, event_key, excerpt, announcement):
 
 def event_fields(item, *, public_kind: str | None = None):
     spans_days = item.kind == "version" and item.ends_on is not None and item.ends_on > item.starts_on
-    before_maintenance = (
-        item.kind == "activity" and item.ends_on is None
-        and ("重构寻访" in item.title or "重构申领" in item.title)
-        and "版本更新维护前" in (item.evidence_excerpt or "")
-    )
+    excerpt = item.evidence_excerpt or ""
+    end_hint = None
+    if item.kind == "activity" and item.ends_on is None:
+        if ("重构寻访" in item.title or "重构申领" in item.title) and "版本更新维护前" in excerpt:
+            end_hint = "版本更新维护前"
+        elif "武库申领" in item.title:
+            if match := re.search(r"于(\d+)(?:次|期)「?特许寻访」?(?:活动)?后结束", excerpt):
+                end_hint = f"{match.group(1)}次特许寻访后结束"
     return {
         "title": item.title, "kind": public_kind or item.kind, "starts_on": item.starts_on,
         "ends_on": None if spans_days else item.ends_on, "active": item.active,
         "starts_at": item.starts_at, "ends_at": None if spans_days else item.ends_at,
-        **({"end_hint": "版本更新维护前"} if before_maintenance else {}),
+        **({"end_hint": end_hint} if end_hint else {}),
     }
 
 
@@ -203,8 +206,14 @@ def events(start: date, end: date | None = None,
         or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
         Event.evidence_excerpt.contains("版本更新维护前"), ~maintenance_already_started,
     )
+    open_arsenal = and_(
+        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
+        Event.title.contains("武库申领"),
+        Event.evidence_excerpt.contains("特许寻访"),
+        Event.starts_on >= start - timedelta(days=90),
+    )
     query = active_schedules().where(
-        or_(func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction),
+        or_(func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction, open_arsenal),
         Event.starts_on < end,
     )
     if kind in ("launch", "version", "livestream"):

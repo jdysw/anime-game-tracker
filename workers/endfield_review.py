@@ -12,12 +12,21 @@ from workers.processors.proposals import Proposals, ground_proposals
 from workers.publishers.event_history import record
 
 EXTRACTOR = "endfield-official-v1"
+ARSENAL_EXTRACTOR = "endfield-arsenal-v1"
 DAY_TIME = r"(\d{4})/(\d{1,2})/(\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
 ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 WINDOW = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 RELATIVE = re.compile(rf"^(?:「([^」]+)」)?版本更新后\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 MAINTENANCE_END = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*(?:下次)?版本更新维护前$")
+CHARTERED_END_COUNT = re.compile(r"于(\d+)(?:次|期)「?特许寻访」?(?:活动)?后结束")
+RELATIVE_CHARTERED_END = re.compile(
+    r"^(?:「([^」]+)」)?版本更新后(?:开启)?[，,]\s*于\d+(?:次|期)「?特许寻访」?(?:活动)?后结束(?:[（(][^）)]*[）)])?$"
+)
+EXPLICIT_CHARTERED_END = re.compile(
+    rf"^{DAY_TIME}{ZONE}(?:开启)?[，,]\s*于\d+(?:次|期)「?特许寻访」?(?:活动)?后结束(?:[（(][^）)]*[）)])?$"
+)
 RECONSTRUCTION = re.compile(r"「([^」]+)」\s*(重构寻访|重构申领)\s*(?:[#＃]\s*)?(\d+)?")
+ARSENAL = re.compile(r"「([^」]+)」(?:\s*(武库申领))?")
 UP_TARGET = re.compile(
     r"6星(?:干员|武器)\s*(?:为)?[〖【]([^〗】]+)[〗】]\s*获取概率(?:大幅)?提升"
     r"|概率提升的6星(?:干员|武器)\s*为\s*[〖【]([^〗】]+)[〗】]"
@@ -108,6 +117,82 @@ def reconstruction_candidates(title, body, versions=()):
             if end and end["day"] - start["day"] > timedelta(days=120):
                 continue
             candidate = {"kind": "activity", "title": f"「{name}」{kind}{number or ''} · {target}",
+                         "title_quote": title_quote, "start": start, "end": end}
+            candidates.extend(ground_proposals(
+                Proposals.model_validate({"events": [candidate]}), body, title, anchored_events=anchored,
+            ))
+        except ValueError:
+            continue
+    return candidates
+
+
+def _is_arsenal_heading(text, pool):
+    if not pool or "重构申领" in text:
+        return False
+    return bool(pool.group(2) == "武库申领" or "申领" in pool.group(1))
+
+
+def arsenal_candidates(title, body, versions=()):
+    sections = []
+    if "版本更新说明" in title:
+        for section in re.split(r"(?m)^(?=\s*(?:\d+[.、]|■))", body):
+            lines = section.strip().splitlines()
+            if not lines or not re.match(r"^\d+[.、]", lines[0]):
+                continue
+            pool = ARSENAL.search(lines[0])
+            if _is_arsenal_heading(lines[0], pool):
+                sections.append((pool.group(1), lines[1:]))
+    elif "重构申领" not in title:
+        for pool in ARSENAL.finditer(title):
+            if _is_arsenal_heading(title, pool):
+                sections.append((pool.group(1), body.splitlines()))
+    candidates = []
+    for name, lines in sections:
+        named = re.compile(r"「" + re.escape(name) + r"」")
+        targets = {target: line for line in lines if named.search(line) and len(line) <= 400
+                   if (match := UP_TARGET.search(line))
+                   if (target := (match[1] or match[2]).strip())}
+        windows = []
+        for index, line in enumerate(lines):
+            text = line.lstrip("· \t")
+            if text.startswith("开放时间："):
+                windows.append(text.removeprefix("开放时间：").strip())
+            elif re.fullmatch(r"(?:▼//)?开放时间[：:]?", text) and index + 1 < len(lines):
+                windows.append(lines[index + 1].strip())
+        if len(targets) != 1 or len(set(windows)) != 1:
+            continue
+        target, title_quote = next(iter(targets.items()))
+        quote = windows[0]
+        anchored = None
+        try:
+            if match := WINDOW.fullmatch(quote):
+                start, end = _point(match.groups()[:4], quote), _point(match.groups()[4:], quote)
+            elif match := RELATIVE.fullmatch(quote):
+                version = _anchor_version(match[1], versions)
+                if version is None:
+                    continue
+                start = {"day": version.starts_on, "clock": None, "quote": quote,
+                         "year_inferred": False, "anchored_event_id": version.id}
+                end = _point(match.groups()[1:], quote)
+                anchored = {version.id: version.starts_on}
+            elif match := MAINTENANCE_END.fullmatch(quote):
+                start, end = _point(match.groups(), quote), None
+            elif match := RELATIVE_CHARTERED_END.fullmatch(quote):
+                version = _anchor_version(match[1], versions)
+                if version is None:
+                    continue
+                start = {"day": version.starts_on, "clock": None, "quote": quote,
+                         "year_inferred": False, "anchored_event_id": version.id}
+                end = None
+                anchored = {version.id: version.starts_on}
+            elif match := EXPLICIT_CHARTERED_END.fullmatch(quote):
+                start, end = _point(match.groups(), quote), None
+            else:
+                continue
+            if end and end["day"] - start["day"] > timedelta(days=120):
+                continue
+            pool_label = f"「{name}」武库申领"
+            candidate = {"kind": "activity", "title": f"{pool_label} · {target}",
                          "title_quote": title_quote, "start": start, "end": end}
             candidates.extend(ground_proposals(
                 Proposals.model_validate({"events": [candidate]}), body, title, anchored_events=anchored,
@@ -262,14 +347,106 @@ def fill_reconstruction_deadlines(engine):
         return updated
 
 
+def fill_arsenal_deadlines(engine):
+    source_key = "endfield-cn"
+    with Session(engine) as db, db.begin():
+        if engine.dialect.name == "sqlite":
+            db.execute(text("BEGIN IMMEDIATE"))
+        pools = db.scalars(select(Event).join(Announcement).where(
+            Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "activity",
+            Event.title.contains("武库申领"),
+            Event.evidence_excerpt.contains("特许寻访"),
+        ).order_by(Event.id).with_for_update(of=Event)).all()
+        if not pools:
+            return 0
+
+        versions = list(db.scalars(select(Event).join(Announcement).where(
+            Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "version",
+        ).order_by(Event.starts_on, Event.id)))
+
+        latest = select(func.max(AnnouncementRevision.id)).join(Announcement).where(
+            Announcement.source_key == source_key,
+        ).group_by(AnnouncementRevision.announcement_id)
+        notices = db.scalars(select(AnnouncementRevision).where(
+            AnnouncementRevision.id.in_(latest),
+            or_(AnnouncementRevision.title.contains("申领"), AnnouncementRevision.title.contains("版本更新说明")),
+        ).order_by(AnnouncementRevision.id.desc()))
+        explicit = defaultdict(list)
+        for revision in notices:
+            for candidate in arsenal_candidates(revision.title, revision.body, versions):
+                end = candidate.get("end")
+                if end and end.get("clock"):
+                    start = candidate["start"]
+                    explicit[_pool_name(candidate["title"]), start["day"]].append((revision, start, end))
+
+        chartered_all = db.scalars(select(Event).join(Announcement).where(
+            Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "activity",
+            Event.title.contains("特许寻访"),
+        ).order_by(Event.starts_on, Event.id)).all()
+
+        updated = 0
+        for pool in pools:
+            count_match = CHARTERED_END_COUNT.search(pool.evidence_excerpt or "")
+            if not count_match:
+                continue
+            count = int(count_match.group(1))
+            if count < 1:
+                continue
+            previous = db.scalar(select(EventRevision).where(EventRevision.event_id == pool.id)
+                                 .order_by(EventRevision.id.desc()).limit(1))
+            inferred = (previous is not None and previous.evidence_id != pool.evidence_id
+                        and (previous.ends_on, previous.ends_at) == (pool.ends_on, pool.ends_at))
+            if pool.ends_on is not None and not inferred:
+                continue
+
+            matches = [item for item in explicit[_pool_name(pool.title), pool.starts_on.isoformat()]
+                       if not (pool.starts_at and item[1].get("clock") and pool.starts_at != item[1]["clock"])]
+            if matches:
+                if len({(end["day"], end["clock"]) for _, _, end in matches}) != 1:
+                    continue
+                revision, _, end = matches[0]
+                day, clock, evidence_id, quote = (
+                    date.fromisoformat(end["day"]), end["clock"], revision.id, end["quote"],
+                )
+            else:
+                cycles = []
+                seen_starts = set()
+                for event in chartered_all:
+                    if event.starts_on < pool.starts_on:
+                        continue
+                    cycle_key = (event.starts_on, event.starts_at)
+                    if cycle_key not in seen_starts:
+                        seen_starts.add(cycle_key)
+                        cycles.append(event)
+                if len(cycles) < count or cycles[count - 1].ends_on is None:
+                    continue
+                nth = cycles[count - 1]
+                day, clock, evidence_id, quote = (
+                    nth.ends_on, nth.ends_at, nth.evidence_id, nth.evidence_excerpt or nth.title,
+                )
+
+            if day < pool.starts_on or (day == pool.starts_on and pool.starts_at and clock and clock <= pool.starts_at):
+                continue
+            if (pool.ends_on, pool.ends_at) == (day, clock) and (not matches or not inferred):
+                continue
+            pool.ends_on, pool.ends_at = day, clock
+            record(db, pool, evidence_id, active=True, replace_primary=False, excerpt=quote)
+            updated += 1
+        return updated
+
+
 def run_endfield_review(engine):
     ordinary = review_official_source(engine, "endfield-cn", EXTRACTOR, REVIEWER, endfield_candidates)
     reconstruction = review_official_source(
         engine, "endfield-cn", "endfield-reconstruction-v1", REVIEWER, reconstruction_candidates,
         guard_update=_guard_reconstruction_update,
     )
-    result = {key: ordinary[key] + reconstruction[key] for key in ordinary}
-    filled = fill_reconstruction_deadlines(engine)
+    arsenal = review_official_source(
+        engine, "endfield-cn", ARSENAL_EXTRACTOR, REVIEWER, arsenal_candidates,
+        guard_update=_guard_reconstruction_update,
+    )
+    result = {key: ordinary[key] + reconstruction[key] + arsenal[key] for key in ordinary}
+    filled = fill_reconstruction_deadlines(engine) + fill_arsenal_deadlines(engine)
     if filled:
         result["deadlines_updated"] = filled
     return result

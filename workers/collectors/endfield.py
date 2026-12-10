@@ -44,11 +44,11 @@ def article_urls(soup):
                 if (isinstance(entry, dict) and entry.get("tab") == "notices"
                         and re.fullmatch(r"[0-9]+", str(entry.get("cid", "")))):
                     path, title = f"/news/{entry['cid']}", str(entry.get("title", ""))
-                    if re.search(r"重构寻访|重构申领", title):
+                    if re.search(r"特许寻访|重构寻访|重构申领|武库申领|申领", title):
                         notices[path] = None
                     if "版本更新维护" in title:
                         maintenance[path] = None
-    paths = dict.fromkeys([*list(maintenance)[:1], *list(notices)[:3], *homepage])
+    paths = dict.fromkeys([*list(maintenance)[:1], *list(notices)[:4], *homepage])
     if not paths:
         raise ValueError("官网首页缺少公告链接")
     return [urljoin(HOME_URL, path) for path in list(paths)[:ARTICLE_LIMIT]]

@@ -35,11 +35,12 @@ def test_endfield_home_only_uses_canonical_news_paths():
 def test_endfield_collects_reconstruction_notices_from_embedded_official_list():
     bulletins = [
         {"cid": "7201", "tab": "notices", "title": "「致每一个飘游之愿」重构寻访1与「飘行申领」重构申领1开放"},
+        {"cid": "7202", "tab": "notices", "title": "「恣游申领」开放"},
         {"cid": "9999", "tab": "news", "title": "社区重构寻访介绍"},
     ]
     fragment = "6:" + json.dumps(["$", "$L1", None, {"value": {"bulletins": bulletins}}], ensure_ascii=False)
     home = soup(f'<script>self.__next_f.push({json.dumps([1, fragment])})</script><a href="/news/5979">版本</a>')
-    assert article_urls(home) == [HOME_URL + "news/7201", HOME_URL + "news/5979"]
+    assert article_urls(home) == [HOME_URL + "news/7201", HOME_URL + "news/7202", HOME_URL + "news/5979"]
 
 
 def test_endfield_checks_article_identity_and_extracts_text():
@@ -196,3 +197,92 @@ def test_endfield_reconstruction_publishes_all_four_and_links_the_dedicated_noti
         assert f"UID:event-{pool_id}@games.zhixia.uk" in ics
         assert "DTEND:20261223T155900Z" in ics
         assert "LAST-MODIFIED:20261222T000000Z" in ics
+
+
+def test_endfield_arsenal_publishes_with_chartered_banner_and_fills_deadline(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'endfield_arsenal.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    version_title = "「穿越甚大蘑境与你相逢」版本更新说明"
+    chartered_time = "「穿越甚大蘑境与你相逢」版本更新后 - 2026/12/23 11:59（服务器时间）"
+    arsenal_time = "「穿越甚大蘑境与你相逢」版本更新后开启，于3次「特许寻访」后结束（从「锻砧、行囊与蜜糖」起计算）"
+    arsenal_quote = "· 申领说明：「恣游申领」中，概率提升的6星武器为【甜美交易（长柄武器）】。"
+    version_body = "\n".join([
+        "■ 更新维护时间",
+        "2026/11/25 06:00 - 2026/11/25 12:00（UTC+8）",
+        "■ 全新寻访及申领",
+        "1.「锻砧、行囊与蜜糖」特许寻访",
+        "· 开放时间：" + chartered_time,
+        "· 寻访说明：「锻砧、行囊与蜜糖」特许寻访中，6星干员【小刻】获取概率提升。",
+        "2.「恣游申领」开放",
+        "· 开放时间：" + arsenal_time,
+        arsenal_quote,
+    ])
+    chartered_body = "\n".join([
+        "「锻砧、行囊与蜜糖」特许寻访开放期间，6星干员【小刻】获取概率提升！",
+        "· 开放时间：" + chartered_time,
+    ])
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="endfield-cn", name="终末地官网", game="明日方舟：终末地", url=HOME_URL, region="CN"))
+        db.flush()
+        for key, title, body in (
+            ("5979", version_title, version_body),
+            ("5980", "「锻砧、行囊与蜜糖」特许寻访说明", chartered_body),
+        ):
+            announcement = Announcement(source_key="endfield-cn", external_id=key, observed_at="2026-11-24")
+            db.add(announcement)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=announcement.id, title=title, body=body, digest=key,
+                url=HOME_URL + "news/" + key, observed_at="2026-11-24", content_kind="official_article",
+            ))
+
+    assert run_endfield_review(engine) == {"published": 3, "needs_review": 0}
+    assert run_endfield_review(engine) == {"published": 0, "needs_review": 0}
+
+    with TestClient(main.app) as client:
+        banners = client.get("/events", params={"start": "2026-12-10", "end": "2026-12-20", "kind": "banner"}).json()
+        assert len(banners) == 2
+        arsenal = next(row for row in banners if "武库申领" in row["title"])
+        assert arsenal["title"] == "「恣游申领」武库申领 · 甜美交易（长柄武器）"
+        assert arsenal["starts_on"] == "2026-11-25"
+        assert arsenal["ends_on"] is None
+        assert arsenal["end_hint"] == "3次特许寻访后结束"
+
+        # Dedicated standalone arsenal notice links cleanly instead of duplicating
+        with Session(engine) as db, db.begin():
+            notice = Announcement(source_key="endfield-cn", external_id="7202", observed_at="2026-11-25")
+            db.add(notice)
+            db.flush()
+            db.add(AnnouncementRevision(
+                announcement_id=notice.id, title="「恣游申领」开放",
+                body=f"▼//开放时间\n{arsenal_time}\n{arsenal_quote}",
+                digest="7202", url=HOME_URL + "news/7202", observed_at="2026-11-25", content_kind="official_article",
+            ))
+        assert run_endfield_review(engine) == {"published": 1, "needs_review": 0}
+        assert len(client.get("/events", params={"start": "2026-12-10", "end": "2026-12-20", "kind": "banner"}).json()) == 2
+
+        # Once 2nd and 3rd chartered banners are published, arsenal deadline fills automatically
+        with Session(engine) as db, db.begin():
+            for key, title, window in (
+                ("6100", "「第二期」特许寻访说明", "2026/12/23 12:00 - 2027/01/13 11:59（服务器时间）"),
+                ("6200", "「第三期」特许寻访说明", "2027/01/13 12:00 - 2027/02/03 11:59（服务器时间）"),
+            ):
+                announcement = Announcement(source_key="endfield-cn", external_id=key, observed_at="2026-12-20")
+                db.add(announcement)
+                db.flush()
+                db.add(AnnouncementRevision(
+                    announcement_id=announcement.id, title=title,
+                    body=f"· 开放时间：{window}\n{title}中，6星干员【测试干员】获取概率提升。",
+                    digest=key, url=HOME_URL + "news/" + key, observed_at="2026-12-20",
+                    content_kind="official_article",
+                ))
+        review_after = run_endfield_review(engine)
+        assert review_after["published"] == 2
+        assert review_after["deadlines_updated"] == 1
+
+        detail = client.get(f"/events/{arsenal['id']}/detail").json()
+        assert (detail["schedule"]["ends_on"], detail["schedule"]["ends_at"]) == ("2027-02-03", "11:59")
+        assert detail["changes"][0]["evidence"]["url"] == HOME_URL + "news/6200"
+    engine.dispose()
