@@ -175,7 +175,7 @@ class VersionContext:
                 return phase
         if event.ends_on is not None:
             window = (source.key, version_number(revision.title), event.starts_on.isoformat(),
-                      event.ends_on.isoformat(), event.ends_at)
+                      event.ends_on.isoformat(), event.ends_at or "05:59")
             if phase := OFFICIAL_BANNER_PHASE_WINDOWS.get(window):
                 return phase
         if parent is None:

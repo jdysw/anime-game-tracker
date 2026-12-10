@@ -25,6 +25,8 @@ def test_nte_official_phase_applies_to_role_and_arc_pools_without_version_event(
         for title in titles:
             event = Event(kind="activity", title=title, starts_on=start, ends_on=end, ends_at="05:59")
             assert context.for_banner_phase((event, source, revision, None), None) == phase
+            event.ends_at = None
+            assert context.for_banner_phase((event, source, revision, None), None) == phase
             assert context.for_banner_phase(
                 (event, source, AnnouncementRevision(title="异环1.7版本前瞻回顾"), None), None,
             ) is None
