@@ -305,3 +305,18 @@ def test_end_to_end_version_anchored_and_multi_banner_auto_review(tmp_path, monk
             assert len(events) == 5
     finally:
         engine.dispose()
+def test_poster_time_reread_rejects_reversed_periods_and_conflicting_results():
+    from PIL import Image
+
+    image = Image.new("RGB", (240, 40))
+    box = [(12, 8), (220, 8), (220, 23), (12, 23)]
+    bad = "TIME 1月7日更新维护后-1月2日05:59"
+    good = "TIME 1月7日更新维护后-1月28日05:59"
+    def recognize(values):
+        readings = iter(values)
+        return lambda image, **kwargs: ([(next(readings), 0.94)], None)
+
+    assert ocr.reread_poster_time(image, box, 0, recognize([bad, good, good, bad])) == good.replace(" ", "")
+    assert ocr.reread_poster_time(image, box, 0, recognize([
+        bad, good, "TIME 1月7日更新维护后-1月29日05:59", bad,
+    ])) is None

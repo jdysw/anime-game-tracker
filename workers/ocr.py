@@ -45,6 +45,12 @@ ALLOWED_HOST_SUFFIXES = (
     ".hdslb.com",
 )
 IMAGE_EXT = re.compile(r"\.(?:png|jpe?g|webp)(?:\?|$)", re.IGNORECASE)
+POSTER_TIME_LINE = re.compile(
+    r"TIME\s*(0?[1-9]|1[0-2])月(0?[1-9]|[12]\d|3[01])日"
+    r"(?:版本更新|更新维护|维护|更新)后\s*[-~～至]\s*"
+    r"(0?[1-9]|1[0-2])月(0?[1-9]|[12]\d|3[01])日"
+    r"(?:[01]?\d|2[0-3])[:：][0-5]\d"
+)
 
 
 class InvalidMedia(ValueError):
@@ -160,10 +166,44 @@ def recognize_image_tiles(image, engine):
             if ((top and center < top + OCR_TILE_OVERLAP / 2)
                     or (bottom < height and center >= bottom - OCR_TILE_OVERLAP / 2)):
                 continue
-            lines.append(text.strip())
+            text = text.strip()
+            if text.startswith("TIME") and "月" in text and "后" in text and not POSTER_TIME_LINE.fullmatch(text):
+                text = reread_poster_time(image, box, top, engine) or text
+            lines.append(text)
         if bottom == height:
             break
     return "\n".join(lines)
+
+
+def reread_poster_time(image, box, top, engine):
+    from PIL import Image, ImageOps
+
+    left = int(min(point[0] for point in box))
+    right = int(max(point[0] for point in box))
+    upper = top + int(min(point[1] for point in box))
+    lower = top + int(max(point[1] for point in box))
+    if right <= left or lower <= upper:
+        return None
+    readings = set()
+    for left_pad, right_pad, top_pad, bottom_pad, resample in (
+        (12, 12, 6, 6, Image.Resampling.LANCZOS),
+        (0, 0, 10, 10, Image.Resampling.LANCZOS),
+        (15, 15, 12, 12, Image.Resampling.LANCZOS),
+        (5, 2, 6, 5, Image.Resampling.BICUBIC),
+    ):
+        line = image.crop((max(0, left - left_pad), max(0, upper - top_pad),
+                           min(image.width, right + right_pad), min(image.height, lower + bottom_pad)))
+        line = ImageOps.autocontrast(line.convert("L"))
+        enlarged = line.resize((line.width * 5, line.height * 5), resample)
+        result, _ = engine(enlarged.convert("RGB"), use_det=False, use_cls=False)
+        for value, score in result or ():
+            value = value.strip().replace("：", ":")
+            value = re.sub(r"\s+", "", value)
+            match = POSTER_TIME_LINE.fullmatch(value)
+            if (score >= 0.85 and match
+                    and (int(match[1]) != int(match[3]) or int(match[2]) <= int(match[4]))):
+                readings.add(value)
+    return next(iter(readings)) if len(readings) == 1 else None
 
 
 def _stamp(moment):

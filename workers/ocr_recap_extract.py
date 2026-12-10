@@ -355,7 +355,8 @@ def nte_recap_weapon_cards(title, body):
             if not re.fullmatch(r"[\u3400-\u9fff]{1,14}特刊", name):
                 continue
             target = lines[index + 1] if index + 1 < len(lines) else ""
-            if not re.fullmatch(r"[\u3400-\u9fff·]{2,18}", target):
+            if not (re.fullmatch(r"[\u3400-\u9fff·]{2,18}", target)
+                    or re.fullmatch(r"(?=.*[=+#-])[A-Z0-9][A-Z0-9=+#-]{2,19}", target)):
                 target = ""
             cards.append((name, target, match[1].strip()))
             break
@@ -363,6 +364,11 @@ def nte_recap_weapon_cards(title, body):
 
 
 def nte_recap_weapon_candidates(title, body, *, observed_day=None):
+    # Exact OCR variants checked against the official recap artwork.
+    verified_names = {
+        "花礼特刊": ("花匣剧场", {"花匣剧场", "花理剧场", "花座剧场"}),
+        "摄心特刊": ("噬心诡刃", {"噬心诡刃", "噬心谁刃", "唯心谁刃"}),
+    }
     result = []
     for name, target, quote in nte_recap_weapon_cards(title, body):
         match = SINGLE_WINDOW_RE.fullmatch(quote)
@@ -370,7 +376,10 @@ def nte_recap_weapon_candidates(title, body, *, observed_day=None):
             continue
         if not (window := _build_window(match.groups(), observed_day, quote)):
             continue
-        candidate = {"kind": "activity", "title": f"「{name}」弧盘研募 · {target}",
+        canonical, accepted = verified_names.get(name, (target, {target}))
+        if target not in accepted:
+            continue
+        candidate = {"kind": "activity", "title": f"「{name}」弧盘研募 · {canonical}",
                      "title_quote": name + "\n" + target, **window}
         try:
             result.extend(ground_proposals(

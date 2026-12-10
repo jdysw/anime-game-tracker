@@ -225,3 +225,13 @@ def test_nte_weapon_time_above_card_does_not_fill_broken_ocr_date():
     item, = nte_recap_weapon_candidates(title, text, observed_day=date(2026, 12, 10))
     assert item["title"] == "「启门特刊」弧盘研募 · 错误的门"
     assert item["end"]["day"] == "2027-01-07"
+def test_nte_weapon_parser_preserves_symbolic_names_and_grounded_aliases():
+    from workers.ocr_recap_extract import nte_recap_weapon_candidates
+
+    text = "\n".join([
+        "弧盘研募计划", "TIME12月17日版本更新后-1月7日05：59", "终局特刊", "E8=Q#",
+        "TIME1月7日更新维护后-1月28日05:59", "摄心特刊", "噬心谁刃", "全新角色互动",
+    ])
+    rows = nte_recap_weapon_candidates("1.6版本前瞻回顾", text, observed_day=date(2026, 12, 10))
+    assert [row["title"] for row in rows] == ["「终局特刊」弧盘研募 · E8=Q#", "「摄心特刊」弧盘研募 · 噬心诡刃"]
+    assert rows[-1]["title_quote"] == "摄心特刊\n噬心谁刃"
