@@ -22,6 +22,22 @@ function isTwoColumnKind(kind: TimelineItem["kind"]) {
   return kind === "banner" || kind === "activity";
 }
 
+function groupDailyBanners(items: TimelineItem[]) {
+  const groups: TimelineItem[][] = [];
+  const bannersByGame = new Map<string, TimelineItem[]>();
+  for (const item of items) {
+    const group = item.kind === "banner" ? bannersByGame.get(item.game) : undefined;
+    if (group) {
+      group.push(item);
+      continue;
+    }
+    const next = [item];
+    groups.push(next);
+    if (item.kind === "banner") bannersByGame.set(item.game, next);
+  }
+  return groups;
+}
+
 function shouldSpanFullWidth(items: TimelineItem[], index: number) {
   if (!isTwoColumnKind(items[index].kind)) return true;
   let start = index;
@@ -57,6 +73,8 @@ export default function TimelineList({
           <ol className="space-y-3">
             {[...days].map(([day, items]) => {
               const weekday = day && weekdayLabel.format(new Date(day + "T00:00:00Z"));
+              const groups = groupDailyBanners(items);
+              const leaders = groups.map((group) => group[0]);
               return (
                 <li
                   key={day}
@@ -80,40 +98,98 @@ export default function TimelineList({
                   )}
 
                   <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                    {items.map((item, index) => {
-                      const badge = gameBadge(item.game);
-                      const fullWidth = shouldSpanFullWidth(items, index);
-                      const versionLabel = bannerVersionLabel(item);
+                    {groups.map((group, index) => {
+                      const fullWidth = shouldSpanFullWidth(leaders, index);
+                      const renderCard = (item: TimelineItem, span: boolean) => {
+                        const badge = gameBadge(item.game);
+                        const versionLabel = bannerVersionLabel(item);
 
-                      if (!("evidence" in item)) {
-                        const href = sourceUrl(item.url);
+                        if (!("evidence" in item)) {
+                          const href = sourceUrl(item.url);
+                          return (
+                            <li
+                              key={item.id}
+                              className={cn(
+                                "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35",
+                                span && "md:col-span-2",
+                                badge.tone,
+                              )}
+                            >
+                              <a
+                                href={href || undefined}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-inherit no-underline"
+                              >
+                                <TimelineIcon game={item.game} />
+                                <span className="min-w-0 flex-1 space-y-1">
+                                  <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                    <span className="font-medium text-foreground/85">
+                                      {item.game} {item.version}
+                                      {item.kind !== "banner" && item.phase && " · " + item.phase}
+                                    </span>
+                                    {versionLabel && (
+                                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                                        {versionLabel}
+                                      </span>
+                                    )}
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "rounded px-1.5 py-0 text-[10px] font-bold",
+                                        KIND_BADGE_STYLES[item.kind],
+                                      )}
+                                    >
+                                      {labels[item.kind]}
+                                    </Badge>
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "rounded px-1.5 py-0 text-[10px] font-semibold",
+                                        item.status === "forecast"
+                                          ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
+                                          : "border-border bg-secondary text-primary",
+                                      )}
+                                    >
+                                      {item.status === "forecast" ? "预测" : "官方预告"}
+                                    </Badge>
+                                  </span>
+                                  <strong className="block break-words text-sm leading-snug font-bold text-foreground">
+                                    {item.title}
+                                  </strong>
+                                  <span className="block text-xs text-muted-foreground tabular-nums">
+                                    {item.announced_on
+                                      ? shortDate(item.announced_on)
+                                      : item.estimate || "日期待公布"}{" "}
+                                    · {item.source}
+                                  </span>
+                                </span>
+                              </a>
+                            </li>
+                          );
+                        }
+
+                        const href = sourceUrl(item.evidence.url);
+                        const timing = timelineTiming(item, day);
+
                         return (
                           <li
                             key={item.id}
                             className={cn(
-                              "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35",
-                              fullWidth && "md:col-span-2",
+                              "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35",
+                              span && "md:col-span-2",
                               badge.tone,
                             )}
                           >
-                            <a
-                              href={href || undefined}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-inherit no-underline"
+                            <button
+                              type="button"
+                              onClick={() => onSelectEvent(item)}
+                              className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left"
                             >
-                              <TimelineIcon game={item.game} />
+                              <TimelineIcon game={item.game} iconUrl={item.icon_url} />
                               <span className="min-w-0 flex-1 space-y-1">
-                                <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                  <span className="font-medium text-foreground/85">
-                                    {item.game} {item.version}
-                                    {item.kind !== "banner" && item.phase && " · " + item.phase}
-                                  </span>
-                                  {versionLabel && (
-                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-                                      {versionLabel}
-                                    </span>
-                                  )}
+                                <span className="flex flex-wrap items-center gap-1.5 text-xs">
+                                  <span className="font-semibold text-[var(--game-accent)]">{item.game}</span>
                                   <Badge
                                     variant="outline"
                                     className={cn(
@@ -121,95 +197,50 @@ export default function TimelineList({
                                       KIND_BADGE_STYLES[item.kind],
                                     )}
                                   >
-                                    {labels[item.kind]}
+                                    {scheduleLabel(item)}
                                   </Badge>
-                                  <Badge
-                                    variant="outline"
-                                    className={cn(
-                                      "rounded px-1.5 py-0 text-[10px] font-semibold",
-                                      item.status === "forecast"
-                                        ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
-                                        : "border-border bg-secondary text-primary",
-                                    )}
-                                  >
-                                    {item.status === "forecast" ? "预测" : "官方预告"}
-                                  </Badge>
+                                  {(versionLabel || (item.kind === "activity" && item.version)) && (
+                                    <span
+                                      title={item.version?.title}
+                                      className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                                    >
+                                      {versionLabel ?? (item.version?.number ? item.version.number + " 版本同期" : "版本同期")}
+                                    </span>
+                                  )}
                                 </span>
                                 <strong className="block break-words text-sm leading-snug font-bold text-foreground">
                                   {item.title}
                                 </strong>
-                                <span className="block text-xs text-muted-foreground tabular-nums">
-                                  {item.announced_on
-                                    ? shortDate(item.announced_on)
-                                    : item.estimate || "日期待公布"}{" "}
-                                  · {item.source}
-                                </span>
-                              </span>
-                            </a>
-                          </li>
-                        );
-                      }
-
-                      const href = sourceUrl(item.evidence.url);
-                      const timing = timelineTiming(item, day);
-
-                      return (
-                        <li
-                          key={item.id}
-                          className={cn(
-                            "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35",
-                            fullWidth && "md:col-span-2",
-                            badge.tone,
-                          )}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onSelectEvent(item)}
-                            className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left"
-                          >
-                            <TimelineIcon game={item.game} iconUrl={item.icon_url} />
-                            <span className="min-w-0 flex-1 space-y-1">
-                              <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                                <span className="font-semibold text-[var(--game-accent)]">{item.game}</span>
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    "rounded px-1.5 py-0 text-[10px] font-bold",
-                                    KIND_BADGE_STYLES[item.kind],
-                                  )}
-                                >
-                                  {scheduleLabel(item)}
-                                </Badge>
-                                {(versionLabel || (item.kind === "activity" && item.version)) && (
-                                  <span
-                                    title={item.version?.title}
-                                    className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                                  >
-                                    {versionLabel ?? (item.version?.number ? item.version.number + " 版本同期" : "版本同期")}
-                                  </span>
+                                {timing && (
+                                  <span className="block text-xs text-muted-foreground tabular-nums">{timing}</span>
                                 )}
                               </span>
-                              <strong className="block break-words text-sm leading-snug font-bold text-foreground">
-                                {item.title}
-                              </strong>
-                              {timing && (
-                                <span className="block text-xs text-muted-foreground tabular-nums">{timing}</span>
-                              )}
-                            </span>
-                          </button>
+                            </button>
 
-                          {href && (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="打开官方公告"
-                              aria-label={"打开官方公告：" + item.title}
-                              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-secondary hover:text-primary"
-                            >
-                              <ExternalLink className="size-3.5" />
-                            </a>
-                          )}
+                            {href && (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="打开官方公告"
+                                aria-label={"打开官方公告：" + item.title}
+                                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-secondary hover:text-primary"
+                              >
+                                <ExternalLink className="size-3.5" />
+                              </a>
+                            )}
+                          </li>
+                        );
+                      };
+                      if (group.length === 1) return renderCard(group[0], fullWidth);
+                      return (
+                        <li key={"banners-" + group[0].game} className={cn(
+                          "rounded-xl border border-border bg-muted/35 p-2",
+                          fullWidth && "md:col-span-2",
+                        )}>
+                          <ul aria-label={group[0].game + "卡池"} className="space-y-2">
+                            {group.map((item) => renderCard(item, false))}
+                          </ul>
                         </li>
                       );
                     })}

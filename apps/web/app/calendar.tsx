@@ -2,10 +2,13 @@
 
 import FullCalendar from "@fullcalendar/react";
 import { toast } from "sonner";
+import { CalendarPlus } from "lucide-react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import AgendaPanel from "./agenda-panel";
 import CalendarFilters, {
@@ -519,22 +522,33 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
 
       <Card id="calendar" className="gap-4 py-4 shadow-xs" aria-labelledby="calendar-title">
         <CardContent className="space-y-4 px-4 sm:px-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 id="calendar-title" className="text-lg font-extrabold tracking-tight text-foreground">
               日程一览
             </h2>
-            <details className="text-xs">
-              <summary className="cursor-pointer font-medium">订阅日历</summary>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button className="order-last ml-auto" variant="outline" size="sm" type="button">
+                  <CalendarPlus aria-hidden="true" /> 订阅日历
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" sideOffset={8} collisionPadding={12} aria-label="订阅选项"
+                className="max-w-[calc(100vw-1.5rem)] space-y-3 text-sm">
                 <label><input type="checkbox" checked={subscribePreviews}
                   onChange={event => setSubscribePreviews(event.target.checked)} /> 包含预告与预测</label>
-                <button type="button" className="underline" onClick={() => {
-                  void navigator.clipboard.writeText(new URL(subscriptionPath, window.location.origin).href)
-                    .then(() => toast.success("已复制订阅地址"), () => toast.error("无法复制，请使用下方链接"));
-                }}>复制订阅地址</button>
-                <a className="underline" href={subscriptionPath}>下载 ICS</a>
-              </div>
-            </details>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" type="button" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(new URL(subscriptionPath, window.location.origin).href);
+                      toast.success("已复制订阅地址");
+                    } catch {
+                      toast.error("无法复制，可下载 ICS 文件");
+                    }
+                  }}>复制订阅地址</Button>
+                  <Button size="sm" variant="outline" asChild><a href={subscriptionPath} download>下载 ICS</a></Button>
+                </div>
+              </PopoverContent>
+            </Popover>
             {view === "list" && matchedList && !listError && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums" role="status">
                 {matchedList.length} 项
