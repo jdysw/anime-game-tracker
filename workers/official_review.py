@@ -9,7 +9,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.calendar_visibility import activity_type
-from apps.api.banner_previews import GENERIC_BANNER_ALIAS, MIXED_TITLE, WEAPON_TITLE
+from apps.api.banner_previews import GENERIC_BANNER_ALIAS, MIXED_TITLE
+from apps.api.game_registry import infer_pool_type
 from apps.api.game_identity import actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from apps.api.title_normalization import normalize_event_title
@@ -75,10 +76,10 @@ def _same_candidate_schedule(event, candidate):
     return all(before is None or after is None or before == after for before, after in fields)
 
 
-def _same_banner_pool(left, right):
-    return (bool(MIXED_TITLE.search(left)), bool(WEAPON_TITLE.search(left))) == (
-        bool(MIXED_TITLE.search(right)), bool(WEAPON_TITLE.search(right)),
-    )
+def _same_banner_pool(game, left, right):
+    if MIXED_TITLE.search(left) or MIXED_TITLE.search(right):
+        return bool(MIXED_TITLE.search(left) and MIXED_TITLE.search(right))
+    return infer_pool_type(game, left) == infer_pool_type(game, right)
 
 
 def _named_banner(title):
@@ -281,7 +282,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                         )
                         and _same_candidate_schedule(item, candidate)
                         and (cand_act_type != "banner" or (
-                            _named_banner(cand_norm_title) and _same_banner_pool(item.title, candidate["title"])
+                            _named_banner(cand_norm_title) and _same_banner_pool(game_name, item.title, candidate["title"])
                         ))
                     ), None)
                     cross_same_schedule = [
@@ -299,7 +300,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     lead_matches = [
                         item for item, _ in cross_same_schedule
                         if cand_lead and (cand_act_type != "banner" or (
-                            _named_banner(cand_lead) and _same_banner_pool(item.title, candidate["title"])
+                            _named_banner(cand_lead) and _same_banner_pool(game_name, item.title, candidate["title"])
                         )) and (
                             bracketed_lead_name(item.title) == cand_lead
                             or bracketed_lead_name(

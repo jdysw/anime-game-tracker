@@ -25,12 +25,14 @@ class GameSpec:
     non_gameplay_activity: re.Pattern[str] | None = None
     version_cycle_days: int | None = None
     version_horizon_days: int = 65
+    bilibili: tuple[int, int] | None = None  # Official account UID and collection slot.
 
 
 GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="原神",
         slug="genshin",
+        bilibili=(401742377, 3),
         short="原神",
         official_sources=frozenset({"genshin-cn", "genshin-cn-bili"}),
         weapon_terms=re.compile(r"神铸赋形|武器(?:活动)?祈愿"),
@@ -40,15 +42,18 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="崩坏：星穹铁道",
         slug="starrail",
+        bilibili=(1340190821, 4),
         short="星铁",
         official_sources=frozenset({"starrail-cn", "starrail-cn-bili"}),
         aliases=("崩坏：星穹铁道", "崩坏:星穹铁道", "星穹铁道"),
+        banner_terms=re.compile(r"流光定影"),
         weapon_terms=re.compile(r"光锥(?:活动)?跃迁|流光定影|武器(?:活动)?跃迁"),
         version_cycle_days=42,
     ),
     GameSpec(
         name="绝区零",
         slug="zzz",
+        bilibili=(1636034895, 5),
         short="绝区零",
         official_sources=frozenset({"zzz-cn", "zzz-cn-bili"}),
         weapon_terms=re.compile(r"音擎频段|武器(?:活动)?频段"),
@@ -57,12 +62,14 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="明日方舟",
         slug="arknights",
+        bilibili=(161775300, 8),
         short="方舟",
         official_sources=frozenset({"arknights-cn", "arknights-cn-bili"}),
     ),
     GameSpec(
         name="明日方舟：终末地",
         slug="endfield",
+        bilibili=(1265652806, 9),
         short="终末地",
         official_sources=frozenset({"endfield-cn", "endfield-cn-bili"}),
         aliases=("明日方舟：终末地", "明日方舟:终末地", "终末地"),
@@ -72,6 +79,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="鸣潮",
         slug="wuwa",
+        bilibili=(1955897084, 6),
         short="鸣潮",
         official_sources=frozenset({"wuwa-cn", "wuwa-cn-bili"}),
         weapon_terms=re.compile(r"武器(?:活动)?唤取"),
@@ -80,6 +88,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="重返未来：1999",
         slug="re1999",
+        bilibili=(1197454103, 0),
         short="1999",
         official_sources=frozenset({"re1999-cn", "re1999-cn-weibo", "re1999-cn-bili", "gacha-core-cn"}),
         aliases=("重返未来：1999", "重返未来:1999", "重返未来1999"),
@@ -93,6 +102,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="异环",
         slug="nte",
+        bilibili=(3546636978489848, 1),
         short="异环",
         official_sources=frozenset({"nte-cn", "nte-cn-bili"}),
         banner_terms=re.compile(r"限定棋盘|弧盘研募|角色研募"),
@@ -101,6 +111,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="白银之城",
         slug="silverpalace",
+        bilibili=(3546879304403742, 2),
         short="白银之城",
         official_sources=frozenset({"silverpalace-cn-launch", "silverpalace-cn-bili"}),
         banner_terms=re.compile(r"限时剧目|限时独白"),
@@ -110,6 +121,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
     GameSpec(
         name="蓝色星原：旅谣",
         slug="promilia",
+        bilibili=(3546569016085336, 7),
         short="星原",
         official_sources=frozenset({"promilia-cn", "promilia-cn-bili"}),
         aliases=("蓝色星原：旅谣", "蓝色星原:旅谣", "蓝色星原"),
@@ -126,6 +138,11 @@ GAME_SPECS: tuple[GameSpec, ...] = (
 )
 
 GAME_REGISTRY: dict[str, GameSpec] = {spec.name: spec for spec in GAME_SPECS}
+BILIBILI_GAMES = {
+    spec.slug: spec for spec in sorted(
+        (spec for spec in GAME_SPECS if spec.bilibili is not None), key=lambda spec: spec.bilibili[1],
+    )
+}
 OFFICIAL_SOURCES: dict[str, set[str]] = {
     spec.name: set(spec.official_sources) for spec in GAME_SPECS
 }

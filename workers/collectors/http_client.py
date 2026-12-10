@@ -7,6 +7,8 @@ from workers.collectors.official_pages import ArchiveUnavailable
 DEFAULT_TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+# Leave extended recovery to the outer collection task.
+DEFAULT_REQUEST_RETRIES = 1
 
 
 def official_http_client(
@@ -32,7 +34,7 @@ async def request_with_retry(
     url: str,
     *,
     label: str = "官方接口",
-    retries: int = 2,
+    retries: int = DEFAULT_REQUEST_RETRIES,
     backoff: float = 0.5,
     raise_for_status: bool = True,
     **kwargs,
@@ -45,7 +47,7 @@ async def request_with_retry(
                 raise
             await asyncio.sleep(backoff * (2 ** attempt))
             continue
-        if raise_for_status and response.status_code in RETRYABLE_STATUS_CODES and attempt < retries:
+        if response.status_code in RETRYABLE_STATUS_CODES and attempt < retries:
             await asyncio.sleep(backoff * (2 ** attempt))
             continue
         if raise_for_status:
@@ -71,7 +73,7 @@ async def fetch_json(
     url: str,
     *,
     label: str = "官方接口",
-    retries: int = 2,
+    retries: int = DEFAULT_REQUEST_RETRIES,
     backoff: float = 0.5,
     allow_list: bool = False,
     **kwargs,
@@ -88,7 +90,7 @@ async def fetch_text(
     url: str,
     *,
     label: str = "官方页面",
-    retries: int = 2,
+    retries: int = DEFAULT_REQUEST_RETRIES,
     backoff: float = 0.5,
     **kwargs,
 ) -> str:

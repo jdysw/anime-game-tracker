@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from workers.collectors.http_client import fetch_json, official_http_client
 
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable
@@ -80,21 +81,16 @@ async def read_bilibili_livestreams() -> list[CollectedAnnouncement]:
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Referer": "https://space.bilibili.com/",
     }
-    transport = httpx.AsyncHTTPTransport(retries=2)
     items: list[CollectedAnnouncement] = []
     succeeded = 0
     last_error: Exception | None = None
-    async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport) as client:
+    async with official_http_client(timeout=15.0, headers=headers) as client:
         for index, (game, uid) in enumerate(OFFICIAL_BILIBILI_ACCOUNTS):
             if index > 0:
                 await asyncio.sleep(0.25)
             try:
-                resp = await client.get(BILIBILI_RESERVATION_API, params={"vmid": uid})
-                resp.raise_for_status()
-                try:
-                    payload = resp.json()
-                except ValueError as exc:
-                    raise ArchiveUnavailable("B站直播预约接口返回非有效 JSON") from exc
+                payload = await fetch_json(client, "GET", BILIBILI_RESERVATION_API,
+                                           params={"vmid": uid}, label="B站直播预约接口")
                 items.extend(parse_bilibili_reservations(game, uid, payload))
                 succeeded += 1
             except Exception as exc:

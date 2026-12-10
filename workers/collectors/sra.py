@@ -1,7 +1,7 @@
 from datetime import datetime
 from hashlib import sha256
 
-import httpx
+from workers.collectors.http_client import fetch_json, official_http_client
 
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable
@@ -117,12 +117,6 @@ def parse_sra_payload(game_id: str, payload: dict) -> list[CollectedAnnouncement
 async def read_sra_activities(game_id: str) -> list[CollectedAnnouncement]:
     url = f"{SRA_API_BASE}/{game_id}.json"
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    transport = httpx.AsyncHTTPTransport(retries=2)
-    async with httpx.AsyncClient(timeout=15.0, headers=headers, transport=transport) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise ArchiveUnavailable(f"SRA 活动接口({game_id})返回非有效 JSON") from exc
+    async with official_http_client(timeout=15.0, headers=headers) as client:
+        payload = await fetch_json(client, "GET", url, label=f"SRA 活动接口({game_id})")
         return parse_sra_payload(game_id, payload)

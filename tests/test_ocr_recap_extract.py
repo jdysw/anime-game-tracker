@@ -188,3 +188,13 @@ def test_all_bilibili_games_registered_and_multi_section_extraction():
     assert ocr_recap_candidates("starrail", "4.8版本前瞻回顾", undated, observed_day=date(2026, 12, 10)) == []
 
 
+def test_generic_ocr_does_not_inherit_the_next_pools_window():
+    text = "\n".join([
+        "限时剧目", "夜雾长街", "+限时剧目+", "诺瓦", "银冠序曲", "限时剧目",
+        "菲林", "1月8日05:00-1月29日04:59", "版本福利",
+    ])
+    first, second = ocr_recap_candidates(
+        "silverpalace", "1.2版本前瞻回顾长图", text, observed_day=date(2026, 12, 10),
+    )
+    assert first["start"] is None and first["end"] is None
+    assert second["start"]["day"] == "2027-01-08"

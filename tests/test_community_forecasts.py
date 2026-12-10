@@ -38,7 +38,7 @@ def use_feed(monkeypatch, feed, pages):
         return httpx.Response(status, text=html)
 
     real_client = httpx.AsyncClient
-    monkeypatch.setattr(community_forecasts.httpx, "AsyncClient",
+    monkeypatch.setattr(httpx, "AsyncClient",
                         lambda **kwargs: real_client(transport=httpx.MockTransport(handle), **kwargs))
 
 
@@ -50,7 +50,8 @@ def test_community_task_is_scheduled_and_snapshot_revises_without_formal_events(
     Base.metadata.create_all(engine)
     monkeypatch.setattr(main, "engine", engine)
     pages = [(200, taptap_post(17)), (200, taptap_post(17)), (200, taptap_post(18)),
-             (503, "temporarily unavailable"), (200, "<p>layout changed</p>"), (410, "gone")]
+             (503, "temporarily unavailable"), (503, "temporarily unavailable"),
+             (200, "<p>layout changed</p>"), (410, "gone")]
     use_feed(monkeypatch, TAPTAP, pages)
     with TestClient(main.app) as client:
         def nte():

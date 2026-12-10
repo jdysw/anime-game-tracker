@@ -53,3 +53,17 @@ def test_non_gameplay_activity_filtering_from_registry():
     assert not visible_on_calendar("最终幻想14", "activity", "光战激励计划第二期", hide_other_activities=False)
     assert visible_on_calendar("重返未来：1999", "activity", "鬃毛邮报·时代遗留物", hide_other_activities=False)
     assert visible_on_calendar("明日方舟", "activity", "复刻时装限时上架", hide_other_activities=False)
+def test_starrail_weapon_pool_identity_is_shared_with_preview_and_review():
+    from types import SimpleNamespace
+
+    from apps.api.banner_previews import matches_preview_pool
+    from apps.api.calendar_visibility import activity_type
+    from workers.official_review import _same_banner_pool
+
+    game = "崩坏：星穹铁道"
+    title = "「流光定影」"
+    assert activity_type(game, title) == "banner"
+    assert matches_preview_pool(SimpleNamespace(game=game, pool="weapon", title="光锥活动跃迁"), title)
+    assert not matches_preview_pool(SimpleNamespace(game=game, pool="role", title="角色活动跃迁"), title)
+    assert _same_banner_pool(game, title, "光锥活动跃迁")
+    assert not _same_banner_pool(game, title, "角色活动跃迁")

@@ -300,7 +300,7 @@ def test_collector_silent_failures_trigger_retry_and_alerts(tmp_path, monkeypatc
             kwargs["transport"] = httpx.MockTransport(handler)
             return real_async_client(*args, **kwargs)
 
-        monkeypatch.setattr(module.httpx, "AsyncClient", fake_client)
+        monkeypatch.setattr(httpx, "AsyncClient", fake_client)
 
     try:
         source = BILIBILI_DYNAMIC_SOURCES["wuwa"]

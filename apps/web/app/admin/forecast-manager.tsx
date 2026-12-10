@@ -27,6 +27,7 @@ import { manualPreviewTypeMeta, prepareManualPreviewPayload } from "./manual-pre
 import type { ManualPreviewItem, ManualPreviewTypeTone, NewManualPreview } from "./manual-preview";
 import { STATUS_BORDER_STYLES, StatusPill } from "../ui-primitives";
 import type { StatusTone } from "../ui-primitives";
+import gameRegistry from "../game-registry.generated.json";
 
 export type { ManualPreviewItem, NewManualPreview };
 
@@ -67,18 +68,7 @@ const manualTypeBadgeStyles: Record<ManualPreviewTypeTone, string> = {
   warn: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
 };
 
-const DEFAULT_GAMES = [
-  "白银之城",
-  "原神",
-  "崩坏：星穹铁道",
-  "绝区零",
-  "鸣潮",
-  "异环",
-  "重返未来：1999",
-  "明日方舟",
-  "明日方舟：终末地",
-  "蓝色星原：旅谣",
-];
+const DEFAULT_GAMES = gameRegistry.supportedGames;
 
 const statusLabels: Record<ForecastCandidate["status"], string> = {
   pending: "待核名",

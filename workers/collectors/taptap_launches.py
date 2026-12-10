@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-import httpx
+from workers.collectors.http_client import fetch_text, official_http_client
 from bs4 import BeautifulSoup
 
 from workers.collectors.items import CollectedAnnouncement
@@ -142,8 +142,6 @@ def parse_taptap_upcoming_html(html_text: str) -> list[CollectedAnnouncement]:
 
 async def read_taptap_launches() -> list[CollectedAnnouncement]:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    transport = httpx.AsyncHTTPTransport(retries=2)
-    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers=headers, transport=transport) as client:
-        resp = await client.get(TAPTAP_UPCOMING_URL)
-        resp.raise_for_status()
-    return parse_taptap_upcoming_html(resp.text)
+    async with official_http_client(timeout=25.0, follow_redirects=True, headers=headers) as client:
+        page = await fetch_text(client, "GET", TAPTAP_UPCOMING_URL, label="TapTap 新游日历")
+    return parse_taptap_upcoming_html(page)

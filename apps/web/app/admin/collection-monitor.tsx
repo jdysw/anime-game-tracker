@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { LaunchLeadForm } from "./collection-actions";
+import gameRegistry from "../game-registry.generated.json";
 import { StatusPill } from "../ui-primitives";
 import type { StatusTone } from "../ui-primitives";
 
@@ -81,6 +82,7 @@ export type CollectionStatus = {
 };
 
 const SOURCE_LABELS: Record<string, string> = {
+  ...gameRegistry.bilibiliSourceLabels,
   "arknights-cn": "明日方舟 · 官网",
   "endfield-cn": "终末地 · 官网",
   "genshin-cn": "原神 · 游戏内公告",
@@ -89,9 +91,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "wuwa-cn": "鸣潮 · 官网/Wiki",
   "re1999-cn": "重返未来：1999 · 官网",
   "re1999-cn-weibo": "重返未来：1999 · 微博",
-  "re1999-cn-bili": "重返未来：1999 · B站动态",
   "nte-cn": "异环 · 官网",
-  "nte-cn-bili": "异环 · B站动态",
   "promilia-cn": "蓝色星原 · 蛮啾公告",
   "ffxiv-cn": "最终幻想14 · 官网",
   "silverpalace-cn-launch": "白银之城 · 官方微博",

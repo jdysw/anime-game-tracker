@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import gameRegistry from "./game-registry.generated.json";
 
 export const labels = {
   launch: "开服",
@@ -52,19 +53,7 @@ export const emptyFilters: Filters = {
   hiddenGames: [],
 };
 
-const GAME_META: Record<string, { short: string; tone: string }> = {
-  "明日方舟": { short: "方舟", tone: "game-arknights" },
-  "明日方舟：终末地": { short: "终末地", tone: "game-endfield" },
-  "崩坏：星穹铁道": { short: "星铁", tone: "game-starrail" },
-  "绝区零": { short: "绝区零", tone: "game-zzz" },
-  "原神": { short: "原神", tone: "game-genshin" },
-  "鸣潮": { short: "鸣潮", tone: "game-wuwa" },
-  "重返未来：1999": { short: "1999", tone: "game-re1999" },
-  "异环": { short: "异环", tone: "game-nte" },
-  "最终幻想14": { short: "FF14", tone: "game-ffxiv" },
-  "白银之城": { short: "白银之城", tone: "game-silverpalace" },
-  "蓝色星原：旅谣": { short: "星原", tone: "game-promilia" },
-};
+const GAME_META: Record<string, { short: string; tone: string }> = gameRegistry.badges;
 
 export function gameBadge(game: string) {
   return GAME_META[game] ?? { short: game.slice(0, 4), tone: "game-other" };

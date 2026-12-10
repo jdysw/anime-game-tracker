@@ -41,7 +41,7 @@ class OcrRecapProfile:
     section_stop_re: re.Pattern[str]
     title_template: str
     kind: str = "activity"
-    inherit_next_window: bool = True
+    inherit_next_window: bool = False
     max_window_scan: int = 5
 
 
@@ -53,6 +53,7 @@ def _profile(
     marker_re: re.Pattern[str] | None = None,
     stop_re: re.Pattern[str] | None = None,
     kind: str = "activity",
+    inherit_next_window: bool = False,
 ) -> OcrRecapProfile:
     stop_pattern = f"{stop_extra}|{DEFAULT_SECTION_STOP}" if stop_extra else DEFAULT_SECTION_STOP
     return OcrRecapProfile(
@@ -61,6 +62,7 @@ def _profile(
         section_stop_re=stop_re or re.compile(rf"^(?:{stop_pattern})"),
         title_template=title_template,
         kind=kind,
+        inherit_next_window=inherit_next_window,
     )
 
 
@@ -71,6 +73,7 @@ OCR_RECAP_PROFILES: dict[str, tuple[OcrRecapProfile, ...]] = {
             "「{pool}」限定棋盘 · {target}",
             marker_re=NTE_CARD_MARKER_RE,
             stop_re=NTE_SECTION_STOP_RE,
+            inherit_next_window=True,
         ),
         _profile("弧盘研募", "「{pool}」弧盘研募 · {target}", stop_extra="限定棋盘"),
     ),

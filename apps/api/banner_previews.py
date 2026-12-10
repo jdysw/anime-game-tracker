@@ -201,8 +201,13 @@ def with_community_updates(snapshots, decisions=None):
                 estimated_on=day, source_checked_at=observed_at, community_feed=feed.key,
             ))
     return result
-WEAPON_TITLE = re.compile(r"武器|弧盘|限时独白|光锥|音擎|神铸赋形|(?:武库|重构)申领|羁点观测")
 MIXED_TITLE = re.compile(r"(?:角色|代理人|干员)\s*[/／、与和]\s*(?:武器|音擎|光锥)")
+
+
+def matches_preview_pool(preview, title):
+    return bool(MIXED_TITLE.search(title)) or infer_pool_type(preview.game, title) == infer_pool_type(
+        preview.game, preview.title, preview.pool,
+    )
 PHASES = {
     "上半": ("上半", "第一期"), "下半": ("下半", "第二期"),
     "第一期": ("上半", "第一期"), "第二期": ("下半", "第二期"),
@@ -343,9 +348,7 @@ def _official_match(preview, row, edition, catalog):
     versions = set(VERSION.findall(title + "\n" + revision.title))
     if versions and versions != {preview.version}:
         return False
-    mixed = bool(MIXED_TITLE.search(title))
-    weapon = bool(WEAPON_TITLE.search(title)) and not mixed
-    if not mixed and weapon != (preview.pool == "weapon"):
+    if not matches_preview_pool(preview, title):
         return False
 
     excerpt = event.evidence_excerpt or ""
@@ -395,7 +398,7 @@ def _official_announcement(preview, row, edition=()):
             or activity_type(preview.game, "", combined) == "banner"
         )
         return has_banner_section and _mentions(combined, preview.aliases)
-    if not MIXED_TITLE.search(title) and bool(WEAPON_TITLE.search(title)) != (preview.pool == "weapon"):
+    if not matches_preview_pool(preview, title):
         return False
     versions = set(VERSION.findall(title))
     if versions:

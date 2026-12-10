@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import httpx
+from workers.collectors.http_client import official_http_client, request_with_retry
 from bs4 import BeautifulSoup
 
 from apps.api.community_forecasts import (
@@ -157,8 +157,8 @@ async def read_community_forecasts(source_key, *, today=None):
     today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
     aliases_by_game = load_forecast_aliases()
     aliases_map = aliases_by_game.get(feed.game_slug, {})
-    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "anime-game-tracker/1.0 (forecast index)"}) as client:
-        response = await client.get(feed.url)
+    async with official_http_client(timeout=15, headers={"User-Agent": "anime-game-tracker/1.0 (forecast index)"}) as client:
+        response = await request_with_retry(client, "GET", feed.url, raise_for_status=False)
     if feed.parser == "taptap_moment" and response.status_code in {404, 410}:
         rows, pending_rows = [], []
     else:

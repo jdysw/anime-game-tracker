@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from apps.api.game_registry import BILIBILI_GAMES
+
 from workers.collectors.http_client import official_http_client, read_json_payload, request_with_retry
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable
@@ -25,37 +27,15 @@ MIXIN_KEY_ENC_TAB = (
 )
 
 BILIBILI_DYNAMIC_UIDS: dict[str, int] = {
-    "re1999": 1197454103,
-    "nte": 3546636978489848,
-    "silverpalace": 3546879304403742,
-    "genshin": 401742377,
-    "starrail": 1340190821,
-    "zzz": 1636034895,
-    "wuwa": 1955897084,
-    "promilia": 3546569016085336,
-    "arknights": 161775300,
-    "endfield": 1265652806,
-}
-
-_GAME_NAMES = {
-    "re1999": "重返未来：1999",
-    "nte": "异环",
-    "silverpalace": "白银之城",
-    "genshin": "原神",
-    "starrail": "崩坏：星穹铁道",
-    "zzz": "绝区零",
-    "wuwa": "鸣潮",
-    "promilia": "蓝色星原：旅谣",
-    "arknights": "明日方舟",
-    "endfield": "明日方舟：终末地",
+    slug: spec.bilibili[0] for slug, spec in BILIBILI_GAMES.items()
 }
 
 BILIBILI_DYNAMIC_SOURCES: dict[str, dict] = {
     key: {
         "collector": f"bili_dyn_{key}",
         "source_key": f"{key}-cn-bili",
-        "source_name": f"B站官方动态 · {_GAME_NAMES[key]}",
-        "game": _GAME_NAMES[key],
+        "source_name": f"B站官方动态 · {BILIBILI_GAMES[key].name}",
+        "game": BILIBILI_GAMES[key].name,
         "source_url": f"https://space.bilibili.com/{uid}/dynamic",
     }
     for key, uid in BILIBILI_DYNAMIC_UIDS.items()

@@ -1,0 +1,73 @@
+{
+  "badges": {
+    "原神": {
+      "short": "原神",
+      "tone": "game-genshin"
+    },
+    "崩坏：星穹铁道": {
+      "short": "星铁",
+      "tone": "game-starrail"
+    },
+    "绝区零": {
+      "short": "绝区零",
+      "tone": "game-zzz"
+    },
+    "明日方舟": {
+      "short": "方舟",
+      "tone": "game-arknights"
+    },
+    "明日方舟：终末地": {
+      "short": "终末地",
+      "tone": "game-endfield"
+    },
+    "鸣潮": {
+      "short": "鸣潮",
+      "tone": "game-wuwa"
+    },
+    "重返未来：1999": {
+      "short": "1999",
+      "tone": "game-re1999"
+    },
+    "异环": {
+      "short": "异环",
+      "tone": "game-nte"
+    },
+    "白银之城": {
+      "short": "白银之城",
+      "tone": "game-silverpalace"
+    },
+    "蓝色星原：旅谣": {
+      "short": "星原",
+      "tone": "game-promilia"
+    },
+    "最终幻想14": {
+      "short": "FF14",
+      "tone": "game-ffxiv"
+    }
+  },
+  "bilibiliSourceLabels": {
+    "re1999-cn-bili": "重返未来：1999 · B站动态",
+    "nte-cn-bili": "异环 · B站动态",
+    "silverpalace-cn-bili": "白银之城 · B站动态",
+    "genshin-cn-bili": "原神 · B站动态",
+    "starrail-cn-bili": "崩坏：星穹铁道 · B站动态",
+    "zzz-cn-bili": "绝区零 · B站动态",
+    "wuwa-cn-bili": "鸣潮 · B站动态",
+    "promilia-cn-bili": "蓝色星原：旅谣 · B站动态",
+    "arknights-cn-bili": "明日方舟 · B站动态",
+    "endfield-cn-bili": "明日方舟：终末地 · B站动态"
+  },
+  "supportedGames": [
+    "原神",
+    "崩坏：星穹铁道",
+    "异环",
+    "明日方舟",
+    "明日方舟：终末地",
+    "最终幻想14",
+    "白银之城",
+    "绝区零",
+    "蓝色星原：旅谣",
+    "重返未来：1999",
+    "鸣潮"
+  ]
+}

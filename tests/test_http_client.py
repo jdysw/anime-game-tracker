@@ -36,7 +36,7 @@ def test_request_with_retry_recovers_from_transient_transport_and_503(monkeypatc
 
     async def run():
         async with official_http_client() as client:
-            return await fetch_json(client, "GET", "https://example.test/api", label="测试接口", backoff=0.01)
+            return await fetch_json(client, "GET", "https://example.test/api", label="测试接口", retries=2, backoff=0.01)
 
     assert asyncio.run(run()) == {"ok": True}
     assert calls == 3
@@ -75,3 +75,13 @@ def test_read_json_payload_validates_json_and_structure():
         read_json_payload(list_json, "测试接口")
 
     assert read_json_payload(list_json, "测试列表", allow_list=True) == [{"id": 1}]
+
+
+def test_raw_response_still_retries_transient_status():
+    codes = iter([503, 302])
+    async def run():
+        transport = httpx.MockTransport(lambda request: httpx.Response(next(codes)))
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await request_with_retry(client, "GET", "https://example.test",
+                                            raise_for_status=False, backoff=0)
+    assert asyncio.run(run()).status_code == 302
