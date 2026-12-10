@@ -81,7 +81,7 @@ export default function TimelineList({
       {[...months].map(([month, days]) => (
         <section key={month} aria-label={month ? monthLabel(month) : "日期待公布"} className="space-y-3">
           {month && (
-            <h3 className="flex items-baseline gap-2 border-b border-border pb-2">
+            <h3 className="flex items-baseline gap-2 border-b border-border/50 pb-2">
               <span className="text-lg font-extrabold tracking-tight text-foreground">
                 {Number(month.slice(5))}月
               </span>
@@ -106,7 +106,7 @@ export default function TimelineList({
                     <li
                       key={item.id}
                       className={cn(
-                        "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-background/70 transition hover:border-primary/40 hover:bg-secondary/35",
+                        "flex items-center justify-between gap-2 rounded-xl border border-dashed border-border/75 bg-card transition hover:border-primary/35 hover:bg-secondary/30",
                         span && "md:col-span-2",
                         badge.tone,
                       )}
@@ -170,7 +170,7 @@ export default function TimelineList({
                   <li
                     key={item.id}
                     className={cn(
-                      "flex items-center gap-1 rounded-xl border border-border bg-background/60 pr-2 transition hover:border-primary/40 hover:bg-secondary/35",
+                      "flex items-center gap-1 rounded-xl border border-border/75 bg-card pr-2 transition hover:border-primary/35 hover:bg-secondary/30",
                       span && "md:col-span-2",
                       badge.tone,
                     )}
@@ -227,10 +227,11 @@ export default function TimelineList({
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
+                  const dateCopy = item.announced_on ? shortDate(item.announced_on) : item.estimate || "日期待公布";
                   return (
                     <li
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-card/90 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-muted/35 transition hover:bg-secondary/50 md:last:odd:col-span-2"
                     >
                       <a
                         href={href || undefined}
@@ -238,30 +239,28 @@ export default function TimelineList({
                         rel="noopener noreferrer"
                         className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-inherit no-underline"
                       >
-                        <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <strong className="block break-words text-sm leading-snug font-semibold text-foreground">
+                          {item.title}
+                        </strong>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                          <span>
+                            {dateCopy} · {item.source}
+                          </span>
                           {(versionLabel || item.version) && (
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                            <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
                               {versionLabel ?? `${item.version}${item.phase ? " · " + item.phase : ""}`}
                             </span>
                           )}
-                          <Badge
-                            variant="outline"
+                          <span
                             className={cn(
-                              "rounded px-1.5 py-0 text-[10px] font-semibold",
+                              "rounded px-1.5 py-0.5 text-[10px] font-semibold",
                               item.status === "forecast"
-                                ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
-                                : "border-border bg-secondary text-primary",
+                                ? "bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
+                                : "bg-secondary text-primary",
                             )}
                           >
                             {item.status === "forecast" ? "预测" : "官方预告"}
-                          </Badge>
-                        </span>
-                        <strong className="block break-words text-sm leading-snug font-bold text-foreground">
-                          {item.title}
-                        </strong>
-                        <span className="block text-xs text-muted-foreground tabular-nums">
-                          {item.announced_on ? shortDate(item.announced_on) : item.estimate || "日期待公布"} ·{" "}
-                          {item.source}
+                          </span>
                         </span>
                       </a>
                     </li>
@@ -271,31 +270,29 @@ export default function TimelineList({
                 const href = sourceUrl(item.evidence.url);
                 const timing = timelineTiming(item, day);
                 const phaseTag = versionLabel ?? (item.version_phase || null);
+                const metaLine = [timing, phaseTag].filter(Boolean).join(" · ");
 
                 return (
                   <li
                     key={item.id}
-                    className="flex items-center gap-1 rounded-lg border border-border/90 bg-card/90 pr-1.5 transition hover:border-primary/40 hover:bg-secondary/35 md:last:odd:col-span-2"
+                    className="flex items-center gap-1 rounded-lg bg-muted/45 pr-1.5 transition hover:bg-secondary/55 md:last:odd:col-span-2"
                   >
                     <button
                       type="button"
                       onClick={() => onSelectEvent(item)}
                       className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left"
                     >
-                      {phaseTag && (
-                        <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span
-                            title={item.version?.title}
-                            className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                          >
-                            {phaseTag}
-                          </span>
-                        </span>
-                      )}
-                      <strong className="block break-words text-sm leading-snug font-bold text-foreground">
+                      <strong className="block break-words text-sm leading-snug font-semibold text-foreground">
                         {item.title}
                       </strong>
-                      {timing && <span className="block text-xs text-muted-foreground tabular-nums">{timing}</span>}
+                      {metaLine && (
+                        <span
+                          title={phaseTag ? item.version?.title : undefined}
+                          className="block text-xs text-muted-foreground tabular-nums"
+                        >
+                          {metaLine}
+                        </span>
+                      )}
                     </button>
 
                     {href && (
@@ -305,7 +302,7 @@ export default function TimelineList({
                         rel="noopener noreferrer"
                         title="打开官方公告"
                         aria-label={"打开官方公告：" + item.title}
-                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-secondary hover:text-primary"
+                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-card/80 hover:text-primary"
                       >
                         <ExternalLink className="size-3.5" />
                       </a>
@@ -351,32 +348,29 @@ export default function TimelineList({
                         <li
                           key={"banners-" + leader.game}
                           className={cn(
-                            "overflow-hidden rounded-xl border border-border bg-muted/25 md:col-span-2",
+                            "rounded-xl border border-border/75 bg-card md:col-span-2",
                             badge.tone,
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/85 px-3.5 py-2">
+                          <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
                             <div className="flex items-center gap-2">
                               <TimelineIcon
                                 game={leader.game}
                                 iconUrl={groupIconUrl}
-                                className="size-7 rounded-md text-[10px]"
+                                className="size-6 rounded-md text-[10px]"
                               />
                               <strong className="text-sm font-bold text-[var(--game-accent)]">
                                 {leader.game}
                               </strong>
-                              <Badge
-                                variant="outline"
-                                className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES.banner)}
-                              >
-                                {labels.banner}
-                              </Badge>
                             </div>
                             <span className="text-xs font-medium text-muted-foreground tabular-nums">
                               {group.length} 个卡池
                             </span>
                           </div>
-                          <ul aria-label={leader.game + "卡池"} className="grid grid-cols-1 gap-2 p-2.5 md:grid-cols-2">
+                          <ul
+                            aria-label={leader.game + "卡池"}
+                            className="grid grid-cols-1 gap-2 px-2.5 pb-2.5 md:grid-cols-2"
+                          >
                             {group.map((item) => renderCompactBannerCard(item))}
                           </ul>
                         </li>
