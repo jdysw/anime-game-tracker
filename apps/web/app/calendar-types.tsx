@@ -221,13 +221,22 @@ export function timelineDay(item: TimelineItem, today: string) {
   return day && day >= today ? day : "";
 }
 
-export function TimelineIcon({ game, iconUrl }: { game: string; iconUrl?: string | null }) {
+export function TimelineIcon({
+  game,
+  iconUrl,
+  className,
+}: {
+  game: string;
+  iconUrl?: string | null;
+  className?: string;
+}) {
   const badge = gameBadge(game);
   return (
     <span
       className={cn(
         "relative inline-flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-black/5 bg-[var(--game-bg)] text-xs font-extrabold text-[var(--game-accent)] select-none",
         badge.tone,
+        className,
       )}
       aria-hidden="true"
     >
