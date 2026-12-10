@@ -298,3 +298,16 @@ def test_version_activity_extracts_multiple_windows_without_guessing_ends():
     )
     items = version_activity_candidates("「穿越甚大蘑境与你相逢」版本更新说明", text)
     assert [row["start"]["day"] for row in items] == ["2026-12-09", "2026-12-31"]
+
+
+def test_endfield_gameplay_section_can_contain_a_separate_timed_challenge():
+    from workers.endfield_review import version_activity_candidates
+
+    text = ("■ 活动及玩法更新\n「影拓丰碑」挑战玩法更新\n"
+            "同时，玩法更新后还将同步开放「丰碑揭示·暴虐」限时挑战活动\n"
+            "· 活动时间：2026/12/02 12:00 - 2026/12/23 04:00（服务器时间）\n"
+            "· 活动内容更新时间：2026/12/09 04:00（服务器时间）")
+    item, = version_activity_candidates("版本更新说明", text)
+    assert item["title"] == "「丰碑揭示·暴虐」限时挑战活动"
+    assert item["start"]["day"] == "2026-12-02"
+    assert item["end"]["clock"] == "04:00"

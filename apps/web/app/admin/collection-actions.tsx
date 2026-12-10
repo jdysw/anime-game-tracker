@@ -10,6 +10,62 @@ type CoverageCell = { state: "official" | "official_preview" | "forecast" | "mis
 const coverageLabels = { official: "已确认", official_preview: "官方预告", forecast: "预测", missing: "缺口" };
 export type Coverage = { game: string; types: Record<keyof typeof labels, CoverageCell> }[];
 
+const auditLabels = {
+  published: "已发布", official_preview: "已有官方预告", review: "待审核", rejected: "已拒绝",
+  unextracted: "已采到未入日历", missing_evidence: "证据不足",
+};
+export type AuditRow = {
+  game: string; version: string | null; title: string; day: string | null;
+  status: keyof typeof auditLabels; source_title: string; source_url: string;
+  revision_id: number; batch_id: number | null; event_id: number | null;
+};
+
+export function VersionAudit({ load, openBatch }: {
+  load: () => Promise<AuditRow[]>;
+  openBatch: (id: number) => void;
+}) {
+  const [rows, setRows] = useState<AuditRow[] | null>(null);
+  const [showSettled, setShowSettled] = useState(false);
+  const [game, setGame] = useState("");
+  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  async function refresh() {
+    setStatus("loading");
+    try { setRows(await load()); setStatus("idle"); }
+    catch { setStatus("error"); }
+  }
+  const visible = rows?.filter(row => (!game || row.game === game)
+    && (showSettled || row.status === "review" || row.status === "unextracted" || row.status === "missing_evidence"));
+  return <section className="space-y-3 rounded-lg border p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold">版本公告对账</h3>
+      <Button type="button" size="sm" variant="outline" onClick={refresh} disabled={status === "loading"}>
+        {status === "loading" ? "正在核对…" : rows ? "重新核对" : "核对最近 45 天公告"}
+      </Button>
+    </div>
+    {status === "error" && <p role="alert" className="text-sm">对账失败，请重试。</p>}
+    {rows && <div className="flex flex-wrap items-center gap-3 text-xs">
+      <select aria-label="对账游戏" value={game} onChange={event => setGame(event.target.value)} className="rounded border bg-card p-1.5">
+        <option value="">全部游戏</option>
+        {[...new Set(rows.map(row => row.game))].map(name => <option key={name}>{name}</option>)}
+      </select>
+      <label><input type="checkbox" checked={showSettled} onChange={event => setShowSettled(event.target.checked)} /> 显示已结案</label>
+      <span>{visible?.length ?? 0} 项</span>
+    </div>}
+    {visible?.length === 0 && <p className="text-xs text-muted-foreground">没有符合筛选的对账记录。</p>}
+    {Boolean(visible?.length) && <ul className="max-h-96 divide-y overflow-auto rounded border">
+      {visible?.map((row, i) => <li key={row.revision_id + "-" + i} className="space-y-1 px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <strong>{row.title}</strong>
+          <span className="text-xs text-muted-foreground">{row.game} {row.version} · {auditLabels[row.status]}</span>
+          {row.day && <time dateTime={row.day} className="text-xs">{row.day}</time>}
+        </div>
+        <a href={row.source_url} target="_blank" rel="noreferrer" className="text-xs underline">{row.source_title}</a>
+        {row.batch_id && <button type="button" className="ml-3 text-xs underline" onClick={() => openBatch(row.batch_id!)}>查看审核</button>}
+      </li>)}
+    </ul>}
+  </section>;
+}
+
 export function CoverageTable({ load }: { load: () => Promise<Coverage> }) {
   const [rows, setRows] = useState<Coverage | null>(null);
   const [busy, setBusy] = useState(false);

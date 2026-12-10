@@ -120,3 +120,29 @@ def test_release_contract(release_db, monkeypatch):
         game = next(row for row in rows if row["game"] == "测试游戏")
         assert game["types"]["launch"]["event_id"] == event_id
         assert game["types"]["version"] == {"state": "missing"}
+
+
+def test_version_audit_reports_untaken_official_schedule(release_db, monkeypatch):
+    now = datetime.now(timezone.utc)
+    observed = now.isoformat()
+    day = (now + timedelta(days=4)).date()
+    token = "acceptance-only-secret-0123456"
+    monkeypatch.setenv("TRACKER_ADMIN_USER", "acceptance")
+    monkeypatch.setenv("TRACKER_ADMIN_TOKEN", token)
+    body = f"《异环》1.6版本将于{day.year}年{day.month}月{day.day}日版本更新后开启！"
+    with Session(release_db) as db, db.begin():
+        db.add(Source(key="nte-cn", game="异环", name="异环官网", url="https://example.test", region="CN"))
+        db.flush()
+        announcement = Announcement(source_key="nte-cn", external_id="audit", observed_at=observed)
+        db.add(announcement)
+        db.flush()
+        db.add(AnnouncementRevision(announcement_id=announcement.id, digest="audit", title="1.6版本前瞻回顾",
+                                    url="https://example.test/audit", body=body, observed_at=observed))
+    with TestClient(main.app) as client:
+        assert client.get("/admin/version-audit").status_code == 401
+        response = client.get("/admin/version-audit", headers={"Authorization": "Bearer " + token})
+        assert response.status_code == 200
+        row, = response.json()
+        assert (row["status"], row["day"], row["source_url"]) == (
+            "unextracted", day.isoformat(), "https://example.test/audit",
+        )

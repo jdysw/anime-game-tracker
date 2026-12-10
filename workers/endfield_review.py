@@ -428,10 +428,13 @@ def version_activity_candidates(title, body, versions=()):
     if "版本更新说明" not in title:
         return []
     section = re.search(r"(?ms)^■\s*全新活动\s*$\n(.*?)(?=^■|\Z)", body)
-    if not section:
-        return []
+    gameplay = re.findall(r"(?m)^(?:同时，[^\n]*?同步开放)(「[^」]+」限时挑战活动)\s*\n"
+                          r"(·\s*活动时间[：:][^\n]+)", body)
     candidates = []
-    for block in re.split(r"(?m)^(?=\d+[.、])", section[1]):
+    sections = (re.split(r"(?m)^(?=\d+[.、])", section[1]) if section else [])
+    for activity, timing in gameplay:
+        sections.append(f"1.{activity}\n{timing}")
+    for block in sections:
         heading = re.match(r"^\d+[.、]\s*(「[^」]+」[^\n]*活动)\s*\n", block)
         if not heading:
             continue

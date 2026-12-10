@@ -37,7 +37,10 @@ def test_settled_official_candidate_is_not_recreated_when_only_images_change(tmp
     )
     assert result == {"published": 0, "needs_review": 0}
     with Session(engine) as db, db.begin():
-        assert db.scalar(select(EventProposalBatch).filter_by(announcement_revision_id=new_id)) is None
+        trace = db.scalar(select(EventProposalBatch).filter_by(announcement_revision_id=new_id))
+        assert trace.model == "settled-trace-v1"
+        carried = db.scalar(select(EventProposalReview).filter_by(batch_id=trace.id))
+        assert carried.status == "carried" and carried.request["original_batch_id"] == batch_id
         rev = db.get(AnnouncementRevision, new_id)
         rev.ocr_status = "done"
         rev.ocr_text = "图片中的新活动证据"

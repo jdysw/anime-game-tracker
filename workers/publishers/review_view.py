@@ -96,10 +96,12 @@ def event_summary(event):
 def review_summary(decision, current):
     if decision is None:
         return {"status": "pending" if current else "outdated"}
+    prior = {key: decision.request.get(key) for key in
+             ("original_batch_id", "original_number", "original_status", "original_event_id")}
     return {"status": decision.status, "reviewer": decision.reviewer, "reviewed_at": decision.reviewed_at,
             "reason": decision.request["reason"], "event_id": decision.event_id,
             "linked": decision.linked_event_revision_id is not None,
-            "schedule": decision.request.get("schedule")}
+            "schedule": decision.request.get("schedule"), **(prior if decision.status == "carried" else {})}
 
 
 def duplicate_summary(db, source, revision, candidate):

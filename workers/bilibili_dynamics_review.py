@@ -7,7 +7,7 @@ from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.endfield_review import endfield_candidates
 from workers.genshin_review import genshin_candidates
 from workers.mihoyo_review import official_candidates as mihoyo_candidates
-from workers.ocr_recap_extract import nte_recap_activity_candidates, ocr_recap_candidates
+from workers.ocr_recap_extract import nte_recap_activity_candidates, nte_recap_weapon_candidates, ocr_recap_candidates
 from workers.official_review import review_official_source
 from workers.promilia_review import promilia_candidates
 from workers.silverpalace_banner_review import silverpalace_banner_candidates
@@ -83,8 +83,12 @@ def run_bilibili_dynamics_review(engine, game_key: str):
         engine, source["source_key"], "bilibili-dynamic-ocr-v1", "自动审核 · B站图片 " + source["game"],
         ocr_extract, match_version_number=True, use_ocr=True,
     )
+    def nte_supplement(title, body, *, observed_day=None):
+        return (nte_recap_activity_candidates(title, body, observed_day=observed_day)
+                + nte_recap_weapon_candidates(title, body, observed_day=observed_day))
+
     activities = (review_official_source(
         engine, source["source_key"], "bilibili-nte-activity-ocr-v1", "自动审核 · 异环官方长图活动",
-        nte_recap_activity_candidates, use_ocr=True, ocr_fallback=False,
+        nte_supplement, use_ocr=True, ocr_fallback=False,
     ) if game_key == "nte" else {})
     return {key: text_review[key] + ocr_review[key] + activities.get(key, 0) for key in text_review}

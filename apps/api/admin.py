@@ -172,6 +172,13 @@ def review_router(get_engine, get_previews):
         with Session(get_engine()) as db:
             return coverage_matrix(db, get_previews())
 
+    @router.get("/version-audit")
+    def audit_versions():
+        from workers.version_coverage_audit import version_audit
+
+        with Session(get_engine()) as db:
+            return version_audit(db, get_previews())
+
     @router.post("/launch-leads/{game_id}/publish")
     def publish_lead(game_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")], payload: LaunchLeadDecision,
                      operator: Annotated[str, Depends(identify_operator)]):

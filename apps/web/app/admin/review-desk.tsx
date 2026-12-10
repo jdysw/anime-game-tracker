@@ -27,8 +27,8 @@ import type { CollectionStatus } from "./collection-monitor";
 import ForecastManager from "./forecast-manager";
 import type { ForecastCandidate, ForecastList, NewManualPreview } from "./forecast-manager";
 import { prepareManualPreviewPayload } from "./manual-preview";
-import { CandidateDecisionForm, CoverageTable } from "./collection-actions";
-import type { Coverage } from "./collection-actions";
+import { CandidateDecisionForm, CoverageTable, VersionAudit } from "./collection-actions";
+import type { AuditRow, Coverage } from "./collection-actions";
 import { STATUS_BORDER_STYLES, StatusPill } from "../ui-primitives";
 import type { StatusTone } from "../ui-primitives";
 import { labels } from "../calendar-filters";
@@ -46,6 +46,7 @@ const states = {
   approved: "已通过",
   rejected: "已排除",
   outdated: "公告已更新",
+  carried: "沿用上次审核",
 };
 
 const candidateStateTones: Record<keyof typeof states, StatusTone> = {
@@ -54,6 +55,7 @@ const candidateStateTones: Record<keyof typeof states, StatusTone> = {
   approved: "ok",
   rejected: "danger",
   outdated: "muted",
+  carried: "info",
 };
 
 type Point = { day: string; clock: string | null; quote: string };
@@ -72,6 +74,9 @@ type Candidate = {
     reviewer?: string;
     reason?: string;
     linked?: boolean;
+    original_batch_id?: number;
+    original_number?: number;
+    original_status?: keyof typeof states;
     schedule?: { start: Point; end: Point | null } | null;
   };
 };
@@ -122,7 +127,7 @@ async function adminRequest<T>(token: string, route: string, signal?: AbortSigna
   return response.json();
 }
 
-function CandidateResult({ candidate }: { candidate: Candidate }) {
+function CandidateResult({ candidate, openOriginal }: { candidate: Candidate; openOriginal: (id: number) => void }) {
   const { review } = candidate;
   const start = review.schedule?.start ?? candidate.start;
   const end = review.schedule ? review.schedule.end : candidate.end;
@@ -167,6 +172,11 @@ function CandidateResult({ candidate }: { candidate: Candidate }) {
             </div>
           )}
         </dl>
+        {review.original_batch_id && (
+          <Button type="button" variant="link" size="sm" onClick={() => openOriginal(review.original_batch_id!)}>
+            查看原审核 · {review.original_status ? states[review.original_status] : "已处理"} · 候选 {review.original_number}
+          </Button>
+        )}
 
         {(review.status === "pending" || review.status === "withheld") && candidate.automation_note && (
           <p className="rounded-lg border border-[#ead6b2] bg-[var(--status-warn-bg)] px-3 py-2 text-xs font-medium text-[var(--status-warn-fg)]">
@@ -730,6 +740,8 @@ export default function ReviewDesk() {
 
         <TabsContent value="collection">
           <CoverageTable load={() => adminRequest<Coverage>(token, "/coverage")} />
+          <VersionAudit load={() => adminRequest<AuditRow[]>(token, "/version-audit")}
+            openBatch={(id) => { setView("review"); void openBatch(token, id); }} />
           <CollectionMonitor
             status={collection}
             error={collectionError}
@@ -989,7 +1001,7 @@ export default function ReviewDesk() {
                     <div className="space-y-3">
                       {batch.candidates.map((candidate) => (
                         <div key={candidate.number} className="space-y-2">
-                          <CandidateResult candidate={candidate} />
+                          <CandidateResult candidate={candidate} openOriginal={(id) => void openBatch(token, id)} />
                           {batch.current && (candidate.review.status === "pending" || candidate.review.status === "withheld") && (
                             <CandidateDecisionForm
                               key={batch.batch_id + "-" + candidate.number}

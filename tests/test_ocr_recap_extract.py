@@ -211,3 +211,17 @@ def test_nte_recaps_extract_activity_dates_and_keep_branding_out():
     assert [row["title"] for row in rows] == ["「异象竞逐」", "「活力焕能」"]
     assert rows[0]["start"]["clock"] is None
     assert rows[1]["end"]["clock"] == "04:59"
+def test_nte_weapon_time_above_card_does_not_fill_broken_ocr_date():
+    from workers.ocr_recap_extract import nte_recap_weapon_candidates, nte_recap_weapon_cards
+
+    text = "\n".join([
+        "弧盘研募计划", "TIME12月17日版本更新后-1月7日05：59", "弧盘研募计划",
+        "特刊的抽取次数与保底机制相互共享", "启门特刊", "错误的门",
+        "TIME1月7日更新维护后-1月2日日05：59", "弧盘研募计划", "花礼特刊", "花礼剧场",
+        "全新角色互动",
+    ])
+    title = "异环1.6版本前瞻回顾"
+    assert len(nte_recap_weapon_cards(title, text)) == 2
+    item, = nte_recap_weapon_candidates(title, text, observed_day=date(2026, 12, 10))
+    assert item["title"] == "「启门特刊」弧盘研募 · 错误的门"
+    assert item["end"]["day"] == "2027-01-07"

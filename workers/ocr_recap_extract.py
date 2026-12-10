@@ -342,6 +342,45 @@ def nte_recap_activity_candidates(title, body, *, observed_day=None):
     return candidates
 
 
+def nte_recap_weapon_cards(title, body):
+    if not RECAP_HINT_RE.search(title):
+        return []
+    section = re.search(r"(?ms)^弧盘研募计划\s*$\n(.*?)(?=^全新角色|^全新版本活动|^全新载具|\Z)", body)
+    if not section:
+        return []
+    cards = []
+    for match in re.finditer(r"(?ms)^TIME\s*([^\n]+)\n(.*?)(?=^TIME|\Z)", section[1]):
+        lines = [line.strip() for line in match[2].splitlines() if line.strip()]
+        for index, name in enumerate(lines):
+            if not re.fullmatch(r"[\u3400-\u9fff]{1,14}特刊", name):
+                continue
+            target = lines[index + 1] if index + 1 < len(lines) else ""
+            if not re.fullmatch(r"[\u3400-\u9fff·]{2,18}", target):
+                target = ""
+            cards.append((name, target, match[1].strip()))
+            break
+    return cards
+
+
+def nte_recap_weapon_candidates(title, body, *, observed_day=None):
+    result = []
+    for name, target, quote in nte_recap_weapon_cards(title, body):
+        match = SINGLE_WINDOW_RE.fullmatch(quote)
+        if not target or not match or not match[9]:
+            continue
+        if not (window := _build_window(match.groups(), observed_day, quote)):
+            continue
+        candidate = {"kind": "activity", "title": f"「{name}」弧盘研募 · {target}",
+                     "title_quote": name + "\n" + target, **window}
+        try:
+            result.extend(ground_proposals(
+                Proposals.model_validate({"events": [candidate]}), "", title, ocr_text=body,
+            ))
+        except ValueError:
+            continue
+    return result
+
+
 def ocr_recap_candidates(
     game_key: str,
     title: str,

@@ -69,7 +69,7 @@ def _candidate_evidence(revision, *, use_ocr, ignore_media):
     return revision.title, body, revision.ocr_text if use_ocr else None
 
 
-def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr, ignore_media):
+def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr, ignore_media, trace=False):
     current = _candidate_evidence(revision, use_ocr=use_ocr, ignore_media=ignore_media)
     equivalent_revisions = []
     for prior in db.scalars(select(AnnouncementRevision).where(
@@ -86,12 +86,31 @@ def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr,
         .where(EventProposalBatch.announcement_revision_id.in_(equivalent_revisions),
                EventProposalBatch.extractor == extractor,
                or_(EventProposalReview.status == "rejected",
-                   (EventProposalReview.status == "approved") & Event.active.is_(True))))
+                   (EventProposalReview.status == "approved") & Event.active.is_(True)))
+        .order_by(EventProposalReview.id))
     settled = {
-        _candidate_identity(batch.candidates[review.candidate_index - 1])
+        _candidate_identity(batch.candidates[review.candidate_index - 1]): (review, batch)
         for review, batch in rows
         if 0 < review.candidate_index <= len(batch.candidates)
     }
+    reused = [candidate for candidate in candidates if _candidate_identity(candidate) in settled]
+    if trace and reused:
+        insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
+        keys = dict(announcement_revision_id=revision.id, extractor=extractor, model="settled-trace-v1")
+        observed = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        batch_id = db.scalar(insert(EventProposalBatch).values(
+            **keys, candidates=reused, created_at=observed,
+        ).on_conflict_do_nothing(index_elements=list(keys)).returning(EventProposalBatch.id))
+        if batch_id:
+            for index, candidate in enumerate(reused, 1):
+                review, original = settled[_candidate_identity(candidate)]
+                db.add(EventProposalReview(
+                    batch_id=batch_id, candidate_index=index, announcement_revision_id=revision.id,
+                    status="carried", reviewer=review.reviewer, reviewed_at=observed,
+                    request={"reason": review.request.get("reason", ""), "original_batch_id": original.id,
+                             "original_number": review.candidate_index, "original_status": review.status,
+                             "original_event_id": review.event_id},
+                ))
     return [candidate for candidate in candidates if _candidate_identity(candidate) not in settled]
 
 
@@ -180,6 +199,12 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 "start": None, "end": None,
                 "automation_note": "图片已识别，但未提取出可自动核验的日程，需查看原图。",
             }]
+        if candidates:
+            with Session(engine) as db, db.begin():
+                candidates = _without_settled_candidates(
+                    db, revision, extractor, candidates, use_ocr=use_ocr,
+                    ignore_media=not use_ocr and source_key.endswith("-cn-bili"), trace=True,
+                )
         if (use_ocr or skip_confirmed) and source is not None and candidates:
             game = actual_game_name(source, revision) or source.game
             with Session(engine) as db:
@@ -202,13 +227,6 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 if identity not in confirmed:
                     relevant.append(candidate)
             candidates = relevant
-        if not candidates:
-            continue
-        with Session(engine) as db:
-            candidates = _without_settled_candidates(
-                db, revision, extractor, candidates, use_ocr=use_ocr,
-                ignore_media=not use_ocr and source_key.endswith("-cn-bili"),
-            )
         if not candidates:
             continue
         with Session(engine) as db, db.begin():
