@@ -18,6 +18,7 @@ from workers.publishers.event_matching import R1999_SOURCES, bracketed_lead_name
 from workers.processors.proposals import announcement_reference_day
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
+from workers.ocr import is_allowed_media_url
 from workers.version_evidence import version_number, version_phase
 
 
@@ -51,6 +52,47 @@ def shanghai_observed_day(raw: str | date | datetime | None) -> date | None:
 
 def _parse_observed_day(raw: str | None) -> date | None:
     return shanghai_observed_day(raw)
+
+
+def _candidate_identity(candidate):
+    def endpoint(point):
+        if not point:
+            return None
+        return tuple(point.get(key) for key in ("day", "clock", "quote", "anchored_event_id"))
+    return (candidate["kind"], candidate["title"], candidate.get("title_quote"),
+            endpoint(candidate.get("start")), endpoint(candidate.get("end")))
+
+
+def _candidate_evidence(revision, *, use_ocr, ignore_media):
+    body = tuple(line.strip() for line in revision.body.splitlines() if line.strip()
+                 and not (ignore_media and is_allowed_media_url(line.strip())))
+    return revision.title, body, revision.ocr_text if use_ocr else None
+
+
+def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr, ignore_media):
+    current = _candidate_evidence(revision, use_ocr=use_ocr, ignore_media=ignore_media)
+    equivalent_revisions = []
+    for prior in db.scalars(select(AnnouncementRevision).where(
+        AnnouncementRevision.announcement_id == revision.announcement_id, AnnouncementRevision.id < revision.id,
+    ).order_by(AnnouncementRevision.id.desc())):
+        if _candidate_evidence(prior, use_ocr=use_ocr, ignore_media=ignore_media) != current:
+            break
+        equivalent_revisions.append(prior.id)
+    if not equivalent_revisions:
+        return candidates
+    rows = db.execute(select(EventProposalReview, EventProposalBatch)
+        .join(EventProposalBatch, EventProposalReview.batch_id == EventProposalBatch.id)
+        .outerjoin(Event, EventProposalReview.event_id == Event.id)
+        .where(EventProposalBatch.announcement_revision_id.in_(equivalent_revisions),
+               EventProposalBatch.extractor == extractor,
+               or_(EventProposalReview.status == "rejected",
+                   (EventProposalReview.status == "approved") & Event.active.is_(True))))
+    settled = {
+        _candidate_identity(batch.candidates[review.candidate_index - 1])
+        for review, batch in rows
+        if 0 < review.candidate_index <= len(batch.candidates)
+    }
+    return [candidate for candidate in candidates if _candidate_identity(candidate) not in settled]
 
 
 def _call_extract(extract, title, body, versions, *, observed_day: date | None = None):
@@ -160,6 +202,13 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 if identity not in confirmed:
                     relevant.append(candidate)
             candidates = relevant
+        if not candidates:
+            continue
+        with Session(engine) as db:
+            candidates = _without_settled_candidates(
+                db, revision, extractor, candidates, use_ocr=use_ocr,
+                ignore_media=not use_ocr and source_key.endswith("-cn-bili"),
+            )
         if not candidates:
             continue
         with Session(engine) as db, db.begin():

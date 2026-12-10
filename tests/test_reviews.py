@@ -11,6 +11,42 @@ from apps.api.models import Announcement, AnnouncementRevision, Event, EventProp
 from workers.publishers.event_history import record as record_event_revision
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.review_completion import complete_unreviewed
+from workers.official_review import review_official_source
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_settled_official_candidate_is_not_recreated_when_only_images_change(tmp_path, monkeypatch, decision):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    batch_id = store_batch(engine, "17", source_key="demo-cn-bili")
+    review_candidate(engine, batch_id, 1, ReviewRequest(status=decision, reviewer="tester", reason="已核对原文"))
+    with Session(engine) as db, db.begin():
+        old_batch = db.get(EventProposalBatch, batch_id)
+        candidate = old_batch.candidates[0]
+        old = db.get(AnnouncementRevision, old_batch.announcement_revision_id)
+        changed = AnnouncementRevision(announcement_id=old.announcement_id, digest="added-image", title=old.title,
+                                       url=old.url, body=old.body + "\nhttps://i0.hdslb.com/bfs/new_dyn/notice.png",
+                                       observed_at=old.observed_at, content_kind="official_media")
+        db.add(changed)
+        db.flush()
+        new_id = changed.id
+    result = review_official_source(
+        engine, "demo-cn-bili", "tests", "tester", lambda title, body: [candidate],
+        include_unrecognized_media=True,
+    )
+    assert result == {"published": 0, "needs_review": 0}
+    with Session(engine) as db, db.begin():
+        assert db.scalar(select(EventProposalBatch).filter_by(announcement_revision_id=new_id)) is None
+        rev = db.get(AnnouncementRevision, new_id)
+        rev.ocr_status = "done"
+        rev.ocr_text = "图片中的新活动证据"
+    result = review_official_source(
+        engine, "demo-cn-bili", "ocr", "tester",
+        lambda title, body: [{**candidate, "title": "OCR新候选", "start": None, "end": None}],
+        use_ocr=True,
+    )
+    assert result["needs_review"] == 1
 
 
 def store_batch(engine, day, *, source_key="demo", game="样例", region="CN", clock="06:00", title="公开样例"):
