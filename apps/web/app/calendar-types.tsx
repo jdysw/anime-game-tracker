@@ -102,12 +102,12 @@ export function nextDay(day: string, days = 1) {
 
 export function dateRange(item: Pick<Schedule, "starts_on" | "ends_on" | "starts_at" | "ends_at" | "end_hint">) {
   const start = item.starts_at ? item.starts_on + " " + item.starts_at : item.starts_on;
-  if (!item.ends_on) return item.end_hint ? start + " 至" + item.end_hint : start;
+  if (!item.ends_on) return item.end_hint ? start + " 至 " + item.end_hint : start;
   if (item.ends_on !== item.starts_on) {
     return start + " 至 " + item.ends_on + (item.ends_at ? " " + item.ends_at : "");
   }
   if (!item.ends_at) return start;
-  return item.starts_at ? start + "–" + item.ends_at : start + " 截至 " + item.ends_at;
+  return item.starts_at ? start + " 至 " + item.ends_at : start + " 截至 " + item.ends_at;
 }
 
 export function shortDate(day: string) {
@@ -139,14 +139,8 @@ export function detailStatus(
   return { label: item.end_hint ? "进行中" : "今日进行", tone: "active" };
 }
 
-export function agendaTiming(item: Schedule, today: string) {
-  if (item.starts_on === today && item.ends_on === today && item.starts_at && item.ends_at) {
-    return item.starts_at + "–" + item.ends_at;
-  }
-  if (item.starts_on === today && item.starts_at) return item.starts_at + " 开始";
-  if (item.ends_on === today) return (item.ends_at || "今日") + " 截止";
-  if (item.starts_on < today) return item.ends_on ? "持续至 " + shortDate(item.ends_on) : "进行中";
-  return shortDate(item.starts_on) + (item.starts_at ? " " + item.starts_at : "");
+export function agendaTiming(item: Schedule, _today?: string) {
+  return dateRange(item);
 }
 
 export function sourceUrl(value: string) {
@@ -204,28 +198,20 @@ export function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) 
   );
 }
 
-export function timelineTiming(item: Schedule, day: string) {
-  if (item.starts_on < day) return dateRange(item);
-  const start = item.starts_at || "";
-  if (item.end_hint) return [start, "至" + item.end_hint].filter(Boolean).join(" ");
-  if (item.ends_on && item.ends_on !== day) {
-    return [start, "至 " + shortDate(item.ends_on), item.ends_at].filter(Boolean).join(" ");
-  }
-  if (item.ends_at) return start ? start + "–" + item.ends_at : item.ends_at + " 截止";
-  return start;
+export function timelineTiming(item: Schedule, _day?: string) {
+  return dateRange(item);
 }
 
 export function previewTiming(item: SchedulePreview): string {
   const start = item.announced_on || item.starts_on;
-  if (start && item.ends_on) {
+  if (start) {
     return dateRange({
       starts_on: start,
       starts_at: item.starts_at,
-      ends_on: item.ends_on,
+      ends_on: item.ends_on ?? null,
       ends_at: item.ends_at ?? null,
     });
   }
-  if (start) return item.starts_at ? `${shortDate(start)} ${item.starts_at}` : shortDate(start);
   return item.estimate || "日期待公布";
 }
 

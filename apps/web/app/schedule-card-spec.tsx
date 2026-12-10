@@ -11,7 +11,6 @@ import {
   bannerVersionLabel,
   previewTiming,
   scheduleLabel,
-  shortDate,
   sourceUrl,
   timelineTiming,
 } from "./calendar-types";
@@ -145,12 +144,11 @@ export function itemTimingCopy(item: TimelineItem, day: string): string {
   if (!("evidence" in item)) {
     return `${previewTiming(item)} · ${item.source}`;
   }
-  return (
-    timelineTiming(item, day) ||
-    (item.evidence.excerpt?.includes("版本更新后")
-      ? `${shortDate(item.starts_on)} · 版本更新后开启`
-      : `${shortDate(item.starts_on)}开启`)
-  );
+  const base = timelineTiming(item, day);
+  if (!item.starts_at && !item.ends_on && !item.end_hint && item.kind === "banner" && item.evidence.excerpt?.includes("版本更新后")) {
+    return `${base} · 版本更新后开启`;
+  }
+  return base;
 }
 
 export function itemHref(item: TimelineItem): string {
