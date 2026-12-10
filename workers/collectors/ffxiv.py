@@ -21,7 +21,7 @@ FFXIV_SOURCE = {
 }
 
 LIVE_TITLE = re.compile(r"直播|转播|制作人来信|前瞻|LIVE", re.I)
-VERSION_TITLE = re.compile(r"全区全服更新维护|(?:\d+\.\d+\s*版本).*(?:更新|上线|开放|实装)")
+VERSION_TITLE = re.compile(r"全区全服更新维护|(?:\d+\.\d+\s*版本).*(?:更新|上线|开放|实装|专题站|情报公开)")
 ACTIVITY_TITLE = re.compile(r"活动|限时(?:开启|开放|挑战)|联动复刻|莫古莫古.*大收集")
 
 

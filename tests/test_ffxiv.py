@@ -108,3 +108,18 @@ def test_ffxiv_does_not_use_registration_or_publication_as_schedule():
                                 "发布日期：2026/11/03 18:29:39\n7.58版本将于11月10日正式上线，敬请期待！")
     assert release["start"]["day"] == "2026-11-10"
     assert release["start"]["clock"] is None
+
+
+def test_ffxiv_special_site_version_release_and_undated_teaser():
+    title = "8.0版本「银海之天舟」专题站新情报公开"
+    assert ffxiv.announcement_kind(title) == "version"
+
+    dated, = ffxiv_candidates(
+        title,
+        "发布日期：2026/10/31 17:48:14\n8.0版本「银海之天舟」将于2027年2月23日上线，抢先体验计划于2027年2月19日开始。",
+    )
+    assert dated["kind"] == "version"
+    assert dated["title"] == "8.0版本「银海之天舟」"
+    assert dated["start"]["day"] == "2027-02-23"
+
+    assert ffxiv_candidates(title, "发布日期：2026/07/26 00:01:54\n公开了新截图与原画。") == []

@@ -15,9 +15,10 @@ TIME_RANGE = re.compile(
     rf"(?P<end>{DAY}(?:\s*{CLOCK})?|{CLOCK})(?![\d:：])"
 )
 RELEASE = re.compile(
-    rf"(?P<version>\d+\.\d+\s*版本)[^\n。]{{0,35}}?(?:将于|定于|于)?\s*"
+    rf"(?P<version>\d+\.\d+\s*版本)\s*(?P<name>[「《『【][^」》』】\n]{{1,30}}[」》』】])?[^\n。]{{0,35}}?(?:将于|定于|于)?\s*"
     rf"(?P<date>{DAY}(?:\s*{CLOCK})?)\s*[，,]?\s*(?:正式)?(?:上线|开放|实装|更新)"
 )
+SOFT_VERSION_INFO = re.compile(r"专题站|情报公开")
 GAME_PATCH = re.compile(r"^(?:[-・•]\s*)?(?:更新客户端版本至|游戏版本更新至|版本更新至)[^\n]+")
 MAINTENANCE_TIME = re.compile(r"^(?:预计)?(?:更新)?维护时间\s*[:：]")
 ACTIVITY_TIME = re.compile(r"^(?:[【〖] *)?(?:(?:本次|季节|联动)?活动(?:时间|期间)|开放时间|举办时间)")
@@ -105,8 +106,13 @@ def ffxiv_candidates(title: str, body: str):
             return ground_proposals(Proposals(events=[entry]), body, title)
         if kind == "version":
             if match := RELEASE.search(body):
-                entry.title = f"{match['version']}更新"
-                entry.title_quote = match["version"]
+                ver_clean = re.sub(r"\s+", "", match["version"])
+                if match["name"]:
+                    entry.title = f"{ver_clean}「{match['name'][1:-1]}」"
+                    entry.title_quote = match[0]
+                else:
+                    entry.title = f"{match['version']}更新"
+                    entry.title_quote = match["version"]
                 entry.start = _point(match["date"], match[0], ref)
             else:
                 patch_lines = [line for line in lines if GAME_PATCH.match(line) and version_number(line)]
@@ -116,6 +122,8 @@ def ffxiv_candidates(title: str, body: str):
                     entry.title_quote = patch_lines[0]
                     if times := _ranges(_timed_lines(lines, MAINTENANCE_TIME), ref):
                         entry.start = times[1]
+            if entry.start is None and SOFT_VERSION_INFO.search(title):
+                return []
         elif kind == "activity":
             if times := _ranges(_timed_lines(lines, ACTIVITY_TIME), ref):
                 entry.start, entry.end = times
