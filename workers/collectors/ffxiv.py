@@ -6,6 +6,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from apps.api.calendar_visibility import is_ffxiv_creator_activity
+from workers.collectors.http_client import fetch_json, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 
 NEWS_PAGE = "https://ff.web.sdo.com/web8/index.html"
@@ -73,16 +74,20 @@ def parse_article(article: dict) -> CollectedAnnouncement:
 
 
 async def _news_data(client, endpoint, **params):
-    response = await client.get(NEWS_API + endpoint, params={"gameCode": "ff", **params})
-    response.raise_for_status()
-    payload = response.json()
+    payload = await fetch_json(
+        client,
+        "GET",
+        NEWS_API + endpoint,
+        label=f"最终幻想14官网接口（{endpoint}）",
+        params={"gameCode": "ff", **params},
+    )
     if str(payload.get("Code")) != "0":
         raise ValueError(f"最终幻想14官网 API 返回错误：{endpoint}")
     return payload["Data"]
 
 
 async def read_ffxiv_news() -> list[CollectedAnnouncement]:
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with official_http_client(timeout=15.0) as client:
         entries = {}
         for page in range(2):
             rows = await _news_data(client, "newsList", CategoryCode=NEWS_CATEGORIES, pageIndex=page, pageSize=50)

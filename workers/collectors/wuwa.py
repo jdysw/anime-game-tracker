@@ -3,6 +3,7 @@ import html
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_json, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 
 WUWA_JSON_BASE = "https://media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/zh"
@@ -116,9 +117,9 @@ def parse_kurobbs_wuwa_banners(payload: dict, entry_names: dict[str, str]) -> li
 
 async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[CollectedAnnouncement]:
     try:
-        resp = await client.post(KUROBBS_WIKI_HOME_API, headers=KUROBBS_WIKI_HEADERS)
-        resp.raise_for_status()
-        payload = resp.json()
+        payload = await fetch_json(
+            client, "POST", KUROBBS_WIKI_HOME_API, label="库街区鸣潮 Wiki 首页", headers=KUROBBS_WIKI_HEADERS,
+        )
         side_modules = payload.get("data", {}).get("contentJson", {}).get("sideModules") or []
         entry_ids: list[str] = []
         for mod in side_modules:
@@ -134,9 +135,11 @@ async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[Collecte
         entry_names: dict[str, str] = {}
         for eid in entry_ids:
             try:
-                er = await client.post(KUROBBS_WIKI_ENTRY_API, headers=KUROBBS_WIKI_HEADERS, data={"id": eid})
-                er.raise_for_status()
-                name = (er.json().get("data") or {}).get("name") or ""
+                entry_payload = await fetch_json(
+                    client, "POST", KUROBBS_WIKI_ENTRY_API, label="库街区鸣潮词条",
+                    headers=KUROBBS_WIKI_HEADERS, data={"id": eid},
+                )
+                name = (entry_payload.get("data") or {}).get("name") or ""
                 if name:
                     entry_names[eid] = name.strip()
             except Exception:
@@ -147,11 +150,8 @@ async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[Collecte
 
 
 async def read_wuwa_news() -> list[CollectedAnnouncement]:
-    transport = httpx.AsyncHTTPTransport(retries=3)
-    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
-        menu_resp = await client.get(f"{WUWA_JSON_BASE}/MainMenu.json")
-        menu_resp.raise_for_status()
-        menu = menu_resp.json()
+    async with official_http_client() as client:
+        menu = await fetch_json(client, "GET", f"{WUWA_JSON_BASE}/MainMenu.json", label="鸣潮官网新闻列表", allow_list=True)
         raw_articles = menu.get("article", []) if isinstance(menu, dict) else menu
         seen: set[int] = set()
         ids: list[int] = []
@@ -164,9 +164,10 @@ async def read_wuwa_news() -> list[CollectedAnnouncement]:
                 break
         items: list[CollectedAnnouncement] = []
         for aid in ids:
-            art_resp = await client.get(f"{WUWA_JSON_BASE}/article/{aid}.json")
-            art_resp.raise_for_status()
-            parsed = parse_wuwa_article(art_resp.json())
+            art_payload = await fetch_json(
+                client, "GET", f"{WUWA_JSON_BASE}/article/{aid}.json", label="鸣潮官网公告正文",
+            )
+            parsed = parse_wuwa_article(art_payload)
             if parsed is not None:
                 items.append(parsed)
         items.extend(await _read_kurobbs_wuwa_banners(client))

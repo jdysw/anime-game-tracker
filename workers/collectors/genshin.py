@@ -4,6 +4,7 @@ import re
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_json, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 
 ANN_API_BASE = "https://hk4e-ann-api.mihoyo.com/common/hk4e_cn/announcement/api"
@@ -82,9 +83,11 @@ def parse_genshin_announcements(list_payload: dict, content_payload: dict) -> li
 
 
 async def read_genshin_news() -> list[CollectedAnnouncement]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        list_resp = await client.get(f"{ANN_API_BASE}/getAnnList", params=ANN_PARAMS)
-        list_resp.raise_for_status()
-        content_resp = await client.get(f"{ANN_API_BASE}/getAnnContent", params=ANN_PARAMS)
-        content_resp.raise_for_status()
-    return parse_genshin_announcements(list_resp.json(), content_resp.json())
+    async with official_http_client() as client:
+        list_payload = await fetch_json(
+            client, "GET", f"{ANN_API_BASE}/getAnnList", label="原神公告列表", params=ANN_PARAMS,
+        )
+        content_payload = await fetch_json(
+            client, "GET", f"{ANN_API_BASE}/getAnnContent", label="原神公告正文", params=ANN_PARAMS,
+        )
+    return parse_genshin_announcements(list_payload, content_payload)

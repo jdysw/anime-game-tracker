@@ -11,6 +11,9 @@ NOISE_LINE_RE = re.compile(r"^(?:NTE|[A-Za-z0-9?？+._\-\s]{1,20})$")
 
 NTE_CARD_MARKER_RE = re.compile(r"^[+、\s]*限定棋盘[+、\s]*$")
 NTE_SECTION_STOP_RE = re.compile(r"^(?:弧盘研募|全新角色|全新版本活动|版本福利|新区域|新角色预告)")
+DEFAULT_SECTION_STOP = (
+    r"全新角色|全新版本活动|版本活动|版本福利|新区域|新角色预告|联动情报|系统优化|其他情报|兑换码"
+)
 
 SINGLE_WINDOW_RE = re.compile(
     r"(?:(20\d{2})\s*[年./-])?\s*(\d{1,2})\s*[月./]\s*(\d{1,2})\s*日?"
@@ -42,16 +45,82 @@ class OcrRecapProfile:
     max_window_scan: int = 5
 
 
+def _profile(
+    header: str,
+    title_template: str,
+    *,
+    stop_extra: str = "",
+    marker_re: re.Pattern[str] | None = None,
+    stop_re: re.Pattern[str] | None = None,
+    kind: str = "activity",
+) -> OcrRecapProfile:
+    stop_pattern = f"{stop_extra}|{DEFAULT_SECTION_STOP}" if stop_extra else DEFAULT_SECTION_STOP
+    return OcrRecapProfile(
+        section_header=header,
+        card_marker_re=marker_re or re.compile(rf"^[+、\s·•【「]*(?:{re.escape(header)})[+、\s·•】」]*$"),
+        section_stop_re=stop_re or re.compile(rf"^(?:{stop_pattern})"),
+        title_template=title_template,
+        kind=kind,
+    )
+
+
 OCR_RECAP_PROFILES: dict[str, tuple[OcrRecapProfile, ...]] = {
     "nte": (
-        OcrRecapProfile(
-            section_header="限定棋盘",
-            card_marker_re=NTE_CARD_MARKER_RE,
-            section_stop_re=NTE_SECTION_STOP_RE,
-            title_template="「{pool}」限定棋盘 · {target}",
+        _profile(
+            "限定棋盘",
+            "「{pool}」限定棋盘 · {target}",
+            marker_re=NTE_CARD_MARKER_RE,
+            stop_re=NTE_SECTION_STOP_RE,
         ),
+        _profile("弧盘研募", "「{pool}」弧盘研募 · {target}", stop_extra="限定棋盘"),
+    ),
+    "genshin": (
+        _profile("角色活动祈愿", "「{pool}」祈愿 · {target}", stop_extra="神铸赋形|集录祈愿"),
+        _profile("神铸赋形", "「{pool}」祈愿 · {target}", stop_extra="角色活动祈愿|集录祈愿"),
+        _profile("集录祈愿", "「{pool}」集录祈愿 · {target}", stop_extra="角色活动祈愿|神铸赋形"),
+    ),
+    "starrail": (
+        _profile("角色活动跃迁", "「{pool}」角色活动跃迁 · {target}", stop_extra="光锥活动跃迁"),
+        _profile("光锥活动跃迁", "「{pool}」光锥活动跃迁 · {target}", stop_extra="角色活动跃迁"),
+    ),
+    "zzz": (
+        _profile("独家频段", "「{pool}」独家频段 · {target}", stop_extra="音擎频段"),
+        _profile("音擎频段", "「{pool}」音擎频段 · {target}", stop_extra="独家频段"),
+    ),
+    "wuwa": (
+        _profile("角色活动唤取", "「{pool}」角色活动唤取 · {target}", stop_extra="武器活动唤取"),
+        _profile("武器活动唤取", "「{pool}」武器活动唤取 · {target}", stop_extra="角色活动唤取"),
+    ),
+    "re1999": (
+        _profile("活动征集", "「{pool}」活动征集 · {target}", stop_extra="限时征集|轮换征集"),
+        _profile("限时征集", "「{pool}」限时征集 · {target}", stop_extra="活动征集|轮换征集"),
+    ),
+    "arknights": (
+        _profile("限时寻访", "「{pool}」限时寻访 · {target}", stop_extra="限定寻访"),
+        _profile("限定寻访", "「{pool}」限定寻访 · {target}", stop_extra="限时寻访"),
+    ),
+    "endfield": (
+        _profile("特许寻访", "「{pool}」特许寻访 · {target}", stop_extra="武库申领|重构寻访|重构申领"),
+        _profile("武库申领", "「{pool}」武库申领 · {target}", stop_extra="特许寻访|重构寻访|重构申领"),
+        _profile("重构寻访", "「{pool}」重构寻访 · {target}", stop_extra="特许寻访|武库申领|重构申领"),
+        _profile("重构申领", "「{pool}」重构申领 · {target}", stop_extra="特许寻访|武库申领|重构寻访"),
+    ),
+    "promilia": (
+        _profile("弦定观测", "「{pool}」弦定观测 · {target}", stop_extra="羁点观测"),
+        _profile("羁点观测", "「{pool}」羁点观测 · {target}", stop_extra="弦定观测"),
+    ),
+    "silverpalace": (
+        _profile("限时剧目", "「{pool}」限时剧目 · {target}", stop_extra="限时独白"),
+        _profile("限时独白", "「{pool}」限时独白 · {target}", stop_extra="限时剧目"),
     ),
 }
+
+
+def _strip_outer_brackets(text: str) -> str:
+    value = text.strip()
+    while len(value) >= 2 and (value[0], value[-1]) in (("「", "」"), ("『", "』"), ("【", "】")):
+        value = value[1:-1].strip()
+    return value
 
 
 def _build_window(groups, ref: date | None, quote: str) -> dict | None:
@@ -96,13 +165,28 @@ def _extract_window(lines: list[str], idx: int, ref: date | None) -> dict | None
 
 
 def _is_name_line(line: str, card_marker_re: re.Pattern[str]) -> bool:
-    if not (2 <= len(line) <= 18):
+    if not (2 <= len(line) <= 32):
         return False
     if RULE_LINE_RE.search(line) or NOISE_LINE_RE.match(line) or card_marker_re.match(line):
         return False
     if SINGLE_WINDOW_RE.search(line) or SPLIT_START_RE.search(line) or SPLIT_END_RE.match(line):
         return False
     return True
+
+
+def _slice_section(
+    indexed_lines: list[tuple[int, str]],
+    profile: OcrRecapProfile,
+    start_pos: int,
+) -> list[tuple[int, str]]:
+    section: list[tuple[int, str]] = []
+    for raw_idx, line in indexed_lines[start_pos:]:
+        if profile.section_stop_re.match(line):
+            break
+        if RULE_LINE_RE.search(line):
+            continue
+        section.append((raw_idx, line))
+    return section
 
 
 def extract_profile_banners(
@@ -118,20 +202,23 @@ def extract_profile_banners(
 
     section_start = next((pos for pos, (_, line) in enumerate(indexed_lines) if line == profile.section_header), None)
     if section_start is None:
-        return []
-
-    section: list[tuple[int, str]] = []
-    for raw_idx, line in indexed_lines[section_start + 1 :]:
-        if profile.section_stop_re.match(line):
-            break
-        if RULE_LINE_RE.search(line):
-            continue
-        section.append((raw_idx, line))
+        section_start = next(
+            (pos for pos, (_, line) in enumerate(indexed_lines) if profile.card_marker_re.match(line)),
+            None,
+        )
+        if section_start is None:
+            return []
+        section = _slice_section(indexed_lines, profile, max(0, section_start - 1))
+    else:
+        section = _slice_section(indexed_lines, profile, section_start + 1)
+        if not any(profile.card_marker_re.match(line) for _, line in section):
+            section = _slice_section(indexed_lines, profile, section_start)
 
     markers = [pos for pos, (_, line) in enumerate(section) if profile.card_marker_re.match(line)]
     if not markers:
         return []
 
+    sec_lines = [line for _, line in section]
     cards: list[dict] = []
     for card_pos, marker_pos in enumerate(markers):
         prev_marker = markers[card_pos - 1] if card_pos > 0 else -1
@@ -141,23 +228,45 @@ def extract_profile_banners(
             (p for p in range(marker_pos - 1, prev_marker, -1) if _is_name_line(section[p][1], profile.card_marker_re)),
             None,
         )
-        char_pos = next(
-            (p for p in range(marker_pos + 1, next_marker) if _is_name_line(section[p][1], profile.card_marker_re)),
-            None,
-        )
-        if pool_pos is None or char_pos is None:
-            continue
+        if pool_pos is not None:
+            char_pos = next(
+                (p for p in range(marker_pos + 1, next_marker) if _is_name_line(section[p][1], profile.card_marker_re)),
+                None,
+            )
+            if char_pos is None:
+                continue
+            pool_name = _strip_outer_brackets(section[pool_pos][1])
+            char_name = _strip_outer_brackets(section[char_pos][1])
+            raw_start, raw_end = section[pool_pos][0], section[char_pos][0]
+            scan_start = char_pos + 1
+        else:
+            after_names: list[int] = []
+            for p in range(marker_pos + 1, next_marker):
+                if SINGLE_WINDOW_RE.search(sec_lines[p]) or SPLIT_START_RE.search(sec_lines[p]):
+                    break
+                if _is_name_line(section[p][1], profile.card_marker_re):
+                    after_names.append(p)
+                    if len(after_names) == 2:
+                        break
+            if len(after_names) >= 2:
+                pool_name = _strip_outer_brackets(section[after_names[0]][1])
+                char_name = _strip_outer_brackets(section[after_names[1]][1])
+                raw_start, raw_end = section[after_names[0]][0], section[after_names[1]][0]
+                scan_start = after_names[1] + 1
+            elif len(after_names) == 1:
+                pool_name = _strip_outer_brackets(profile.section_header)
+                char_name = _strip_outer_brackets(section[after_names[0]][1])
+                raw_start, raw_end = section[marker_pos][0], section[after_names[0]][0]
+                scan_start = after_names[0] + 1
+            else:
+                continue
 
-        pool_name = section[pool_pos][1]
-        char_name = section[char_pos][1]
-        raw_start, raw_end = section[pool_pos][0], section[char_pos][0]
         verbatim_quote = "\n".join(raw_lines[raw_start : raw_end + 1])
-        title_quote = verbatim_quote if len(verbatim_quote) <= 400 and verbatim_quote in ocr_text else char_name
+        title_quote = verbatim_quote if len(verbatim_quote) <= 400 and verbatim_quote in ocr_text else raw_lines[raw_end].strip()
 
-        sec_lines = [line for _, line in section]
         window = None
-        scan_limit = min(next_marker, char_pos + profile.max_window_scan)
-        for scan_pos in range(char_pos + 1, scan_limit):
+        scan_limit = min(next_marker, scan_start + profile.max_window_scan)
+        for scan_pos in range(scan_start, scan_limit):
             if window := _extract_window(sec_lines, scan_pos, observed_day):
                 break
 
@@ -172,6 +281,9 @@ def extract_profile_banners(
         for idx in range(len(cards) - 2, -1, -1):
             if cards[idx]["window"] is None and cards[idx + 1]["window"] is not None:
                 cards[idx]["window"] = cards[idx + 1]["window"]
+
+    if not any(card["window"] for card in cards):
+        return []
 
     raw_events = [
         {
@@ -209,7 +321,11 @@ def ocr_recap_candidates(
     if not ocr_text or not RECAP_HINT_RE.search(title):
         return []
     results: list[dict] = []
+    seen_titles: set[str] = set()
     for profile in OCR_RECAP_PROFILES.get(game_key, ()):
         if profile.section_header in ocr_text:
-            results.extend(extract_profile_banners(profile, title, ocr_text, observed_day))
+            for item in extract_profile_banners(profile, title, ocr_text, observed_day):
+                if item["title"] not in seen_titles:
+                    seen_titles.add(item["title"])
+                    results.append(item)
     return results

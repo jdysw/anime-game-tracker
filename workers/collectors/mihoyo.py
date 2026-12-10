@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_json, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable, article_text
 
@@ -48,9 +49,13 @@ def article_snapshot(data, info_id, source_url, channels):
 
 
 async def newsroom_data(client, endpoint, path, **parameters):
-    response = await client.get(endpoint + path, params={**parameters, "sLangKey": "zh-cn"})
-    response.raise_for_status()
-    result = response.json()
+    result = await fetch_json(
+        client,
+        "GET",
+        endpoint + path,
+        label="国服官网公告接口",
+        params={**parameters, "sLangKey": "zh-cn"},
+    )
     if result.get("retcode") != 0 or not isinstance(result.get("data"), dict):
         raise ValueError("国服官网公告接口未返回有效数据")
     return result["data"]
@@ -60,7 +65,7 @@ async def read_mihoyo_news(game):
     source = MIHOYO_SOURCES[game]
     endpoint, channels = NEWSROOMS[game]
     try:
-        async with httpx.AsyncClient(timeout=15, headers={"Referer": source["source_url"]}) as client:
+        async with official_http_client(timeout=15.0, headers={"Referer": source["source_url"]}) as client:
             ids = {}
             for channel in channels:
                 listing = await newsroom_data(client, endpoint, "/getContentList",

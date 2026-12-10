@@ -6,6 +6,7 @@ from hashlib import sha256
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_text, official_http_client, request_with_retry
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable
 
@@ -71,23 +72,26 @@ async def read_official_weibo(author_url: str, certification: str, *, limit=16,
         article_url.startswith(SINA) and ARTICLE_PATH.fullmatch(article_url.removeprefix(SINA))
     ):
         raise ValueError("只接受新浪官方微博的文章链接")
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with official_http_client(timeout=15.0, follow_redirects=False) as client:
         if article_url is None:
-            listing = await client.get(author_url)
-            listing.raise_for_status()
-            urls = parse_weibo_links(listing.text, certification, limit=limit)
+            listing_text = await fetch_text(client, "GET", author_url, label="新浪官方账号列表")
+            urls = parse_weibo_links(listing_text, certification, limit=limit)
         else:
             urls = [article_url]
         items = {}
         redirect_error = None
         for url in urls:
-            article = await client.get(url)
+            article = await request_with_retry(
+                client, "GET", url, label="新浪官方公告", raise_for_status=False,
+            )
             if article.is_redirect:
                 target = article.next_request.url if article.next_request else None
                 if target and target.scheme == "https" and target.netloc == b"www.sina.cn" and (
                     ARTICLE_PATH.fullmatch(target.path) and target != article.url
                 ):
-                    redirected = await client.get(target)
+                    redirected = await request_with_retry(
+                        client, "GET", str(target), label="新浪官方公告重定向", raise_for_status=False,
+                    )
                     if redirected.is_success:
                         article = redirected
             try:

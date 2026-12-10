@@ -7,7 +7,13 @@ from sqlalchemy.orm import Session
 from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
-from workers.ocr_recap_extract import OcrRecapProfile, extract_profile_banners
+from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_UIDS
+from workers.ocr_recap_extract import (
+    OCR_RECAP_PROFILES,
+    OcrRecapProfile,
+    extract_profile_banners,
+    ocr_recap_candidates,
+)
 
 NTE_RECAP_IMAGE_BANNERS = """\
 异环
@@ -148,4 +154,37 @@ def test_generic_ocr_recap_profile_extracts_multiple_cards():
     assert candidates[0]["end"]["day"] == "2027-01-08"
     assert candidates[1]["start"]["day"] == "2027-01-08"
     assert candidates[1]["end"]["day"] == "2027-01-29"
+
+
+def test_all_bilibili_games_registered_and_multi_section_extraction():
+    assert set(OCR_RECAP_PROFILES) == set(BILIBILI_DYNAMIC_UIDS)
+
+    genshin_ocr = "\n".join([
+        "7.3版本前瞻特别节目回顾",
+        "角色活动祈愿",
+        "「华黍由仪」",
+        "兹白",
+        "12月16日版本更新后-1月6日14:59",
+        "神铸赋形",
+        "单手剑·朏魄含光 / 弓·霜结的誓金枝",
+        "12月16日版本更新后-1月6日14:59",
+        "版本福利",
+    ])
+    candidates = ocr_recap_candidates(
+        "genshin", "7.3版本前瞻特别节目回顾", genshin_ocr, observed_day=date(2026, 12, 10),
+    )
+    assert [c["title"] for c in candidates] == [
+        "「华黍由仪」祈愿 · 兹白",
+        "「神铸赋形」祈愿 · 单手剑·朏魄含光 / 弓·霜结的誓金枝",
+    ]
+    assert all(c["start"]["day"] == "2026-12-16" and c["end"]["day"] == "2027-01-06" for c in candidates)
+
+    undated = "\n".join([
+        "角色活动跃迁",
+        "「星神归来」",
+        "星神",
+        "版本福利",
+    ])
+    assert ocr_recap_candidates("starrail", "4.8版本前瞻回顾", undated, observed_day=date(2026, 12, 10)) == []
+
 

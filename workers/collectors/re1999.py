@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_json, official_http_client, request_with_retry
 from workers.collectors.items import CollectedAnnouncement
 
 RE1999_API = "https://re.bluepoch.com/activity/official/websites/information/query"
@@ -104,17 +105,24 @@ def parse_xiaomi_re1999_html(raw_html: str) -> list[CollectedAnnouncement]:
 
 
 async def read_re1999_news() -> list[CollectedAnnouncement]:
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        resp = await client.post(
+    async with official_http_client(follow_redirects=True) as client:
+        payload = await fetch_json(
+            client,
+            "POST",
             RE1999_API,
+            label="重返未来：1999官网公告接口",
             json={"current": 1, "pageSize": MAX_ITEMS, "gameId": 50001},
         )
-        resp.raise_for_status()
-        items = parse_re1999_payload(resp.json())
+        items = parse_re1999_payload(payload)
         try:
-            xm_resp = await client.get(
+            xm_resp = await request_with_retry(
+                client,
+                "GET",
                 XIAOMI_RE1999_URL,
-                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://game.xiaomi.com/"},
+                label="小米游戏重返未来：1999公告页",
+                retries=1,
+                raise_for_status=False,
+                headers={"Referer": "https://game.xiaomi.com/"},
             )
             if xm_resp.status_code == 200:
                 items.extend(parse_xiaomi_re1999_html(xm_resp.text))

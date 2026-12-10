@@ -5,6 +5,7 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_text, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 
 NTE_BASE = "https://yh.wanmei.com"
@@ -75,17 +76,14 @@ def parse_nte_article(html_text: str, *, external_id: str, title: str, url: str,
 
 
 async def read_nte_news() -> list[CollectedAnnouncement]:
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
-        idx_resp = await client.get(NTE_NEWS_JS)
-        idx_resp.raise_for_status()
-        entries = parse_nte_index(idx_resp.text)
+    async with official_http_client(follow_redirects=True) as client:
+        idx_text = await fetch_text(client, "GET", NTE_NEWS_JS, label="异环官网新闻索引")
+        entries = parse_nte_index(idx_text)
         items: list[CollectedAnnouncement] = []
         for entry in entries:
-            art_resp = await client.get(entry["url"])
-            art_resp.raise_for_status()
+            art_text = await fetch_text(client, "GET", entry["url"], label="异环官网公告正文")
             parsed = parse_nte_article(
-                art_resp.text,
+                art_text,
                 external_id=entry["external_id"],
                 title=entry["title"],
                 url=entry["url"],

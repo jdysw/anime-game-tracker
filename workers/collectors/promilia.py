@@ -6,6 +6,7 @@ import uuid
 import httpx
 from bs4 import BeautifulSoup
 
+from workers.collectors.http_client import fetch_json, fetch_text, official_http_client
 from workers.collectors.items import CollectedAnnouncement
 
 MANJUU_ANNOUNCE_BASE = "https://api-grp.manjuu.com/announce/web/announcement"
@@ -59,17 +60,17 @@ def parse_promilia_detail(ann_id: str, title: str, content_url: str, raw_html: s
 
 
 async def read_promilia_news() -> list[CollectedAnnouncement]:
-    transport = httpx.AsyncHTTPTransport(retries=2)
     items: list[CollectedAnnouncement] = []
-    async with httpx.AsyncClient(timeout=20.0, transport=transport, follow_redirects=True) as client:
+    async with official_http_client(follow_redirects=True) as client:
         params = {"page": "1", "pageSize": "10", "type": "notice"}
-        resp = await client.get(
+        payload = await fetch_json(
+            client,
+            "GET",
             f"{MANJUU_ANNOUNCE_BASE}/pagelist",
+            label="蛮啾公告列表接口",
             params=params,
             headers=manjuu_signed_headers(params),
         )
-        resp.raise_for_status()
-        payload = resp.json()
         if payload.get("code") != 0:
             raise ValueError(f"蛮啾公告接口返回错误: {payload.get('msg')}")
         rows = (payload.get("data") or {}).get("rows") or []
@@ -79,19 +80,20 @@ async def read_promilia_news() -> list[CollectedAnnouncement]:
             if not ann_id or not title or any(skip in title for skip in SKIP_TITLES):
                 continue
             d_params = {"id": ann_id}
-            d_resp = await client.get(
+            d_payload = await fetch_json(
+                client,
+                "GET",
                 f"{MANJUU_ANNOUNCE_BASE}/getdetail",
+                label="蛮啾公告详情接口",
                 params=d_params,
                 headers=manjuu_signed_headers(d_params),
             )
-            d_resp.raise_for_status()
-            detail = (d_resp.json().get("data") or {})
+            detail = d_payload.get("data") or {}
             content_url = (detail.get("contentUrl") or "").strip()
             if not content_url.startswith("https://"):
                 continue
-            c_resp = await client.get(content_url, headers={"User-Agent": "Mozilla/5.0"})
-            c_resp.raise_for_status()
-            parsed = parse_promilia_detail(ann_id, title, content_url, c_resp.text)
+            c_text = await fetch_text(client, "GET", content_url, label="蛮啾公告正文")
+            parsed = parse_promilia_detail(ann_id, title, content_url, c_text)
             if parsed is not None:
                 items.append(parsed)
     return items
