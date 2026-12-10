@@ -224,7 +224,12 @@ VERSION = re.compile(r"(?<![\d.])(\d+\.\d+)\s*版本")
 PUBLICATION_DAY = re.compile(r"^(?:发布日期：)?(\d{4}-\d{2}-\d{2})(?:[ T]|$)")
 VERSION_RELEASE = re.compile(
     r"(?:将于|即将于|于)\s*(?:(20\d{2})年)?\s*(\d{1,2})月\s*(\d{1,2})日"
-    r"(?:\s*\d{1,2}[:：]\d{2})?\s*(?:正式)?(?:开启|上线|更新|实装)"
+    r"(?:\s*\d{1,2}[:：]\d{2})?\s*(?:(?:版本)?(?:更新|维护)(?:完成)?后\s*)?(?:正式)?(?:开启|上线|更新|实装)"
+)
+RECAP_TITLE = re.compile(r"前瞻(?:特别)?(?:节目)?回顾|情报回顾|版本前瞻|汇总|一览|长图")
+BANNER_SECTION_RE = re.compile(
+    r"限定棋盘|弧盘研募|活动祈愿|神铸赋形|活动跃迁|活动唤取|特许寻访|重构寻访|"
+    r"武库申领|重构申领|限时寻访|活动征集|限时征集|独家频段|音擎频段|弦定观测|羁点观测|限时剧目|限时独白"
 )
 
 
@@ -325,7 +330,17 @@ def _official_announcement(preview, row, edition=()):
         return _announced_release_day(preview, revision) is not None
     title = revision.title
     if activity_type(preview.game, title) != "banner":
-        return False
+        if not RECAP_TITLE.search(title):
+            return False
+        versions = set(VERSION.findall(title)) or set(VERSION.findall(revision.body))
+        if versions != {preview.version}:
+            return False
+        combined = "\n".join(part for part in (revision.body, getattr(revision, "ocr_text", None) or "") if part)
+        has_banner_section = (
+            bool(BANNER_SECTION_RE.search(combined))
+            or activity_type(preview.game, "", combined) == "banner"
+        )
+        return has_banner_section and _mentions(combined, preview.aliases)
     if not MIXED_TITLE.search(title) and bool(WEAPON_TITLE.search(title)) != (preview.pool == "weapon"):
         return False
     versions = set(VERSION.findall(title))
@@ -524,7 +539,7 @@ def _official_title_announcement(preview, row, edition):
         return affected == [preview.id]
     title = normalize_event_title(preview.game, preview.kind, revision.title)
     return bool(version_number(title) == preview.version and "版本「" in title
-                and not version_phase(title))
+                and not version_phase(title) and activity_type(preview.game, revision.title) != "banner")
 
 
 def schedule_previews(rows, announcements, active, catalog):
@@ -558,6 +573,8 @@ def schedule_previews(rows, announcements, active, catalog):
             titles = (published_title,) if published_title is not None else _announcement_titles(preview, evidence_revision)
             complete = bool(COMPLETE_BANNER_LINEUP.search(evidence_revision.title))
             for official_title in titles:
+                if preview.kind == "banner" and published_title is None and activity_type(preview.game, official_title) != "banner":
+                    continue
                 title = _preview_title(preview, title, official_title, complete_lineup=complete)
             if preview.kind == "banner":
                 title = _without_cancelled_banner_targets(title, evidence_revision.body)

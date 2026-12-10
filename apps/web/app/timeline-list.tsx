@@ -94,15 +94,23 @@ function pairMatchScore(role: TimelineItem, weapon: TimelineItem): number {
   return 1;
 }
 
-function orderPairedBanners(group: TimelineItem[]): { item: TimelineItem; pairRole?: "role" | "weapon" }[] {
+function bannerPoolBadge(item: TimelineItem): { label: string; className: string } {
+  if (isWeaponBanner(item)) {
+    return { label: "武器池", className: "bg-[#e8eef7] text-[#3f5878]" };
+  }
+  if (/集录祈愿/.test(item.title)) {
+    return { label: "集录池", className: "bg-[#f4ece0] text-[#7c582b]" };
+  }
+  return { label: "角色池", className: "bg-primary/10 text-primary" };
+}
+
+function orderPairedBanners(group: TimelineItem[]): TimelineItem[] {
   const roles = group.filter((item) => !isWeaponBanner(item));
   const weapons = group.filter((item) => isWeaponBanner(item));
-  if (roles.length === 0 || weapons.length === 0) {
-    return group.map((item) => ({ item }));
-  }
+  if (roles.length === 0 || weapons.length === 0) return group;
 
   const usedRoles = new Set<number>();
-  const paired: { item: TimelineItem; pairRole?: "role" | "weapon" }[] = [];
+  const paired: TimelineItem[] = [];
   const unmatchedWeapons: TimelineItem[] = [];
 
   for (const weapon of weapons) {
@@ -118,7 +126,7 @@ function orderPairedBanners(group: TimelineItem[]): { item: TimelineItem; pairRo
     }
     if (bestIdx >= 0) {
       usedRoles.add(bestIdx);
-      paired.push({ item: roles[bestIdx], pairRole: "role" }, { item: weapon, pairRole: "weapon" });
+      paired.push(roles[bestIdx], weapon);
     } else {
       unmatchedWeapons.push(weapon);
     }
@@ -126,7 +134,7 @@ function orderPairedBanners(group: TimelineItem[]): { item: TimelineItem; pairRo
 
   const unmatchedRoles = roles.filter((_, idx) => !usedRoles.has(idx));
   const leftovers = group.filter((item) => unmatchedRoles.includes(item) || unmatchedWeapons.includes(item));
-  return [...paired, ...leftovers.map((item) => ({ item }))];
+  return [...paired, ...leftovers];
 }
 
 function groupDailyBanners(items: TimelineItem[]) {
@@ -240,6 +248,14 @@ export default function TimelineList({
                             >
                               {labels[item.kind]}
                             </Badge>
+                            {item.kind === "banner" && (() => {
+                              const poolBadge = bannerPoolBadge(item);
+                              return (
+                                <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", poolBadge.className)}>
+                                  {poolBadge.label}
+                                </span>
+                              );
+                            })()}
                             {versionLabel && (
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
                                 {versionLabel}
@@ -290,13 +306,24 @@ export default function TimelineList({
                       <TimelineIcon game={item.game} iconUrl={item.icon_url} />
                       <span className="min-w-0 flex-1 space-y-1">
                         <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-semibold text-[var(--game-accent)]">{item.game}</span>
+                          <span className="font-semibold text-[var(--game-accent)]">
+                            {item.game}
+                            {item.kind !== "version" && item.version?.number ? ` ${item.version.number}` : ""}
+                          </span>
                           <Badge
                             variant="outline"
                             className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[item.kind])}
                           >
                             {scheduleLabel(item)}
                           </Badge>
+                          {item.kind === "banner" && (() => {
+                            const poolBadge = bannerPoolBadge(item);
+                            return (
+                              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", poolBadge.className)}>
+                                {poolBadge.label}
+                              </span>
+                            );
+                          })()}
                           {(versionLabel || (item.kind === "activity" && item.version)) && (
                             <span
                               title={item.version?.title}
@@ -332,38 +359,25 @@ export default function TimelineList({
               const renderCompactBannerCard = (
                 item: TimelineItem,
                 options: {
-                  pairRole?: "role" | "weapon";
-                  showPhase: boolean;
                   showPreviewStatus: boolean;
                 },
               ) => {
-                const { pairRole, showPhase, showPreviewStatus } = options;
+                const { showPreviewStatus } = options;
+                const poolBadge = bannerPoolBadge(item);
                 const phaseTag = itemPhaseLabel(item);
-                const roleLabel = pairRole === "role" ? "角色池" : pairRole === "weapon" ? "武器池" : null;
-                const visiblePhase = showPhase ? phaseTag : null;
                 const previewStatus = showPreviewStatus ? itemPreviewStatus(item) : null;
-                const hasBadges = Boolean(roleLabel || visiblePhase || previewStatus);
 
-                const badgeRow = hasBadges ? (
+                const badgeRow = (
                   <span className="flex flex-wrap items-center gap-1.5">
-                    {roleLabel && (
-                      <span
-                        className={cn(
-                          "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                          pairRole === "role"
-                            ? "bg-primary/10 text-primary"
-                            : "bg-[#e8eef7] text-[#3f5878]",
-                        )}
-                      >
-                        {roleLabel}
-                      </span>
-                    )}
-                    {visiblePhase && (
+                    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", poolBadge.className)}>
+                      {poolBadge.label}
+                    </span>
+                    {phaseTag && (
                       <span
                         title={"evidence" in item ? item.version?.title : undefined}
                         className="rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
                       >
-                        {visiblePhase}
+                        {phaseTag}
                       </span>
                     )}
                     {previewStatus && (
@@ -380,7 +394,7 @@ export default function TimelineList({
                       </Badge>
                     )}
                   </span>
-                ) : null;
+                );
 
                 if (!("evidence" in item)) {
                   const href = sourceUrl(item.url);
@@ -485,7 +499,6 @@ export default function TimelineList({
                         group.map(itemVersionNumber).filter((value): value is string => Boolean(value)),
                       );
                       const sharedVersion = versionSet.size === 1 ? [...versionSet][0] : null;
-                      const sharedPhase = uniformValue(group.map(itemPhaseLabel));
                       const sharedPreviewStatus = uniformValue(group.map(itemPreviewStatus));
 
                       return (
@@ -521,11 +534,6 @@ export default function TimelineList({
                               >
                                 {labels.banner}
                               </Badge>
-                              {sharedPhase && (
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                  {sharedPhase}
-                                </span>
-                              )}
                               {sharedPreviewStatus && (
                                 <Badge
                                   variant="outline"
@@ -548,10 +556,8 @@ export default function TimelineList({
                             aria-label={leader.game + "卡池"}
                             className="grid grid-cols-1 gap-2 px-2.5 pb-2.5 md:grid-cols-2"
                           >
-                            {orderPairedBanners(group).map(({ item, pairRole }) =>
+                            {orderPairedBanners(group).map((item) =>
                               renderCompactBannerCard(item, {
-                                pairRole,
-                                showPhase: !sharedPhase,
                                 showPreviewStatus: !sharedPreviewStatus,
                               }),
                             )}

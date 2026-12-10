@@ -615,3 +615,49 @@ def test_announced_version_date_promotes_official_phase1_previews(tmp_path, monk
         assert items["wuwa-anna"]["announced_on"] is None
         assert items["wuwa-anna"]["estimated_on"] == "2026-12-22"
     engine.dispose()
+
+
+def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'recap_ocr.db'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="nte-cn-bili", game="异环", name="B站官方动态 · 异环", url="https://space.bilibili.com/1", region="CN"))
+        db.add(Source(key="genshin-cn-bili", game="原神", name="B站官方动态 · 原神", url="https://space.bilibili.com/2", region="CN"))
+        db.add(Announcement(id=1, source_key="nte-cn-bili", external_id="recap-16", observed_at="2026-12-10"))
+        db.add(Announcement(id=2, source_key="genshin-cn-bili", external_id="wish-73", observed_at="2026-12-10"))
+        db.flush()
+        db.add(AnnouncementRevision(
+            id=1, announcement_id=1, digest="recap-16",
+            title="《异环》1.6版本前瞻特别节目回顾",
+            body="《异环》1.6版本「绯愿的终幕曲」将于12月17日版本更新后开启！",
+            ocr_text="限定棋盘\n妮夏\n限定棋盘\n绘莉",
+            url="https://t.bilibili.com/1279812467280576535",
+            observed_at="2026-12-10",
+            content_kind="official_media",
+        ))
+        db.add(AnnouncementRevision(
+            id=2, announcement_id=2, digest="wish-73",
+            title="《原神》7.3版本「神铸赋形」武器祈愿",
+            body="「神铸赋形」武器祈愿即将开启",
+            url="https://t.bilibili.com/999",
+            observed_at="2026-12-10",
+            content_kind="official_article",
+        ))
+
+    with TestClient(main.app) as client:
+        items = {item["id"]: item for item in client.get("/schedule-previews", params={"as_of": "2026-12-10"}).json()}
+        assert (items["version-nte-16"]["status"], items["version-nte-16"]["announced_on"], items["version-nte-16"]["estimate"]) == (
+            "official_preview", "2026-12-17", None,
+        )
+        assert items["version-nte-16"]["source"] == "B站官方动态 · 异环"
+
+        assert (items["nte-nitsa"]["status"], items["nte-nitsa"]["announced_on"], items["nte-nitsa"]["estimate"], items["nte-nitsa"]["title"]) == (
+            "official_preview", "2026-12-17", None, "妮夏",
+        )
+        assert (items["nte-hotori"]["status"], items["nte-hotori"]["announced_on"], items["nte-hotori"]["estimated_on"], items["nte-hotori"]["title"]) == (
+            "official_preview", None, "2026-12-17", "绘莉",
+        )
+        assert items["version-genshin-73"]["title"] == "7.3版本「她所眷爱的世界」"
+    engine.dispose()
