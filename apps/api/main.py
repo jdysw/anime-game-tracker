@@ -25,6 +25,7 @@ from apps.api.calendar_visibility import activity_type, visible_on_calendar
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window, make_candidate_key, read_forecast_snapshot_full
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
+from apps.api.game_registry import infer_pool_type
 from apps.api.ical import calendar_feed
 from apps.api.models import (
     Announcement,
@@ -153,6 +154,7 @@ def schedule(row, context):
         "version": version_info(parent) if parent else None,
         "version_phase": version_phase(event.title) if event.kind == "version" else None,
         "activity_type": act_type,
+        "pool_type": infer_pool_type(game_name, event.title) if p_kind == "banner" else None,
         **({"banner_phase": context.for_banner_phase(row, parent)} if p_kind == "banner" else {}),
         **event_fields(event, public_kind=p_kind),
     }

@@ -2,13 +2,12 @@ import re
 from datetime import date, timedelta
 
 from workers.collectors.mihoyo import MIHOYO_SOURCES
+from workers.date_parsing import SLASH_DAY_TIME as DAY_TIME, ZONE, anchor_version, interleave_role_and_weapon
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.version_evidence import phase_candidates, version_phase
+from workers.version_evidence import phase_candidates
 
-DAY_TIME = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
 DAY_ONLY = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})"
-ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 RANGE = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|—|至)\s*{DAY_TIME}{ZONE}[。.]?$")
 START = re.compile(rf"^{DAY_TIME}{ZONE}(?:\s*开始(?:[，,]预计[^。]+)?)?[。.]?$")
 RELATIVE_RANGE = re.compile(
@@ -59,12 +58,7 @@ def _zzz_banner_entries(title, body):
     wengine_quote = _quote_for(wengines_match)
     role_entries = [(f"{ver_prefix}独家频段 · {name}", agent_quote) for name in agents]
     cone_entries = [(f"{ver_prefix}音擎频段 · {name}", wengine_quote) for name in wengines]
-    if len(role_entries) == len(cone_entries) and role_entries:
-        entries = []
-        for role_entry, cone_entry in zip(role_entries, cone_entries):
-            entries.extend((role_entry, cone_entry))
-        return entries
-    return [*role_entries, *cone_entries]
+    return interleave_role_and_weapon(role_entries, cone_entries)
 
 
 def time_quotes(body, headings, *, inline=True):
@@ -82,13 +76,7 @@ def time_quotes(body, headings, *, inline=True):
 
 
 def _anchor_version(version_num, versions):
-    versions = [version for version in versions if not version_phase(version.title)]
-    if not versions:
-        return None
-    if version_num:
-        matches = [event for event in versions if f"{version_num}版本" in event.title]
-        return matches[0] if len(matches) == 1 else None
-    return versions[0] if len(versions) == 1 else None
+    return anchor_version(version_num, versions)
 
 
 def _warp_candidates(title, body):
@@ -142,10 +130,7 @@ def _warp_candidates(title, body):
         suffix = "（返场）" if "返场" in line else ""
         role_titles = [f"{base_prefix}角色活动跃迁 · {name}{suffix}" for name in roles]
         cone_titles = [f"{base_prefix}光锥活动跃迁 · {name}{suffix}" for name in cones]
-        if len(role_titles) == len(cone_titles) and role_titles:
-            pool_titles = [t for pair in zip(role_titles, cone_titles) for t in pair]
-        else:
-            pool_titles = [*role_titles, *cone_titles]
+        pool_titles = interleave_role_and_weapon(role_titles, cone_titles)
         for item_title in pool_titles:
             if item_title in seen_titles:
                 continue

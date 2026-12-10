@@ -1,6 +1,7 @@
 import re
 
 from apps.api.calendar_visibility import activity_type
+from apps.api.game_registry import GAME_ALIAS_MAP
 from workers.version_evidence import version_number, version_phase
 
 NOTICE_TAG_PREFIX = re.compile(
@@ -8,13 +9,6 @@ NOTICE_TAG_PREFIX = re.compile(
 )
 TRAILING_PUNCT = re.compile(r"[！!。;；\s]+$")
 MULTI_SPACE = re.compile(r"\s+")
-GAME_ALIAS_MAP = {
-    "崩坏：星穹铁道": ("崩坏：星穹铁道", "崩坏:星穹铁道", "星穹铁道"),
-    "明日方舟：终末地": ("明日方舟：终末地", "明日方舟:终末地", "终末地"),
-    "重返未来：1999": ("重返未来：1999", "重返未来:1999", "重返未来1999"),
-    "蓝色星原：旅谣": ("蓝色星原：旅谣", "蓝色星原:旅谣", "蓝色星原"),
-    "最终幻想14": ("最终幻想14", "FF14"),
-}
 COLLAB_FOLLOW = re.compile(r"^\s*[xX×]\s*")
 
 QUOTED_SEGMENT = re.compile(r"[「【『\[]([^」】』\]]+)[」】』\]]")

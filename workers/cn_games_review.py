@@ -1,15 +1,19 @@
 import re
 from datetime import date, timedelta
 
+from workers.date_parsing import (
+    CLOCK_ONLY,
+    FULL_DT,
+    SHORT_DT,
+    ZONE,
+    anchor_version,
+    interleave_role_and_weapon,
+    pad_clock as _pad_clock,
+)
 from workers.official_review import review_official_source, shanghai_observed_day
-from workers.publishers.event_matching import ORIGINAL_WINDOW, R1999_TIME_CHANGE
 from workers.processors.proposals import Proposals, ground_proposals
+from workers.publishers.event_matching import ORIGINAL_WINDOW, R1999_TIME_CHANGE
 from workers.version_evidence import phase_candidates, version_number, version_phase
-
-FULL_DT = r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
-SHORT_DT = r"(\d{1,2})[月/](\d{1,2})日?\s*(\d{1,2})[:：]([0-5]\d)"
-CLOCK_ONLY = r"(\d{1,2})[:：]([0-5]\d)"
-ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 
 FULL_RANGE = re.compile(rf"{FULL_DT}{ZONE}\s*(?:~|～|-|—|至)\s*(?:{FULL_DT}|{CLOCK_ONLY}){ZONE}")
 SHORT_RANGE = re.compile(rf"{SHORT_DT}{ZONE}\s*(?:~|～|-|—|至)\s*(?:{SHORT_DT}|{CLOCK_ONLY}){ZONE}")
@@ -29,12 +33,6 @@ WEIBO_RELEASE = re.compile(
     r"(?:(?P<year>20\d{2})年)?(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
     r"(?:\s*(?P<hour>\d{1,2})[:：](?P<minute>[0-5]\d))?\s*(?:正式开启|正式上线|正式开幕)"
 )
-
-
-def _pad_clock(hour: str, minute: str) -> str:
-    return f"{int(hour):02d}:{minute}"
-
-
 WUWA_ROLE_CONVENES = re.compile(
     r"((?:[\[「【][^\]」】\n]{2,20}[\]」】][ \t]*[、，,]?[ \t]*)+)角色活动唤取"
 )
@@ -68,9 +66,7 @@ def _wuwa_split_banners(title: str, body: str) -> list[tuple[str, str]]:
                 bucket.append((formatted, line[:400]))
 
     if role_entries or weapon_entries:
-        if len(role_entries) == len(weapon_entries) and role_entries:
-            return [entry for pair in zip(role_entries, weapon_entries) for entry in pair]
-        return [*role_entries, *weapon_entries]
+        return interleave_role_and_weapon(role_entries, weapon_entries)
 
     def _extract_bracketed(pattern, pool_kind):
         m = pattern.search(body)
@@ -83,9 +79,7 @@ def _wuwa_split_banners(title: str, body: str) -> list[tuple[str, str]]:
 
     roles = _extract_bracketed(WUWA_ROLE_CONVENES, "角色活动唤取")
     weapons = _extract_bracketed(WUWA_WEAPON_CONVENES, "武器活动唤取")
-    if len(roles) == len(weapons) and roles:
-        return [entry for pair in zip(roles, weapons) for entry in pair]
-    return [*roles, *weapons]
+    return interleave_role_and_weapon(roles, weapons)
 
 
 def _explicit_pub_date(body: str) -> date | None:
@@ -152,14 +146,7 @@ def _infer_end_date(month: int, day: int, start_day: date) -> date:
 
 
 def _anchor_version(version_num, versions):
-    if not versions:
-        return None
-    if version_num:
-        matches = [ev for ev in versions if version_number(ev.title) == version_num and not version_phase(ev.title)]
-        if matches and len({ev.starts_on for ev in matches}) == 1:
-            return min(matches, key=lambda event: event.id)
-        return None
-    return versions[0] if len(versions) == 1 else None
+    return anchor_version(version_num, versions, match_version_number=True)
 
 
 def _classify(title: str) -> str | None:

@@ -18,6 +18,8 @@ export type VersionRef = {
   number: string | null;
 };
 
+export type PoolType = "role" | "weapon" | "chronicled";
+
 export type Schedule = {
   id: number;
   title: string;
@@ -36,6 +38,7 @@ export type Schedule = {
   version_phase?: string | null;
   banner_phase?: "上半" | "下半" | "同期" | null;
   activity_type?: "banner" | "other" | null;
+  pool_type?: PoolType | null;
 };
 
 export type Relations = {
@@ -51,6 +54,7 @@ export type SchedulePreview = {
   version: string;
   phase: string;
   pool?: string;
+  pool_type?: PoolType | null;
   kind: "banner" | "version";
   title: string;
   status: "forecast" | "official_preview" | "confirmed";

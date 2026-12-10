@@ -1,26 +1,20 @@
 import re
 from datetime import date, timedelta
 
+from workers.date_parsing import SLASH_DAY_TIME as DAY_TIME, anchor_version
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.version_evidence import phase_candidates, version_phase
+from workers.version_evidence import phase_candidates
 
 EXTRACTOR = "genshin-ann-v1"
 REVIEWER = "自动审核 · 原神"
-DAY_TIME = r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
 RANGE = re.compile(rf"{DAY_TIME}\s*(?:~|～|-|—|至)\s*{DAY_TIME}")
 RELATIVE_RANGE = re.compile(rf"(?:(\d+\.\d+)\s*)?版本更新后\s*(?:~|～|-|—|至)\s*{DAY_TIME}")
 VERSION_START = re.compile(rf"^{DAY_TIME}(?:\s*开始(?:[，,]预计[^。]+)?)?[。.]?$")
 
 
 def _anchor_version(version_num, versions):
-    versions = [version for version in versions if not version_phase(version.title)]
-    if not versions:
-        return None
-    if version_num:
-        matches = [event for event in versions if f"{version_num}版本" in event.title]
-        return matches[0] if len(matches) == 1 else None
-    return versions[0] if len(versions) == 1 else None
+    return anchor_version(version_num, versions)
 
 
 def genshin_candidates(title, body, versions=()):

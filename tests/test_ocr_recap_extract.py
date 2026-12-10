@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 from sqlalchemy import create_engine, select
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
+from workers.ocr_recap_extract import OcrRecapProfile, extract_profile_banners
 
 NTE_RECAP_IMAGE_BANNERS = """\
 异环
@@ -116,3 +118,34 @@ def test_nte_recap_ocr_publishes_all_new_and_rerun_banners(tmp_path):
         ).all()
         assert lottery_batches == []
     engine.dispose()
+
+
+def test_generic_ocr_recap_profile_extracts_multiple_cards():
+    profile = OcrRecapProfile(
+        section_header="限时剧目",
+        card_marker_re=re.compile(r"^[+、\s]*限时剧目[+、\s]*$"),
+        section_stop_re=re.compile(r"^版本福利"),
+        title_template="「{pool}」限时剧目 · {target}",
+    )
+    ocr_text = "\n".join([
+        "限时剧目",
+        "夜雾长街",
+        "+限时剧目+",
+        "诺瓦",
+        "12月18日版本更新后-1月8日04:59",
+        "银冠序曲",
+        "限时剧目",
+        "菲林",
+        "1月8日05:00-1月29日04:59",
+        "版本福利",
+    ])
+    candidates = extract_profile_banners(profile, "1.2版本前瞻回顾长图", ocr_text, date(2026, 12, 10))
+    assert [c["title"] for c in candidates] == [
+        "「夜雾长街」限时剧目 · 诺瓦",
+        "「银冠序曲」限时剧目 · 菲林",
+    ]
+    assert candidates[0]["start"]["day"] == "2026-12-18"
+    assert candidates[0]["end"]["day"] == "2027-01-08"
+    assert candidates[1]["start"]["day"] == "2027-01-08"
+    assert candidates[1]["end"]["day"] == "2027-01-29"
+

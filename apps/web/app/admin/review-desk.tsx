@@ -29,12 +29,14 @@ import type { ForecastCandidate, ForecastList, NewManualPreview } from "./foreca
 import { prepareManualPreviewPayload } from "./manual-preview";
 import { CandidateDecisionForm, CoverageTable } from "./collection-actions";
 import type { Coverage } from "./collection-actions";
+import { STATUS_BORDER_STYLES, StatusPill } from "../ui-primitives";
+import type { StatusTone } from "../ui-primitives";
+import { labels } from "../calendar-filters";
+import type { Kind } from "../calendar-filters";
 
-const kinds = {
-  launch: "开服",
+const kinds: Record<Kind, string> = {
+  ...labels,
   version: "版本",
-  livestream: "前瞻直播",
-  banner: "卡池",
   activity: "活动",
 };
 
@@ -46,27 +48,12 @@ const states = {
   outdated: "公告已更新",
 };
 
-const candidateBorderStyles: Record<keyof typeof states, string> = {
-  pending: "border-l-[#3b768c]",
-  withheld: "border-l-[var(--status-warn-fg)]",
-  approved: "border-l-primary",
-  rejected: "border-l-[var(--status-danger-fg)]",
-  outdated: "border-l-muted-foreground/50",
-};
-
-const candidateBadgeStyles: Record<keyof typeof states, string> = {
-  pending: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
-  withheld: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
-  approved: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
-  rejected: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
-  outdated: "border-border bg-muted text-muted-foreground",
-};
-
-const queueBadgeStyles = {
-  muted: "border-border bg-muted text-muted-foreground",
-  pending: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
-  warn: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
-  ok: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
+const candidateStateTones: Record<keyof typeof states, StatusTone> = {
+  pending: "info",
+  withheld: "warn",
+  approved: "ok",
+  rejected: "danger",
+  outdated: "muted",
 };
 
 type Point = { day: string; clock: string | null; quote: string };
@@ -144,13 +131,13 @@ function CandidateResult({ candidate }: { candidate: Candidate }) {
   const label = (point: Point) => [point.day, point.clock].filter(Boolean).join(" ");
 
   return (
-    <Card className={cn("gap-3 border-l-4 py-4 shadow-none", candidateBorderStyles[review.status])}>
+    <Card className={cn("gap-3 border-l-4 py-4 shadow-none", STATUS_BORDER_STYLES[candidateStateTones[review.status]])}>
       <CardContent className="space-y-3 px-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="text-sm font-bold text-foreground sm:text-base">{candidate.title}</h3>
-          <Badge variant="outline" className={cn("font-semibold", candidateBadgeStyles[review.status])}>
+          <StatusPill tone={candidateStateTones[review.status]}>
             {review.linked ? "已关联" : states[review.status]}
-          </Badge>
+          </StatusPill>
         </div>
 
         <dl className="grid gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 text-xs sm:grid-cols-2">
@@ -868,10 +855,10 @@ export default function ReviewDesk() {
                 ) : (
                   <ul className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-310px)]">
                     {queue.map((item) => {
-                      const badgeTone: keyof typeof queueBadgeStyles = !item.current
+                      const badgeTone: StatusTone = !item.current
                         ? "muted"
                         : item.remaining
-                          ? "pending"
+                          ? "info"
                           : item.withheld
                             ? "warn"
                             : "ok";
@@ -903,12 +890,9 @@ export default function ReviewDesk() {
                             </strong>
                             <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                               <span>{item.game}</span>
-                              <Badge
-                                variant="outline"
-                                className={cn("px-1.5 py-0 text-[10px] font-semibold", queueBadgeStyles[badgeTone])}
-                              >
+                              <StatusPill tone={badgeTone} className="px-1.5 py-0 text-[10px]">
                                 {badgeText}
-                              </Badge>
+                              </StatusPill>
                             </span>
                           </button>
                         </li>

@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { LaunchLeadForm } from "./collection-actions";
+import { StatusPill } from "../ui-primitives";
+import type { StatusTone } from "../ui-primitives";
 
 const statuses = {
   running: "采集中",
@@ -26,13 +28,13 @@ const statuses = {
   interrupted: "运行中断",
 };
 
-const statusBadgeStyles: Record<keyof typeof statuses, string> = {
-  succeeded: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
-  running: "border-[#b7d6e9] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
-  retrying: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
-  failed: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
-  interrupted: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
-  skipped: "border-border bg-muted text-muted-foreground",
+const statusTones: Record<keyof typeof statuses, StatusTone> = {
+  succeeded: "ok",
+  running: "info",
+  retrying: "warn",
+  failed: "danger",
+  interrupted: "danger",
+  skipped: "muted",
 };
 
 const triggers = { manual: "手动", queued: "手动入队", scheduled: "定时" };
@@ -374,14 +376,11 @@ export default function CollectionMonitor({
                           </span>
                         </TableCell>
                         <TableCell className="px-3.5 py-2.5">
-                          <Badge
-                            variant="outline"
-                            className={cn("font-semibold", statusBadgeStyles[run.status])}
-                          >
+                          <StatusPill tone={statusTones[run.status]}>
                             {run.error_code === "bilibili_cooldown"
                               ? "冷却跳过"
                               : run.counts?.skipped_articles?.length ? "部分成功" : statuses[run.status]}
-                          </Badge>
+                          </StatusPill>
                         </TableCell>
                         <TableCell className="max-w-[340px] px-3.5 py-2.5 text-xs whitespace-normal">
                           {run.error_message ? (

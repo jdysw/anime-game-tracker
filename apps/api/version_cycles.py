@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from urllib.parse import urlsplit
 
 from apps.api.game_identity import actual_game_name
+from apps.api.game_registry import GAME_SPECS
 from workers.version_evidence import version_number, version_phase
 
 
@@ -15,15 +16,14 @@ class VersionCycleRule:
 
 
 CYCLE_RULES: dict[str, VersionCycleRule] = {
-    rule.game: rule
-    for rule in (
-        VersionCycleRule("原神", "genshin", 42),
-        VersionCycleRule("崩坏：星穹铁道", "starrail", 42),
-        VersionCycleRule("绝区零", "zzz", 42),
-        VersionCycleRule("鸣潮", "wuwa", 42),
-        VersionCycleRule("重返未来：1999", "re1999", 42),
-        VersionCycleRule("白银之城", "silverpalace", 42),
+    spec.name: VersionCycleRule(
+        game=spec.name,
+        slug=spec.slug,
+        cycle_days=spec.version_cycle_days,
+        horizon_days=spec.version_horizon_days,
     )
+    for spec in GAME_SPECS
+    if spec.version_cycle_days is not None
 }
 
 
@@ -91,6 +91,7 @@ def estimate_cycle_versions(version_rows, existing_previews: list[dict], today: 
             "kind": "version",
             "phase": "",
             "pool": "",
+            "pool_type": None,
             "title": f"{next_ver} 版本更新",
             "status": "forecast",
             "estimate": f"按 {rule.cycle_days} 天周期推算（参考 {current_ver} 版本 {event.starts_on.month}月{event.starts_on.day}日）",

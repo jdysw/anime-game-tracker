@@ -15,6 +15,7 @@ from apps.api.community_forecasts import (
     read_forecast_snapshot_full,
 )
 from apps.api.game_identity import actual_game_name
+from apps.api.game_registry import OFFICIAL_SOURCES, infer_pool_type
 from apps.api.title_normalization import normalize_event_title
 from workers.version_evidence import version_number, version_phase
 
@@ -62,20 +63,6 @@ def load_catalog(path=Path(__file__).with_name("banner_preview_catalog.toml")):
                 date.fromisoformat(published_day)
     return rows
 
-
-OFFICIAL_SOURCES = {
-    "原神": {"genshin-cn", "genshin-cn-bili"},
-    "崩坏：星穹铁道": {"starrail-cn", "starrail-cn-bili"},
-    "绝区零": {"zzz-cn", "zzz-cn-bili"},
-    "明日方舟": {"arknights-cn", "arknights-cn-bili"},
-    "明日方舟：终末地": {"endfield-cn", "endfield-cn-bili"},
-    "鸣潮": {"wuwa-cn", "wuwa-cn-bili"},
-    "重返未来：1999": {"re1999-cn", "re1999-cn-weibo", "re1999-cn-bili", "gacha-core-cn"},
-    "异环": {"nte-cn", "nte-cn-bili"},
-    "白银之城": {"silverpalace-cn-launch", "silverpalace-cn-bili"},
-    "蓝色星原：旅谣": {"promilia-cn", "promilia-cn-bili"},
-    "最终幻想14": {"ffxiv-cn"},
-}
 
 PREVIEWS = load_catalog()
 
@@ -645,6 +632,11 @@ def schedule_previews(rows, announcements, active, catalog):
                 title = _preview_title(preview, title, official_title, complete_lineup=complete)
             if preview.kind == "banner":
                 title = _without_cancelled_banner_targets(title, evidence_revision.body)
+
+        if preview.kind == "banner":
+            common["pool_type"] = infer_pool_type(preview.game, title, preview.pool)
+        else:
+            common["pool_type"] = None
 
         if event is not None:
             url = announcement.public_url(revision.url)

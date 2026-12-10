@@ -1,7 +1,9 @@
 import re
+from dataclasses import dataclass
 from datetime import date, timedelta
 
-from workers.processors.proposals import Proposals, _inferred_date, ground_proposals
+from workers.date_parsing import pad_clock, resolve_day
+from workers.processors.proposals import Proposals, ground_proposals
 
 RECAP_HINT_RE = re.compile(r"前瞻|回顾|情报|汇总|一览|长图|版本")
 RULE_LINE_RE = re.compile(r"共享|保底|计数|礼遇|保留|不同棋盘|所有「|[。；]")
@@ -29,32 +31,36 @@ SPLIT_END_RE = re.compile(
 )
 
 
-def _pad_clock(hour: str | None, minute: str | None) -> str | None:
-    if not hour or not minute:
-        return None
-    return f"{int(hour):02d}:{minute}"
+@dataclass(frozen=True)
+class OcrRecapProfile:
+    section_header: str
+    card_marker_re: re.Pattern[str]
+    section_stop_re: re.Pattern[str]
+    title_template: str
+    kind: str = "activity"
+    inherit_next_window: bool = True
+    max_window_scan: int = 5
 
 
-def _resolve_day(year_str: str | None, month_str: str, day_str: str, ref: date | None) -> tuple[date, bool] | None:
-    month, day = int(month_str), int(day_str)
-    if year_str:
-        try:
-            return date(int(year_str), month, day), False
-        except ValueError:
-            return None
-    if ref is None:
-        return None
-    resolved = _inferred_date(ref, month, day)
-    return (resolved, True) if resolved is not None else None
+OCR_RECAP_PROFILES: dict[str, tuple[OcrRecapProfile, ...]] = {
+    "nte": (
+        OcrRecapProfile(
+            section_header="限定棋盘",
+            card_marker_re=NTE_CARD_MARKER_RE,
+            section_stop_re=NTE_SECTION_STOP_RE,
+            title_template="「{pool}」限定棋盘 · {target}",
+        ),
+    ),
+}
 
 
 def _build_window(groups, ref: date | None, quote: str) -> dict | None:
     s_year, s_month, s_day, s_hour, s_min, e_year, e_month, e_day, e_hour, e_min = groups
-    start_resolved = _resolve_day(s_year, s_month, s_day, ref)
+    start_resolved = resolve_day(s_year, s_month, s_day, ref)
     if not start_resolved:
         return None
     start_day, start_inferred = start_resolved
-    end_resolved = _resolve_day(e_year, e_month, e_day, start_day)
+    end_resolved = resolve_day(e_year, e_month, e_day, start_day)
     if not end_resolved:
         return None
     end_day, end_inferred = end_resolved
@@ -63,13 +69,13 @@ def _build_window(groups, ref: date | None, quote: str) -> dict | None:
     return {
         "start": {
             "day": start_day,
-            "clock": _pad_clock(s_hour, s_min),
+            "clock": pad_clock(s_hour, s_min),
             "quote": quote,
             "year_inferred": start_inferred,
         },
         "end": {
             "day": end_day,
-            "clock": _pad_clock(e_hour, e_min),
+            "clock": pad_clock(e_hour, e_min),
             "quote": quote,
             "year_inferred": end_inferred,
         },
@@ -89,35 +95,40 @@ def _extract_window(lines: list[str], idx: int, ref: date | None) -> dict | None
     return None
 
 
-def _is_name_line(line: str) -> bool:
+def _is_name_line(line: str, card_marker_re: re.Pattern[str]) -> bool:
     if not (2 <= len(line) <= 18):
         return False
-    if RULE_LINE_RE.search(line) or NOISE_LINE_RE.match(line) or NTE_CARD_MARKER_RE.match(line):
+    if RULE_LINE_RE.search(line) or NOISE_LINE_RE.match(line) or card_marker_re.match(line):
         return False
     if SINGLE_WINDOW_RE.search(line) or SPLIT_START_RE.search(line) or SPLIT_END_RE.match(line):
         return False
     return True
 
 
-def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | None) -> list[dict]:
+def extract_profile_banners(
+    profile: OcrRecapProfile,
+    title: str,
+    ocr_text: str,
+    observed_day: date | None,
+) -> list[dict]:
     raw_lines = ocr_text.splitlines()
     indexed_lines = [(idx, line.strip()) for idx, line in enumerate(raw_lines) if line.strip()]
     if not indexed_lines:
         return []
 
-    section_start = next((pos for pos, (_, line) in enumerate(indexed_lines) if line == "限定棋盘"), None)
+    section_start = next((pos for pos, (_, line) in enumerate(indexed_lines) if line == profile.section_header), None)
     if section_start is None:
         return []
 
     section: list[tuple[int, str]] = []
     for raw_idx, line in indexed_lines[section_start + 1 :]:
-        if NTE_SECTION_STOP_RE.match(line):
+        if profile.section_stop_re.match(line):
             break
         if RULE_LINE_RE.search(line):
             continue
         section.append((raw_idx, line))
 
-    markers = [pos for pos, (_, line) in enumerate(section) if NTE_CARD_MARKER_RE.match(line)]
+    markers = [pos for pos, (_, line) in enumerate(section) if profile.card_marker_re.match(line)]
     if not markers:
         return []
 
@@ -127,11 +138,11 @@ def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | N
         next_marker = markers[card_pos + 1] if card_pos + 1 < len(markers) else len(section)
 
         pool_pos = next(
-            (p for p in range(marker_pos - 1, prev_marker, -1) if _is_name_line(section[p][1])),
+            (p for p in range(marker_pos - 1, prev_marker, -1) if _is_name_line(section[p][1], profile.card_marker_re)),
             None,
         )
         char_pos = next(
-            (p for p in range(marker_pos + 1, next_marker) if _is_name_line(section[p][1])),
+            (p for p in range(marker_pos + 1, next_marker) if _is_name_line(section[p][1], profile.card_marker_re)),
             None,
         )
         if pool_pos is None or char_pos is None:
@@ -145,22 +156,22 @@ def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | N
 
         sec_lines = [line for _, line in section]
         window = None
-        scan_limit = min(next_marker, char_pos + 5)
+        scan_limit = min(next_marker, char_pos + profile.max_window_scan)
         for scan_pos in range(char_pos + 1, scan_limit):
             if window := _extract_window(sec_lines, scan_pos, observed_day):
                 break
 
         cards.append({
-            "kind": "activity",
-            "title": f"「{pool_name}」限定棋盘 · {char_name}",
+            "kind": profile.kind,
+            "title": profile.title_template.format(pool=pool_name, target=char_name),
             "title_quote": title_quote,
             "window": window,
         })
 
-    # Inherit a shared phase window from the immediately following card in the same banner group.
-    for idx in range(len(cards) - 2, -1, -1):
-        if cards[idx]["window"] is None and cards[idx + 1]["window"] is not None:
-            cards[idx]["window"] = cards[idx + 1]["window"]
+    if profile.inherit_next_window:
+        for idx in range(len(cards) - 2, -1, -1):
+            if cards[idx]["window"] is None and cards[idx + 1]["window"] is not None:
+                cards[idx]["window"] = cards[idx + 1]["window"]
 
     raw_events = [
         {
@@ -183,6 +194,10 @@ def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | N
     )
 
 
+def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | None) -> list[dict]:
+    return extract_profile_banners(OCR_RECAP_PROFILES["nte"][0], title, ocr_text, observed_day)
+
+
 def ocr_recap_candidates(
     game_key: str,
     title: str,
@@ -193,6 +208,8 @@ def ocr_recap_candidates(
 ) -> list[dict]:
     if not ocr_text or not RECAP_HINT_RE.search(title):
         return []
-    if game_key == "nte" and "限定棋盘" in ocr_text:
-        return _extract_nte_recap_banners(title, ocr_text, observed_day)
-    return []
+    results: list[dict] = []
+    for profile in OCR_RECAP_PROFILES.get(game_key, ()):
+        if profile.section_header in ocr_text:
+            results.extend(extract_profile_banners(profile, title, ocr_text, observed_day))
+    return results

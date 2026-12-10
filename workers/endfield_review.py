@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventRevision
 from apps.api.title_normalization import normalize_event_title
+from workers.date_parsing import ZONE, anchor_version, make_point
 from workers.official_review import review_official_source
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.publishers.event_history import record
@@ -14,7 +15,6 @@ from workers.publishers.event_history import record
 EXTRACTOR = "endfield-official-v1"
 ARSENAL_EXTRACTOR = "endfield-arsenal-v1"
 DAY_TIME = r"(\d{4})/(\d{1,2})/(\d{1,2})\s+((?:[01]\d|2[0-3]):[0-5]\d)"
-ZONE = r"(?:\s*[（(](?:UTC\s*\+\s*8|北京时间|服务器时间)[）)])?"
 WINDOW = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 RELATIVE = re.compile(rf"^(?:「([^」]+)」)?版本更新后\s*(?:-|~|～|至)\s*{DAY_TIME}{ZONE}$")
 MAINTENANCE_END = re.compile(rf"^{DAY_TIME}{ZONE}\s*(?:-|~|～|至)\s*(?:下次)?版本更新维护前$")
@@ -55,17 +55,11 @@ def _endfield_banner_details(title, body):
 
 
 def _anchor_version(version_name, versions):
-    if not versions:
-        return None
-    if version_name:
-        matches = [event for event in versions if version_name in event.title]
-        return matches[0] if len(matches) == 1 else None
-    return versions[0] if len(versions) == 1 else None
+    return anchor_version(version_name, versions, match_substring=True)
 
 
 def _point(fields, quote):
-    year, month, day, clock = fields
-    return {"day": date(int(year), int(month), int(day)), "clock": clock, "year_inferred": False, "quote": quote}
+    return make_point(*fields, quote)
 
 
 def reconstruction_candidates(title, body, versions=()):
@@ -226,14 +220,9 @@ def endfield_candidates(title, body, versions=()):
     if not match and not relative:
         return [entry]
     try:
-        def point(fields):
-            year, month, day, clock = fields
-            return {"day": date(int(year), int(month), int(day)), "clock": clock,
-                    "year_inferred": False, "quote": quote}
-
         anchored_events = None
         if match:
-            start, end = point(match.groups()[:4]), point(match.groups()[4:])
+            start, end = _point(match.groups()[:4], quote), _point(match.groups()[4:], quote)
         else:
             version = _anchor_version(relative.group(1), versions)
             if version is None:
@@ -242,7 +231,7 @@ def endfield_candidates(title, body, versions=()):
                 "day": version.starts_on, "clock": None, "year_inferred": False,
                 "quote": quote, "anchored_event_id": version.id,
             }
-            end = point(relative.groups()[1:])
+            end = _point(relative.groups()[1:], quote)
             anchored_events = {version.id: version.starts_on}
         if end["day"] - start["day"] > timedelta(days=120):
             return [entry]

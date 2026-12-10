@@ -1,12 +1,10 @@
 "use client";
 
-import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { gameBadge, labels } from "./calendar-filters";
 import type { Kind } from "./calendar-filters";
 import {
-  KIND_BADGE_STYLES,
   TimelineIcon,
   bannerVersionLabel,
   previewTiming,
@@ -14,7 +12,8 @@ import {
   sourceUrl,
   timelineTiming,
 } from "./calendar-types";
-import type { Schedule, SchedulePreview, TimelineItem } from "./calendar-types";
+import type { PoolType, Schedule, SchedulePreview, TimelineItem } from "./calendar-types";
+import { ExternalLinkButton, KindPill, STATUS_TONE_STYLES } from "./ui-primitives";
 
 export const GROUP_COUNT_NOUN: Record<"banner" | "activity", string> = {
   banner: "个卡池",
@@ -25,22 +24,24 @@ export function isGroupableKind(kind: Kind): boolean {
   return kind === "banner" || kind === "activity";
 }
 
-const WEAPON_BANNER_RE =
-  /神铸赋形|武库申领|重构申领|羁点观测|限时独白|武器(?:活动)?(?:祈愿|唤取|跃迁|频段|申领)|光锥(?:活动)?跃迁|音擎频段|流光定影|弧盘研募|武器池/;
-
-export function isWeaponBanner(item: TimelineItem): boolean {
-  if (!("evidence" in item) && item.pool === "weapon") return true;
-  return WEAPON_BANNER_RE.test(item.title);
+export function bannerPoolType(item: TimelineItem): PoolType {
+  if (item.pool_type) return item.pool_type;
+  if (!("evidence" in item) && item.pool === "weapon") return "weapon";
+  return "role";
 }
 
+export function isWeaponBanner(item: TimelineItem): boolean {
+  return bannerPoolType(item) === "weapon";
+}
+
+const POOL_BADGE_META: Record<PoolType, { label: string; className: string }> = {
+  weapon: { label: "武器池", className: "bg-[#e8eef7] text-[#3f5878]" },
+  chronicled: { label: "集录池", className: "bg-[#f4ece0] text-[#7c582b]" },
+  role: { label: "角色池", className: "bg-primary/10 text-primary" },
+};
+
 export function bannerPoolBadge(item: TimelineItem): { label: string; className: string } {
-  if (isWeaponBanner(item)) {
-    return { label: "武器池", className: "bg-[#e8eef7] text-[#3f5878]" };
-  }
-  if (/集录祈愿/.test(item.title)) {
-    return { label: "集录池", className: "bg-[#f4ece0] text-[#7c582b]" };
-  }
-  return { label: "角色池", className: "bg-primary/10 text-primary" };
+  return POOL_BADGE_META[bannerPoolType(item)];
 }
 
 function bannerFamily(title: string): string | null {
@@ -167,9 +168,7 @@ function PreviewStatusBadge({ status }: { status: "forecast" | "official_preview
       variant="outline"
       className={cn(
         "rounded px-1.5 py-0 text-[10px] font-semibold",
-        status === "forecast"
-          ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
-          : "border-border bg-secondary text-primary",
+        status === "forecast" ? STATUS_TONE_STYLES.warn : "border-border bg-secondary text-primary",
       )}
     >
       {status === "forecast" ? "预测" : "官方预告"}
@@ -197,14 +196,7 @@ export function ScheduleBadgeStrip({
 
   return (
     <>
-      {showKind && (
-        <Badge
-          variant="outline"
-          className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[item.kind])}
-        >
-          {kindLabel}
-        </Badge>
-      )}
+      {showKind && <KindPill kind={item.kind} label={kindLabel} />}
       {poolBadge && (
         <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", poolBadge.className)}>
           {poolBadge.label}
@@ -282,16 +274,12 @@ export function TimelineCard({
         </button>
 
         {href && (
-          <a
+          <ExternalLinkButton
             href={href}
-            target="_blank"
-            rel="noopener noreferrer"
             title={linkTitle}
-            aria-label={linkTitle + "：" + item.title}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-card/80 hover:text-primary"
-          >
-            <ExternalLink className="size-3.5" />
-          </a>
+            ariaLabel={linkTitle + "：" + item.title}
+            className="hover:bg-card/80"
+          />
         )}
       </li>
     );
@@ -331,16 +319,11 @@ export function TimelineCard({
       </button>
 
       {href && (
-        <a
+        <ExternalLinkButton
           href={href}
-          target="_blank"
-          rel="noopener noreferrer"
           title={linkTitle}
-          aria-label={linkTitle + "：" + item.title}
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-secondary hover:text-primary"
-        >
-          <ExternalLink className="size-3.5" />
-        </a>
+          ariaLabel={linkTitle + "：" + item.title}
+        />
       )}
     </li>
   );
@@ -383,12 +366,7 @@ export function TimelineGroupCard({
           {sharedVersion && (
             <span className="text-xs font-semibold text-muted-foreground tabular-nums">{sharedVersion}</span>
           )}
-          <Badge
-            variant="outline"
-            className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[groupKind])}
-          >
-            {labels[groupKind]}
-          </Badge>
+          <KindPill kind={groupKind} />
           {sharedPreviewStatus && <PreviewStatusBadge status={sharedPreviewStatus} />}
         </div>
         <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">

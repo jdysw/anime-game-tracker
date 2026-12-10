@@ -25,6 +25,8 @@ import {
 import { cn } from "@/lib/utils";
 import { manualPreviewTypeMeta, prepareManualPreviewPayload } from "./manual-preview";
 import type { ManualPreviewItem, ManualPreviewTypeTone, NewManualPreview } from "./manual-preview";
+import { STATUS_BORDER_STYLES, StatusPill } from "../ui-primitives";
+import type { StatusTone } from "../ui-primitives";
 
 export type { ManualPreviewItem, NewManualPreview };
 
@@ -83,18 +85,6 @@ const statusLabels: Record<ForecastCandidate["status"], string> = {
   published: "自动上线",
   approved: "已人工通过",
   ignored: "已忽略",
-};
-
-const toneBorderStyles = {
-  pending: "border-l-[var(--status-warn-fg)]",
-  approved: "border-l-primary",
-  rejected: "border-l-[var(--status-danger-fg)]",
-};
-
-const toneBadgeStyles = {
-  pending: "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]",
-  approved: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
-  rejected: "border-[#ecc7bf] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]",
 };
 
 export default function ForecastManager({
@@ -631,14 +621,14 @@ export default function ForecastManager({
                   const titleVal = draftTitles[item.candidate_key] ?? item.title;
                   const aliasVal = draftAliases[item.candidate_key] ?? item.aliases.join(" / ");
                   const disabled = busy || savingKey === item.candidate_key;
-                  const tone = item.status === "ignored" ? "rejected" : item.status === "pending" ? "pending" : "approved";
+                  const tone: StatusTone = item.status === "ignored" ? "danger" : item.status === "pending" ? "warn" : "ok";
 
                   return (
                     <Card
                       key={item.candidate_key}
                       className={cn(
                         "gap-3 border-l-4 py-4 shadow-none transition hover:border-border/80",
-                        toneBorderStyles[tone],
+                        STATUS_BORDER_STYLES[tone],
                       )}
                     >
                       <CardContent className="space-y-3 px-4">
@@ -655,16 +645,11 @@ export default function ForecastManager({
                           </div>
                           <div className="flex items-center gap-2">
                             {savedKey === item.candidate_key && (
-                              <Badge
-                                variant="outline"
-                                className="border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]"
-                              >
+                              <StatusPill tone="ok" className="font-medium">
                                 已生效
-                              </Badge>
+                              </StatusPill>
                             )}
-                            <Badge variant="outline" className={cn("font-semibold", toneBadgeStyles[tone])}>
-                              {statusLabels[item.status]}
-                            </Badge>
+                            <StatusPill tone={tone}>{statusLabels[item.status]}</StatusPill>
                           </div>
                         </div>
 
