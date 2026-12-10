@@ -88,12 +88,23 @@ export type ScheduleChange = Omit<Schedule, "game"> & {
 };
 
 export const KIND_BADGE_STYLES: Record<Kind, string> = {
-  launch: "border-[#d9c4a2] bg-[var(--kind-launch-bg)] text-[var(--kind-launch-fg)]",
-  version: "border-[#cfd0e6] bg-[var(--kind-version-bg)] text-[var(--kind-version-fg)]",
-  livestream: "border-[#efc5d3] bg-[var(--kind-livestream-bg)] text-[var(--kind-livestream-fg)]",
-  banner: "border-[#bdddf2] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
-  activity: "border-[#bdd9c8] bg-[var(--kind-activity-bg)] text-[var(--kind-activity-fg)]",
+  launch: "border-[var(--kind-launch-border)] bg-[var(--kind-launch-bg)] text-[var(--kind-launch-fg)]",
+  version: "border-[var(--kind-version-border)] bg-[var(--kind-version-bg)] text-[var(--kind-version-fg)]",
+  livestream: "border-[var(--kind-livestream-border)] bg-[var(--kind-livestream-bg)] text-[var(--kind-livestream-fg)]",
+  banner: "border-[var(--kind-banner-border)] bg-[var(--kind-banner-bg)] text-[var(--kind-banner-fg)]",
+  activity: "border-[var(--kind-activity-border)] bg-[var(--kind-activity-bg)] text-[var(--kind-activity-fg)]",
 };
+
+const RERUN_OR_SECONDARY_BANNER_RE =
+  /复刻|返场|重构寻访|重构申领|轮换征集|集录祈愿|湖的涟漪|湖的礼遇|自选\s*\d*\s*位?\s*6★|自选池|常驻/;
+
+export function bannerPriorityTier(item: Pick<TimelineItem, "kind" | "title" | "pool_type">): number {
+  if (item.kind !== "banner") return 0;
+  if (item.pool_type === "chronicled" || RERUN_OR_SECONDARY_BANNER_RE.test(item.title)) {
+    return 1;
+  }
+  return 0;
+}
 
 export const weekdayLabel = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
 export const monthAbbr = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
@@ -167,11 +178,13 @@ export function scheduleLabel(item: Schedule) {
 }
 
 export function compareSchedulePriority(left: Schedule, right: Schedule) {
-  return (
-    KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind] ||
-    (left.starts_at ?? "").localeCompare(right.starts_at ?? "") ||
-    left.id - right.id
-  );
+  const byKind = KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind];
+  if (byKind) return byKind;
+  if (left.kind === "banner" && right.kind === "banner") {
+    const byTier = bannerPriorityTier(left) - bannerPriorityTier(right);
+    if (byTier) return byTier;
+  }
+  return (left.starts_at ?? "").localeCompare(right.starts_at ?? "") || left.id - right.id;
 }
 
 function phaseRank(phase: string) {
@@ -189,6 +202,10 @@ function poolRank(pool?: string) {
 export function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) {
   const byKind = KIND_PRIORITY[left.kind] - KIND_PRIORITY[right.kind];
   if (byKind) return byKind;
+  if (left.kind === "banner" && right.kind === "banner" && left.game === right.game) {
+    const byTier = bannerPriorityTier(left) - bannerPriorityTier(right);
+    if (byTier) return byTier;
+  }
   if ("evidence" in left && "evidence" in right) return compareSchedulePriority(left, right);
   const byConfirmed = Number("evidence" in right) - Number("evidence" in left);
   if (byConfirmed) return byConfirmed;

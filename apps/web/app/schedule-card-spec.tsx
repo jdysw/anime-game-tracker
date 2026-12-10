@@ -1,11 +1,11 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { gameBadge, labels } from "./calendar-filters";
 import type { Kind } from "./calendar-filters";
 import {
   TimelineIcon,
+  bannerPriorityTier,
   bannerVersionLabel,
   previewTiming,
   scheduleLabel,
@@ -13,7 +13,14 @@ import {
   timelineTiming,
 } from "./calendar-types";
 import type { PoolType, Schedule, SchedulePreview, TimelineItem } from "./calendar-types";
-import { ExternalLinkButton, KindPill, STATUS_TONE_STYLES } from "./ui-primitives";
+import {
+  ExternalLinkButton,
+  KindPill,
+  POOL_BADGE_STYLES,
+  PhasePill,
+  PoolPill,
+  PreviewStatusPill,
+} from "./ui-primitives";
 
 export const GROUP_COUNT_NOUN: Record<"banner" | "activity", string> = {
   banner: "个卡池",
@@ -34,14 +41,8 @@ export function isWeaponBanner(item: TimelineItem): boolean {
   return bannerPoolType(item) === "weapon";
 }
 
-const POOL_BADGE_META: Record<PoolType, { label: string; className: string }> = {
-  weapon: { label: "武器池", className: "bg-[#e8eef7] text-[#3f5878]" },
-  chronicled: { label: "集录池", className: "bg-[#f4ece0] text-[#7c582b]" },
-  role: { label: "角色池", className: "bg-primary/10 text-primary" },
-};
-
 export function bannerPoolBadge(item: TimelineItem): { label: string; className: string } {
-  return POOL_BADGE_META[bannerPoolType(item)];
+  return POOL_BADGE_STYLES[bannerPoolType(item)];
 }
 
 function bannerFamily(title: string): string | null {
@@ -74,28 +75,34 @@ function sameStartDay(a: TimelineItem, b: TimelineItem): boolean {
 }
 
 function pairMatchScore(role: TimelineItem, weapon: TimelineItem): number {
+  const tierBonus = bannerPriorityTier(role) === bannerPriorityTier(weapon) ? 2 : 0;
   if ("evidence" in role && "evidence" in weapon) {
     const pool = quotedPoolName(role.title);
-    if (pool && weapon.evidence.excerpt?.includes(`「${pool}」`)) return 4;
+    if (pool && weapon.evidence.excerpt?.includes(`「${pool}」`)) return 5 + tierBonus;
   }
   const famRole = bannerFamily(role.title);
   const famWeapon = bannerFamily(weapon.title);
   const sameWin = sameScheduleWindow(role, weapon);
-  if (famRole && famRole === famWeapon && sameWin) return 3;
-  if (sameWin) return 2;
-  if (famRole && famRole === famWeapon && sameStartDay(role, weapon)) return 2;
-  if (sameStartDay(role, weapon)) return 1;
-  return 1;
+  if (famRole && famRole === famWeapon && sameWin) return 3 + tierBonus;
+  if (sameWin) return 2 + tierBonus;
+  if (famRole && famRole === famWeapon && sameStartDay(role, weapon)) return 2 + tierBonus;
+  if (sameStartDay(role, weapon)) return 1 + tierBonus;
+  return 1 + tierBonus;
 }
 
 export function orderPairedBanners(group: TimelineItem[]): TimelineItem[] {
+  const indexMap = new Map(group.map((item, idx) => [item, idx]));
+  const sortedByTier = (items: TimelineItem[]) =>
+    [...items].sort(
+      (a, b) => bannerPriorityTier(a) - bannerPriorityTier(b) || (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0),
+    );
+
   const roles = group.filter((item) => !isWeaponBanner(item));
   const weapons = group.filter((item) => isWeaponBanner(item));
-  if (roles.length === 0 || weapons.length === 0) return group;
+  if (roles.length === 0 || weapons.length === 0) return sortedByTier(group);
 
   const usedRoles = new Set<number>();
-  const paired: TimelineItem[] = [];
-  const unmatchedWeapons: TimelineItem[] = [];
+  const units: { tier: number; originalIndex: number; items: TimelineItem[] }[] = [];
 
   for (const weapon of weapons) {
     let bestIdx = -1;
@@ -110,15 +117,34 @@ export function orderPairedBanners(group: TimelineItem[]): TimelineItem[] {
     }
     if (bestIdx >= 0) {
       usedRoles.add(bestIdx);
-      paired.push(roles[bestIdx], weapon);
+      const role = roles[bestIdx];
+      units.push({
+        tier: Math.min(bannerPriorityTier(role), bannerPriorityTier(weapon)),
+        originalIndex: Math.min(indexMap.get(role) ?? 0, indexMap.get(weapon) ?? 0),
+        items: [role, weapon],
+      });
     } else {
-      unmatchedWeapons.push(weapon);
+      units.push({
+        tier: bannerPriorityTier(weapon),
+        originalIndex: indexMap.get(weapon) ?? 0,
+        items: [weapon],
+      });
     }
   }
 
-  const unmatchedRoles = roles.filter((_, idx) => !usedRoles.has(idx));
-  const leftovers = group.filter((item) => unmatchedRoles.includes(item) || unmatchedWeapons.includes(item));
-  return [...paired, ...leftovers];
+  for (let i = 0; i < roles.length; i += 1) {
+    if (!usedRoles.has(i)) {
+      const role = roles[i];
+      units.push({
+        tier: bannerPriorityTier(role),
+        originalIndex: indexMap.get(role) ?? 0,
+        items: [role],
+      });
+    }
+  }
+
+  units.sort((a, b) => a.tier - b.tier || a.originalIndex - b.originalIndex);
+  return units.flatMap((unit) => unit.items);
 }
 
 export function itemVersionNumber(item: TimelineItem): string | null {
@@ -162,25 +188,10 @@ export function uniformValue<T>(values: (T | null)[]): T | null {
   return values.every((value) => value === first) ? first : null;
 }
 
-function PreviewStatusBadge({ status }: { status: "forecast" | "official_preview" }) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        "rounded px-1.5 py-0 text-[10px] font-semibold",
-        status === "forecast" ? STATUS_TONE_STYLES.warn : "border-border bg-secondary text-primary",
-      )}
-    >
-      {status === "forecast" ? "预测" : "官方预告"}
-    </Badge>
-  );
-}
-
 export function ScheduleBadgeStrip({
   item,
   showKind = true,
   showPreviewStatus = true,
-  surface = "card",
 }: {
   item: TimelineItem;
   showKind?: boolean;
@@ -188,32 +199,18 @@ export function ScheduleBadgeStrip({
   surface?: "card" | "compact";
 }) {
   const kindLabel = "evidence" in item ? scheduleLabel(item) : labels[item.kind];
-  const poolBadge = item.kind === "banner" ? bannerPoolBadge(item) : null;
+  const poolType = item.kind === "banner" ? bannerPoolType(item) : null;
   const phaseTag = itemPhaseLabel(item);
   const previewStatus = showPreviewStatus ? itemPreviewStatus(item) : null;
 
-  if (!showKind && !poolBadge && !phaseTag && !previewStatus) return null;
+  if (!showKind && !poolType && !phaseTag && !previewStatus) return null;
 
   return (
     <>
       {showKind && <KindPill kind={item.kind} label={kindLabel} />}
-      {poolBadge && (
-        <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", poolBadge.className)}>
-          {poolBadge.label}
-        </span>
-      )}
-      {phaseTag && (
-        <span
-          title={"evidence" in item ? item.version?.title : undefined}
-          className={cn(
-            "rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground",
-            surface === "compact" ? "bg-background/85" : "bg-muted",
-          )}
-        >
-          {phaseTag}
-        </span>
-      )}
-      {previewStatus && <PreviewStatusBadge status={previewStatus} />}
+      {poolType && <PoolPill poolType={poolType} />}
+      {phaseTag && <PhasePill phase={phaseTag} title={"evidence" in item ? item.version?.title : undefined} />}
+      {previewStatus && <PreviewStatusPill status={previewStatus} />}
     </>
   );
 }
@@ -367,7 +364,7 @@ export function TimelineGroupCard({
             <span className="text-xs font-semibold text-muted-foreground tabular-nums">{sharedVersion}</span>
           )}
           <KindPill kind={groupKind} />
-          {sharedPreviewStatus && <PreviewStatusBadge status={sharedPreviewStatus} />}
+          {sharedPreviewStatus && <PreviewStatusPill status={sharedPreviewStatus} />}
         </div>
         <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
           {group.length} {GROUP_COUNT_NOUN[groupKind]}

@@ -33,16 +33,48 @@
   --status-danger-bg: #fdf0ed;
   --status-danger-fg: #9e3824;
 
-  --kind-launch-fg: #754416;
-  --kind-launch-bg: #faeacd;
-  --kind-version-fg: #4a477d;
-  --kind-version-bg: #ebe8fa;
-  --kind-livestream-fg: #9b2247;
-  --kind-livestream-bg: #fce4ec;
-  --kind-banner-fg: #1d5b8a;
+  --kind-launch-fg: #9a4212;
+  --kind-launch-bg: #fce9d6;
+  --kind-launch-border: #ebc39d;
+  --kind-version-fg: #493d8a;
+  --kind-version-bg: #ece9fc;
+  --kind-version-border: #cbc4f0;
+  --kind-livestream-fg: #9e1f56;
+  --kind-livestream-bg: #fce3ee;
+  --kind-livestream-border: #edb9d0;
+  --kind-banner-fg: #1a5c8f;
   --kind-banner-bg: #dff0fc;
-  --kind-activity-fg: #235d46;
-  --kind-activity-bg: #dcefe1;
+  --kind-banner-border: #b3d8f2;
+  --kind-activity-fg: #1f6142;
+  --kind-activity-bg: #dff2e3;
+  --kind-activity-border: #b3dcbe;
+
+  --pool-role-fg: #0f6466;
+  --pool-role-bg: #dcf4f2;
+  --pool-role-border: #a6dcd8;
+  --pool-weapon-fg: #31497a;
+  --pool-weapon-bg: #e6ebf7;
+  --pool-weapon-border: #becae6;
+  --pool-chronicled-fg: #7d5616;
+  --pool-chronicled-bg: #f5ecd9;
+  --pool-chronicled-border: #dfd0a8;
+
+  --phase-first-fg: #4c631c;
+  --phase-first-bg: #ebf2da;
+  --phase-first-border: #cddba8;
+  --phase-second-fg: #6f3778;
+  --phase-second-bg: #f3e8f5;
+  --phase-second-border: #dcc0e2;
+  --phase-full-fg: #595047;
+  --phase-full-bg: #efece7;
+  --phase-full-border: #d6cfc5;
+
+  --preview-official-fg: #1c5766;
+  --preview-official-bg: #e2eff2;
+  --preview-official-border: #b5d4dc;
+  --preview-forecast-fg: #7a5b08;
+  --preview-forecast-bg: #fcf4d4;
+  --preview-forecast-border: #e8d48c;
 }
 
 @theme inline {
