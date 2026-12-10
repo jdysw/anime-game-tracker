@@ -1,12 +1,12 @@
 "use client";
 
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { gameBadge } from "./calendar-filters";
-import { KIND_BADGE_STYLES, agendaTiming, bannerVersionLabel, scheduleLabel } from "./calendar-types";
+import { agendaTiming } from "./calendar-types";
 import type { Schedule } from "./calendar-types";
+import { ScheduleBadgeStrip } from "./schedule-card-spec";
 
 export default function AgendaPanel({
   initialDate,
@@ -106,7 +106,6 @@ export default function AgendaPanel({
           <ul className="grid grid-cols-1 gap-2 md:grid-cols-3">
             {(agendaExpanded ? displayed : displayed.slice(0, 3)).map((item) => {
               const badge = gameBadge(item.game);
-                const versionLabel = bannerVersionLabel(item);
               return (
                 <li key={item.id}>
                   <button
@@ -133,17 +132,7 @@ export default function AgendaPanel({
                         <i className="inline-block size-1.5 rounded-full bg-[var(--game-accent)]" aria-hidden="true" />
                         {badge.short}
                       </span>
-                      <Badge
-                        variant="outline"
-                        className={cn("rounded px-1.5 py-0 text-[10px] font-semibold", KIND_BADGE_STYLES[item.kind])}
-                      >
-                        {scheduleLabel(item)}
-                      </Badge>
-                        {versionLabel && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                            {versionLabel}
-                          </span>
-                        )}
+                      <ScheduleBadgeStrip item={item} showKind={true} showPreviewStatus={false} />
                     </span>
                   </button>
                 </li>

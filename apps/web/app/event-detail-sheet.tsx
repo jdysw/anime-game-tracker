@@ -12,17 +12,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { gameBadge, labels } from "./calendar-filters";
-import {
-  KIND_BADGE_STYLES,
-  TimelineIcon,
-  bannerVersionLabel,
-  dateRange,
-  detailStatus,
-  scheduleLabel,
-  sourceUrl,
-} from "./calendar-types";
+import { gameBadge } from "./calendar-filters";
+import { TimelineIcon, dateRange, detailStatus, sourceUrl } from "./calendar-types";
 import type { Relations, Schedule, ScheduleChange, SchedulePreview } from "./calendar-types";
+import { ScheduleBadgeStrip } from "./schedule-card-spec";
 
 const statusBadgeStyles = {
   active: "border-[#c4dfc7] bg-[var(--status-ok-bg)] text-[var(--status-ok-fg)]",
@@ -58,7 +51,6 @@ export default function EventDetailSheet({
   const status = selected ? detailStatus(selected, initialDate) : null;
   const badge = selected ? gameBadge(selected.game) : selectedPreview ? gameBadge(selectedPreview.game) : null;
   const officialHref = selected ? sourceUrl(selected.evidence.url) : selectedPreview ? sourceUrl(selectedPreview.url) : "";
-  const versionLabel = selected ? bannerVersionLabel(selected) : selectedPreview ? bannerVersionLabel(selectedPreview) : null;
 
   return (
     <Sheet
@@ -84,17 +76,7 @@ export default function EventDetailSheet({
                       <i className="inline-block size-1.5 rounded-full bg-[var(--game-accent)]" aria-hidden="true" />
                       {selected.game}
                     </span>
-                    <Badge
-                      variant="outline"
-                      className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[selected.kind])}
-                    >
-                      {scheduleLabel(selected)}
-                    </Badge>
-                    {versionLabel && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {versionLabel}
-                      </span>
-                    )}
+                    <ScheduleBadgeStrip item={selected} showKind={true} showPreviewStatus={false} />
                     <Badge
                       variant="outline"
                       className={cn("rounded px-1.5 py-0 text-[10px] font-semibold", statusBadgeStyles[status.tone])}
@@ -349,28 +331,7 @@ export default function EventDetailSheet({
                       <i className="inline-block size-1.5 rounded-full bg-[var(--game-accent)]" aria-hidden="true" />
                       {selectedPreview.game} {selectedPreview.version}
                     </span>
-                    <Badge
-                      variant="outline"
-                      className={cn("rounded px-1.5 py-0 text-[10px] font-bold", KIND_BADGE_STYLES[selectedPreview.kind])}
-                    >
-                      {labels[selectedPreview.kind]}
-                    </Badge>
-                    {versionLabel && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {versionLabel}
-                      </span>
-                    )}
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "rounded px-1.5 py-0 text-[10px] font-semibold",
-                        selectedPreview.status === "forecast"
-                          ? "border-[#e6cfa3] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]"
-                          : "border-border bg-secondary text-primary",
-                      )}
-                    >
-                      {selectedPreview.status === "forecast" ? "预测" : "官方预告"}
-                    </Badge>
+                    <ScheduleBadgeStrip item={selectedPreview} showKind={true} showPreviewStatus={true} />
                   </div>
                   <SheetDescription className="text-xs text-muted-foreground">
                     {selectedPreview.source}
