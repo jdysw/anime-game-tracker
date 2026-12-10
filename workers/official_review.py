@@ -93,7 +93,8 @@ NON_SCHEDULE_OCR_TITLE_RE = re.compile(
 
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
-                           guard_update=None, revision_id=None, include_unrecognized_media=False, use_ocr=False):
+                           guard_update=None, revision_id=None, include_unrecognized_media=False, use_ocr=False,
+                           skip_confirmed=False, ocr_fallback=True):
     with Session(engine) as db:
         source = db.get(Source, source_key)
         query = current_revisions(include_unrecognized_media=include_unrecognized_media).join(Announcement).where(
@@ -131,13 +132,13 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                                  "automation_note": "图片只识别出单侧活动时间，需核对完整时段。"}
                 if candidate not in candidates:
                     candidates.append(candidate)
-        if use_ocr and not candidates and revision.ocr_text and not NON_SCHEDULE_OCR_TITLE_RE.search(revision.title):
+        if use_ocr and ocr_fallback and not candidates and revision.ocr_text and not NON_SCHEDULE_OCR_TITLE_RE.search(revision.title):
             candidates = [{
                 "kind": "activity", "title": revision.title, "title_quote": revision.title,
                 "start": None, "end": None,
                 "automation_note": "图片已识别，但未提取出可自动核验的日程，需查看原图。",
             }]
-        if use_ocr and source is not None and candidates:
+        if (use_ocr or skip_confirmed) and source is not None and candidates:
             game = actual_game_name(source, revision) or source.game
             with Session(engine) as db:
                 confirmed = {

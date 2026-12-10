@@ -286,3 +286,15 @@ def test_endfield_arsenal_publishes_with_chartered_banner_and_fills_deadline(tmp
         assert (detail["schedule"]["ends_on"], detail["schedule"]["ends_at"]) == ("2027-02-03", "11:59")
         assert detail["changes"][0]["evidence"]["url"] == HOME_URL + "news/6200"
     engine.dispose()
+def test_version_activity_extracts_multiple_windows_without_guessing_ends():
+    from workers.endfield_review import version_activity_candidates
+
+    text = (
+        "■ 全新活动\n1.「理智补给」限时活动\n· 活动时间：\n"
+        "2026/12/09 04:00 - 2026/12/16 04:00（服务器时间）\n"
+        "2026/12/31 04:00 - 2027/01/07 04:00（服务器时间）\n"
+        "2.「行军者的报到」馈赠活动\n· 活动时间：2026/12/16 12:00（服务器时间） - 版本更新维护前\n"
+        "■ 活动及玩法更新\n"
+    )
+    items = version_activity_candidates("「穿越甚大蘑境与你相逢」版本更新说明", text)
+    assert [row["start"]["day"] for row in items] == ["2026-12-09", "2026-12-31"]

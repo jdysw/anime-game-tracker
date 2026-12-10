@@ -313,6 +313,35 @@ def _extract_nte_recap_banners(title: str, ocr_text: str, observed_day: date | N
     return extract_profile_banners(OCR_RECAP_PROFILES["nte"][0], title, ocr_text, observed_day)
 
 
+def nte_recap_activity_candidates(title, body, *, observed_day=None):
+    if not RECAP_HINT_RE.search(title):
+        return []
+    section = re.search(r"(?ms)^全新版本活动\s*$\n(.*?)(?=^全新异象巡礼|^版本福利|^新区域|\Z)", body)
+    if not section:
+        return []
+    lines = [line.strip() for line in section[1].splitlines() if line.strip()]
+    candidates = []
+    for index, quote in enumerate(lines):
+        match = SINGLE_WINDOW_RE.match(quote)
+        if not match or not match[1] or not match[6] or not match[9]:
+            continue
+        if not match[4] and "更新后" not in quote:
+            continue
+        names = [name for name in lines[max(0, index - 2):index]
+                 if re.fullmatch(r"[\u3400-\u9fff·]{2,18}", name)
+                 and not name.startswith(("奖励", "活动", "轨外之境"))]
+        if len(names) != 1 or not (window := _build_window(match.groups(), observed_day, quote)):
+            continue
+        candidate = {"kind": "activity", "title": f"「{names[0]}」", "title_quote": names[0], **window}
+        try:
+            candidates.extend(ground_proposals(
+                Proposals.model_validate({"events": [candidate]}), "", title, ocr_text=body,
+            ))
+        except ValueError:
+            continue
+    return candidates
+
+
 def ocr_recap_candidates(
     game_key: str,
     title: str,

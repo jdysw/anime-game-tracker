@@ -198,3 +198,16 @@ def test_generic_ocr_does_not_inherit_the_next_pools_window():
     )
     assert first["start"] is None and first["end"] is None
     assert second["start"]["day"] == "2027-01-08"
+def test_nte_recaps_extract_activity_dates_and_keep_branding_out():
+    from workers.ocr_recap_extract import nte_recap_activity_candidates
+
+    text = "\n".join([
+        "全新版本活动", "异象竞逐", "NEVERNESSTOEVERNESS",
+        "2026年12月17日版本更新后~2027年1月28日05：59:59", "奖励预览",
+        "活力焕能", "2026年12月21日05：00~2027年1月4日04：59:59",
+        "版本福利", "兑换码", "2026年12月11日05：00~2027年1月4日04：59:59",
+    ])
+    rows = nte_recap_activity_candidates("1.6版本前瞻回顾", text)
+    assert [row["title"] for row in rows] == ["「异象竞逐」", "「活力焕能」"]
+    assert rows[0]["start"]["clock"] is None
+    assert rows[1]["end"]["clock"] == "04:59"

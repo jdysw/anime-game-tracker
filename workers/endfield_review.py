@@ -424,6 +424,48 @@ def fill_arsenal_deadlines(engine):
         return updated
 
 
+def version_activity_candidates(title, body, versions=()):
+    if "版本更新说明" not in title:
+        return []
+    section = re.search(r"(?ms)^■\s*全新活动\s*$\n(.*?)(?=^■|\Z)", body)
+    if not section:
+        return []
+    candidates = []
+    for block in re.split(r"(?m)^(?=\d+[.、])", section[1]):
+        heading = re.match(r"^\d+[.、]\s*(「[^」]+」[^\n]*活动)\s*\n", block)
+        if not heading:
+            continue
+        timing = re.search(r"(?m)^\s*·?\s*活动时间[：:]\s*(.*(?:\n(?=\d{4}/)[^\n]*)*)", block)
+        if not timing:
+            continue
+        for quote in timing[1].splitlines():
+            quote = quote.strip()
+            anchors = None
+            try:
+                if match := WINDOW.fullmatch(quote):
+                    start, end = _point(match.groups()[:4], quote), _point(match.groups()[4:], quote)
+                elif match := RELATIVE.fullmatch(quote):
+                    version = _anchor_version(match[1], versions)
+                    if version is None:
+                        continue
+                    start = {"day": version.starts_on, "clock": None, "quote": quote,
+                             "year_inferred": False, "anchored_event_id": version.id}
+                    end = _point(match.groups()[1:], quote)
+                    anchors = {version.id: version.starts_on}
+                else:
+                    continue
+                if end["day"] - start["day"] > timedelta(days=120):
+                    continue
+                activity = heading[1]
+                candidate = {"kind": "activity", "title": activity, "title_quote": activity, "start": start, "end": end}
+                candidates.extend(ground_proposals(
+                    Proposals.model_validate({"events": [candidate]}), body, title, anchored_events=anchors,
+                ))
+            except ValueError:
+                continue
+    return candidates
+
+
 def run_endfield_review(engine):
     ordinary = review_official_source(engine, "endfield-cn", EXTRACTOR, REVIEWER, endfield_candidates)
     reconstruction = review_official_source(
@@ -434,7 +476,11 @@ def run_endfield_review(engine):
         engine, "endfield-cn", ARSENAL_EXTRACTOR, REVIEWER, arsenal_candidates,
         guard_update=_guard_reconstruction_update,
     )
-    result = {key: ordinary[key] + reconstruction[key] + arsenal[key] for key in ordinary}
+    activities = review_official_source(
+        engine, "endfield-cn", "endfield-version-activity-v1", REVIEWER, version_activity_candidates,
+        skip_confirmed=True,
+    )
+    result = {key: ordinary[key] + reconstruction[key] + arsenal[key] + activities[key] for key in ordinary}
     filled = fill_reconstruction_deadlines(engine) + fill_arsenal_deadlines(engine)
     if filled:
         result["deadlines_updated"] = filled
