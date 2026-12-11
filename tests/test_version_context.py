@@ -12,6 +12,30 @@ from apps.api.version_context import VersionContext
 from workers.cn_games_review import cn_official_candidates, wuwa_version_activities
 
 
+def test_ongoing_arknights_story_is_visible_after_opening_but_not_after_ending(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "engine", engine)
+    with Session(engine) as db, db.begin():
+        db.add(Source(key="arknights-cn", game="明日方舟", name="官网", url="https://example.test", region="CN"))
+        db.flush()
+        announcement = Announcement(source_key="arknights-cn", external_id="story", observed_at="2026-12-01")
+        db.add(announcement)
+        db.flush()
+        revision = AnnouncementRevision(announcement_id=announcement.id, digest="story", title="官方公告",
+                                        url="https://example.test/story", body="原文", observed_at="2026-12-01")
+        db.add(revision)
+        db.flush()
+        for key, title in (("story", "SideStory「星星不愿入睡」"), ("maintenance", "版本维护")):
+            db.add(Event(announcement_id=announcement.id, evidence_id=revision.id, event_key=key,
+                         title=title, kind="version", starts_on=date(2026, 12, 2),
+                         ends_on=date(2026, 12, 23), active=True))
+    with TestClient(main.app) as client:
+        rows = client.get("/events", params={"start": "2026-12-11", "end": "2026-12-23", "kind": "version"}).json()
+        assert [row["title"] for row in rows] == ["SideStory「星星不愿入睡」"]
+        assert client.get("/events", params={"start": "2026-12-24", "end": "2026-12-25", "kind": "version"}).json() == []
+
+
 def test_nte_official_phase_applies_to_role_and_arc_pools_without_version_event():
     context = VersionContext([], [])
     source = Source(key="nte-cn-bili", game="异环")

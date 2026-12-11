@@ -72,8 +72,12 @@ def evidence(revision, event_key, excerpt, announcement):
     }
 
 
+def is_story_version(item):
+    return item.kind == "version" and item.title.startswith(("主线", "SideStory", "故事集"))
+
+
 def event_fields(item, *, public_kind: str | None = None):
-    story_period = item.kind == "version" and item.title.startswith(("主线", "SideStory", "故事集"))
+    story_period = is_story_version(item)
     spans_days = item.kind == "version" and not story_period and item.ends_on is not None and item.ends_on > item.starts_on
     excerpt = item.evidence_excerpt or ""
     end_hint = None
@@ -225,8 +229,10 @@ def events(start: date, end: date | None = None,
         rows = []
         for row in db.execute(query.order_by(Event.starts_on, Event.id)):
             ev, src, rev, _ = row
-            # Version updates only count on their release day.
-            if ev.kind == "version" and ev.starts_on < start:
+            # Maintenance and ordinary updates are release-day milestones.
+            if ev.kind == "version" and ev.starts_on < start and not (
+                src.game == "明日方舟" and is_story_version(ev)
+            ):
                 continue
             if not is_public(row, hide_other_activities):
                 continue
