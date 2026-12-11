@@ -111,7 +111,7 @@ def story_version_candidates(title, body):
     candidates = []
     for index, line in enumerate(lines):
         heading = SECTION.sub("", line)
-        if heading == line or "复刻" in heading:
+        if heading == line:
             continue
         story = re.search(r"(SideStory|故事集|主题曲)\s*(?:EP\s*\d+\s*)?[「〖【]([^」〗】]+)[」〗】]", heading, re.I)
         if not story or not re.search(r"开放|开启", heading):
@@ -132,7 +132,8 @@ def story_version_candidates(title, body):
             subtype = label
             if label == "主题曲":
                 subtype = f"主线 {ep[1].replace(' ', '')}" if ep else "主线"
-            row = {"kind": "version", "title": f"{subtype}「{name}」",
+            rerun = "（复刻）" if "复刻" in heading or "复刻" in title and name in title else ""
+            row = {"kind": "version", "title": f"{subtype}「{name}」{rerun}",
                    "title_quote": heading, "start": start, "end": None}
             candidates.extend(ground_proposals(
                 Proposals.model_validate({"events": [row]}), body, title, reference_day=reference,

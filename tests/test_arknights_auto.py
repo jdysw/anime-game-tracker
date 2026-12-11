@@ -8,7 +8,7 @@ from apps.api.models import Announcement, AnnouncementRevision, Event, EventProp
 from workers.arknights_auto import official_candidates, run_auto_review, section_candidates, story_version_candidates
 
 
-def test_story_versions_use_content_opening_and_exclude_reruns():
+def test_story_versions_use_content_opening_and_label_reruns():
     footer = "\n【明日方舟】运营组\n2026年11月27日"
     for heading, time_line, expected in [
         ("全新SideStory「冬日例子」开启", "活动时间：12月02日 12:00 - 12月23日 03:59", "SideStory「冬日例子」"),
@@ -21,7 +21,10 @@ def test_story_versions_use_content_opening_and_exclude_reruns():
         assert item["kind"] == "version" and item["title"] == expected
         assert item["start"]["day"] == "2026-12-02" and item["start"]["clock"] == "12:00"
         assert item["end"] is None
-    assert story_version_candidates("官方活动公告", "一、SideStory「旧活动」复刻开启\n活动时间：12月02日 12:00" + footer) == []
+    for kind in ("SideStory", "故事集", "主题曲"):
+        row, = story_version_candidates("官方活动公告",
+            f"一、{kind}「旧活动」复刻开启\n活动时间：12月02日 12:00" + footer)
+        assert row["kind"] == "version" and row["title"].endswith("（复刻）")
 
 
 def test_official_activity_year_and_ambiguity():
