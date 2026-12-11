@@ -177,3 +177,17 @@ def test_collection_history_pages_preserve_errors_and_partial_success(engine):
         assert older["runs"][1]["error_message"] == "来源返回 HTTP 302"
         assert older["next_before"] is None
         assert older["alerts"] == []
+def test_paused_source_keeps_history_without_active_alerts(engine, monkeypatch):
+    source = "taptap-cn-launches"
+    monkeypatch.setenv("TRACKER_PAUSED_COLLECTION_SOURCES", source + ", community-nte-taptap")
+    run = collection_runs.start_run(engine, source, "old-taptap", 1, "scheduled")
+    collection_runs.finish_run(engine, run, "failed", error_code="http_405")
+    with Session(engine) as db:
+        status = collection_status(db)
+    assert status["alerts"] == []
+    assert status["runs"][0]["error_code"] == "http_405"
+    assert source in status["paused_sources"]
+    result = tasks.ingest_feed.apply(
+        args=(None,), kwargs={"source_key": source, "trigger": "scheduled"}, task_id="previously-queued",
+    ).get()
+    assert result == {"status": "skipped", "reason": "source_paused"}

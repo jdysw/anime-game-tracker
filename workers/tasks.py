@@ -12,6 +12,7 @@ from apps.api.community_forecasts import FEEDS
 from apps.api.db import make_engine
 from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
+from workers.collection_config import paused_collection_sources
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
 from workers.arknights_auto import run_auto_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
@@ -142,6 +143,8 @@ schedule = scheduled_collections(
     ffxiv_interval=int(os.getenv("TRACKER_FFXIV_INTERVAL_SECONDS", "1800")),
     community_forecast_interval=int(os.getenv("TRACKER_COMMUNITY_FORECAST_INTERVAL_SECONDS", "7200")),
 )
+for source_key in paused_collection_sources():
+    schedule.pop(source_key + "-archive", None)
 if "taptap-cn-launches-archive" in schedule:
     schedule["taptap-launches-auto-review"] = {
         "task": "workers.tasks.review_taptap_launches", "schedule": 300, "options": {"expires": 300},
@@ -426,6 +429,8 @@ def review_bilibili_dynamics(game_key):
 
 @app.task(bind=True, max_retries=MAX_RETRIES)
 def ingest_feed(self, location, *, trigger="queued", **source):
+    if trigger == "scheduled" and source["source_key"] in paused_collection_sources():
+        return {"status": "skipped", "reason": "source_paused"}
     engine = make_engine()
     try:
         task_id = self.request.id or str(uuid4())

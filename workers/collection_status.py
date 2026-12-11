@@ -8,6 +8,7 @@ from apps.api.banner_previews import OFFICIAL_SOURCES, PREVIEWS
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, EventProposalReview, ManualPreview, Source
 from workers.collection_runs import RUN_TIMEOUT, error_message, timestamp
+from workers.collection_config import paused_collection_sources
 from apps.api.title_normalization import resolve_public_kind
 
 
@@ -178,6 +179,8 @@ def collection_status(db, *, before=None):
         latest.c.started_at, latest.c.finished_at, latest.c.status, latest.c.error_code, latest.c.counts,
     ).where(latest.c.position == 1).order_by(latest.c.id.desc())
     results = [describe(row) for row in db.execute(latest_results).mappings()]
+    paused = paused_collection_sources()
+    current_results = [row for row in results if row["source_key"] not in paused]
     discovery = db.execute(query.where(
         run.source_key == "launch-discovery-cn", run.status == "succeeded",
     ).order_by(run.id.desc()).limit(1)).mappings().first()
@@ -196,8 +199,9 @@ def collection_status(db, *, before=None):
     return {
         "runs": [describe(row) for row in history[:30]],
         "next_before": history[29]["id"] if len(history) > 30 else None,
-        "recent_successes": [row for row in results if row["status"] == "succeeded"],
-        "alerts": [row for row in results if row["status"] != "succeeded"],
+        "recent_successes": [row for row in current_results if row["status"] == "succeeded"],
+        "alerts": [row for row in current_results if row["status"] != "succeeded"],
+        "paused_sources": sorted(paused),
         "launch_discovery": describe(discovery) if discovery else None,
         "launch_leads": recent_launch_leads(db) if before is None else [],
         "bilibili_ocr": ocr,

@@ -646,7 +646,7 @@ export default function ReviewDesk() {
             {collection ? collection.alerts.length : "—"}
           </strong>
           <span className="text-xs text-muted-foreground">
-            {collection?.alerts.length ? "点击查看异常详情" : "全部采集源运行正常"}
+            {collection?.alerts.length ? "点击查看异常详情" : "启用的采集源暂无未恢复告警"}
           </span>
         </button>
 

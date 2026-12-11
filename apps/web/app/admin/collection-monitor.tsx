@@ -79,6 +79,7 @@ export type CollectionStatus = {
   launch_leads?: LaunchLead[];
   bilibili_ocr?: Partial<Record<"pending" | "queued" | "retry" | "done" | "partial" | "empty" | "failed", number>>;
   coverage_gaps?: CoverageGap[];
+  paused_sources?: string[];
 };
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -202,6 +203,11 @@ export default function CollectionMonitor({
 
         {status && (
           <>
+            {Boolean(status.paused_sources?.length) && (
+              <p className="text-xs text-muted-foreground" role="status">
+                已停用 · {status.paused_sources?.map(sourceLabel).join("、")}
+              </p>
+            )}
             {status.alerts.length > 0 && (
               <section
                 className="rounded-xl border border-[#ecc7bf] bg-[var(--status-danger-bg)] p-4 text-[var(--status-danger-fg)]"

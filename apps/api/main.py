@@ -410,6 +410,7 @@ def _event_relations(db, event_id, hide_other_activities, *, row=None, context=N
 @app.get("/health/collectors")
 def collector_health():
     from apps.api.models import CollectionRun
+    from workers.collection_config import paused_collection_sources
     from workers.collectors.gacha_core import load_gacha_core_health
 
     with Session(engine) as db:
@@ -440,6 +441,7 @@ def collector_health():
             pending_by_source[source_key] = unresolved
 
         runs_summary = []
+        paused = paused_collection_sources()
         for source_key, game in sorted(source_games.items()):
             last = db.scalar(
                 select(CollectionRun)
@@ -450,7 +452,7 @@ def collector_health():
             entry = {
                 "source_key": source_key,
                 "game": game,
-                "status": last.status if last else "never",
+                "status": "paused" if source_key in paused else last.status if last else "never",
                 "finished_at": last.finished_at if last else None,
                 "error_code": last.error_code if last else None,
             }

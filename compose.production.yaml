@@ -65,6 +65,7 @@ services:
     <<: *backend
     environment:
       <<: *database
+      TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-taptap-cn-launches,community-nte-taptap}"
       TRACKER_ADMIN_USER: "${TRACKER_ADMIN_USER:-}"
       TRACKER_ADMIN_TOKEN: "${TRACKER_ADMIN_TOKEN:-}"
     depends_on:
@@ -82,6 +83,7 @@ services:
     <<: *backend
     environment:
       <<: [*database, *queue]
+      TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-taptap-cn-launches,community-nte-taptap}"
       TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
       TRACKER_R2_ENDPOINT: "${TRACKER_R2_ENDPOINT:-}"
       TRACKER_R2_ACCESS_KEY_ID: "${TRACKER_R2_ACCESS_KEY_ID:-}"
@@ -107,6 +109,7 @@ services:
     <<: *backend
     environment:
       <<: *queue
+      TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-taptap-cn-launches,community-nte-taptap}"
       TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
       TRACKER_OCR_ENABLED: "${TRACKER_OCR_ENABLED:-1}"
       TRACKER_GACHA_CORE_GAMES: "${TRACKER_GACHA_CORE_GAMES:-r1999,nte}"
