@@ -121,9 +121,12 @@ def story_version_candidates(title, body):
         label, name = story.groups()
         boundary = next((i for i in range(index + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
         following = lines[index + 1:boundary]
-        time_line = next((x for x in following if re.match(r"^(?:活动|关卡开放|开放)时间[：:]", x)), "")
-        if label == "主题曲" and not time_line:
-            time_line = next((x for x in following[:4] if x.startswith("活动说明：") and name in x), "")
+        time_line = ""
+        if label == "主题曲":
+            time_line = next((x for x in following[:4] if x.startswith("活动说明：") and name in x
+                              and STORY_WINDOW.search(x)), "")
+        if not time_line:
+            time_line = next((x for x in following if re.match(r"^(?:活动|关卡开放|开放)时间[：:]", x)), "")
         match = re.search(rf"{DAY}\s*{TIME}", time_line)
         if not match:
             continue
@@ -156,7 +159,12 @@ def run_story_version_review(engine):
             .join(Announcement, Event.announcement_id == Announcement.id)
             .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
             .where(Announcement.source_key == "arknights-cn", Event.kind == "version", Event.active.is_(True),
-                   Event.ends_on.is_(None)).order_by(Event.id).with_for_update(of=Event))
+                   (Event.ends_on.is_(None) | Event.title.startswith("主线")),
+                   select(EventProposalReview.id).join(EventProposalBatch).where(
+                       EventProposalReview.event_id == Event.id,
+                       EventProposalReview.reviewer == OPERATOR,
+                       EventProposalBatch.extractor == "arknights-story-version-v1",
+                   ).exists()).order_by(Event.id).with_for_update(of=Event))
         for event, revision in rows:
             if not event.title.startswith(("主线", "SideStory", "故事集")):
                 continue
@@ -166,7 +174,10 @@ def run_story_version_review(engine):
             if len(matches) != 1:
                 continue
             end = matches[0]["end"]
-            event.ends_on, event.ends_at = date.fromisoformat(end["day"]), end["clock"]
+            deadline = (date.fromisoformat(end["day"]), end["clock"])
+            if (event.ends_on, event.ends_at) == deadline:
+                continue
+            event.ends_on, event.ends_at = deadline
             event.evidence_excerpt = end["quote"]
             record(db, event, revision.id, active=True)
             filled += 1

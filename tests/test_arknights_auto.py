@@ -34,6 +34,14 @@ def test_historical_arknights_notice_uses_signature_year():
     assert announcement_reference_day(text, "2026-12-11T12:54:17+00:00").isoformat() == "2026-03-05"
 
 
+def test_main_story_uses_premiere_end_before_later_shop_window():
+    body = ("一、主题曲「相变临界」开放\n"
+            "活动说明：05月01日 12:00 - 05月15日 03:59期间，主题曲EP17〖相变临界〗关卡门槛将限时降低\n"
+            "开放时间：05月01日 12:00 - 05月22日 03:59\n【明日方舟】运营组\n2026年04月25日")
+    row, = story_version_candidates("周年庆活动预告", body)
+    assert row["end"]["day"] == "2026-05-15"
+
+
 def test_official_activity_year_and_ambiguity():
     title = "[活动预告]SideStory「冬日例子」限时活动即将开启"
     body = "一、SideStory「冬日例子」开启\n活动时间：12月31日 12:00 - 01月02日 03:59\n【明日方舟】运营组\n2026年12月20日"
