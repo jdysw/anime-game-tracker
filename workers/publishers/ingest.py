@@ -60,6 +60,8 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
             raise ValueError("真实公告应先归档")
         if collector == "re1999_weibo":
             items = asyncio.run(read_re1999_weibo(article_url=location, skipped_articles=skipped_articles))
+        elif collector == "arknights" and location:
+            items = asyncio.run(read_arknights_news(article_url=location))
         elif collector == "silverpalace_launch":
             items = asyncio.run(read_silverpalace_launch(skipped_articles=skipped_articles))
         elif collector in readers:
