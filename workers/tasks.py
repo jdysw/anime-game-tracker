@@ -14,7 +14,7 @@ from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
 from workers.collection_config import paused_collection_sources
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
-from workers.arknights_auto import run_auto_review
+from workers.arknights_auto import run_auto_review, run_story_version_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
@@ -251,7 +251,9 @@ app.conf.update(
 def review_arknights():
     engine = make_engine()
     try:
-        return run_auto_review(engine)
+        result = run_auto_review(engine)
+        story = run_story_version_review(engine)
+        return {**result, "story_versions_published": story["published"], "story_versions_needing_review": story["needs_review"]}
     finally:
         engine.dispose()
 

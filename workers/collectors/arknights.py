@@ -67,9 +67,11 @@ def parse_article(soup: BeautifulSoup, cid: str) -> CollectedAnnouncement:
     )
 
 
-async def read_arknights_news() -> list[CollectedAnnouncement]:
+async def read_arknights_news(*, article_url=None) -> list[CollectedAnnouncement]:
+    if article_url and not re.fullmatch(re.escape(NEWS_URL) + r"/[0-9]+", article_url):
+        raise ValueError("只接受国服官网公告链接")
     return await read_official_pages(
         NEWS_URL, ARKNIGHTS_SOURCE["source_name"],
-        lambda soup: [f"{NEWS_URL}/{cid}" for cid in latest_ids(soup)],
+        lambda soup: [article_url] if article_url else [f"{NEWS_URL}/{cid}" for cid in latest_ids(soup)],
         lambda soup, url: parse_article(soup, url.rsplit("/", 1)[-1]), ARTICLE_LIMIT,
     )

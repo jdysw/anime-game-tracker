@@ -101,6 +101,56 @@ def official_candidates(title, body):
         return [entry]
 
 
+def story_version_candidates(title, body):
+    if "结束公告" in title or CANCEL.search(body):
+        return []
+    lines = body.splitlines()
+    reference = published_date(lines)
+    if reference is None:
+        return []
+    candidates = []
+    for index, line in enumerate(lines):
+        heading = SECTION.sub("", line)
+        if heading == line or "复刻" in heading:
+            continue
+        story = re.search(r"(SideStory|故事集|主题曲)\s*(?:EP\s*\d+\s*)?[「〖【]([^」〗】]+)[」〗】]", heading, re.I)
+        if not story or not re.search(r"开放|开启", heading):
+            continue
+        label, name = story.groups()
+        boundary = next((i for i in range(index + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
+        following = lines[index + 1:boundary]
+        time_line = next((x for x in following if re.match(r"^(?:活动|关卡开放|开放)时间[：:]", x)), "")
+        if label == "主题曲" and not time_line:
+            time_line = next((x for x in following[:4] if x.startswith("活动说明：") and name in x), "")
+        match = re.search(rf"{DAY}\s*{TIME}", time_line)
+        if not match:
+            continue
+        quote = match[0]
+        try:
+            start = point(*match.groups(), quote, reference)
+            ep = re.search(r"主题曲\s*(EP\s*\d+)", "\n".join([heading, *following[:4]]), re.I)
+            subtype = label
+            if label == "主题曲":
+                subtype = f"主线 {ep[1].replace(' ', '')}" if ep else "主线"
+            row = {"kind": "version", "title": f"{subtype}「{name}」",
+                   "title_quote": heading, "start": start, "end": None}
+            candidates.extend(ground_proposals(
+                Proposals.model_validate({"events": [row]}), body, title, reference_day=reference,
+            ))
+        except ValueError:
+            continue
+    return candidates
+
+
+def run_story_version_review(engine):
+    from workers.official_review import review_official_source
+
+    return review_official_source(
+        engine, "arknights-cn", "arknights-story-version-v1", OPERATOR, story_version_candidates,
+        skip_confirmed=True,
+    )
+
+
 SIX_STAR_LINE = re.compile(r"^★{6}[：:]\s*([^\n]+)$")
 FIVE_STAR_LINE = re.compile(r"^★{5}[：:]\s*([^\n]+)$")
 

@@ -5,7 +5,23 @@ from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventRevision, Source
-from workers.arknights_auto import official_candidates, run_auto_review, section_candidates
+from workers.arknights_auto import official_candidates, run_auto_review, section_candidates, story_version_candidates
+
+
+def test_story_versions_use_content_opening_and_exclude_reruns():
+    footer = "\n【明日方舟】运营组\n2026年11月27日"
+    for heading, time_line, expected in [
+        ("全新SideStory「冬日例子」开启", "活动时间：12月02日 12:00 - 12月23日 03:59", "SideStory「冬日例子」"),
+        ("故事集「冬日例子」限时开启", "关卡开放时间：12月02日 12:00 - 12月09日 03:59", "故事集「冬日例子」"),
+        ("主题曲「相变临界」开放", "活动说明：12月02日 12:00 - 12月16日 03:59期间，主题曲EP17〖相变临界〗关卡门槛将限时降低",
+         "主线 EP17「相变临界」"),
+    ]:
+        body = f"一、{heading}\n{time_line}\n二、限时商店\n开放时间：12月03日 04:00" + footer
+        item, = story_version_candidates("官方活动公告", body)
+        assert item["kind"] == "version" and item["title"] == expected
+        assert item["start"]["day"] == "2026-12-02" and item["start"]["clock"] == "12:00"
+        assert item["end"] is None
+    assert story_version_candidates("官方活动公告", "一、SideStory「旧活动」复刻开启\n活动时间：12月02日 12:00" + footer) == []
 
 
 def test_official_activity_year_and_ambiguity():

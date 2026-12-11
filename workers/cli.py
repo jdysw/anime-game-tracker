@@ -78,7 +78,7 @@ def main():
     official = args.pop("official")
     source_fields = ("source_key", "source_name", "game", "source_url")
     if official:
-        if ((location and official != "re1999_weibo") or args["publish_structured"]
+        if ((location and official not in {"re1999_weibo", "arknights"}) or args["publish_structured"]
                 or any(args[key] is not None for key in source_fields)):
             parser.error("固定来源选项不可与来源参数或样例发布选项同时使用")
         sources = {
