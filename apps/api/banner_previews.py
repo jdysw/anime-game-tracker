@@ -40,6 +40,7 @@ class SchedulePreview:
     official: bool = False
     community_feed: str | None = None
     source_checked_at: str | None = None
+    anchor_undated: bool = True
 
 
 def load_catalog(path=Path(__file__).with_name("banner_preview_catalog.toml")):
@@ -671,7 +672,7 @@ def schedule_previews(rows, announcements, active, catalog):
                     announced_on, starts_at, ends_on, ends_at = window
                     estimated_on = None
                     estimate = None
-            if preview.kind == "banner" and not announced_on:
+            if preview.kind == "banner" and preview.anchor_undated and not announced_on:
                 anchor = anchors.get((preview.game, preview.version))
                 if anchor:
                     anchor_day, anchor_kind, anchor_announced = anchor

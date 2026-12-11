@@ -18,6 +18,7 @@ from workers.collectors.gacha_core import read_gacha_core
 from workers.collectors.genshin import read_genshin_news
 from workers.collectors.launch_calendar import discover_launches
 from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
+from workers.collectors.starrail_special import read_starrail_special
 from workers.collectors.nte import read_nte_news
 from workers.collectors.promilia import read_promilia_news
 from workers.collectors.re1999 import read_re1999_news
@@ -55,7 +56,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
     sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}
     bili_dyn_by_collector = {src["collector"]: gkey for gkey, src in BILIBILI_DYNAMIC_SOURCES.items()}
     if (collector in readers or collector in MIHOYO_SOURCES or collector in sra_by_collector
-            or collector in bili_dyn_by_collector or collector == "community_forecasts"):
+            or collector in bili_dyn_by_collector or collector in {"community_forecasts", "starrail_special"}):
         if publish_structured:
             raise ValueError("真实公告应先归档")
         if collector == "re1999_weibo":
@@ -68,6 +69,8 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
             items = asyncio.run(readers[collector]())
         elif collector == "community_forecasts":
             items = asyncio.run(read_community_forecasts(source_key))
+        elif collector == "starrail_special":
+            items = asyncio.run(read_starrail_special(engine))
         elif collector in sra_by_collector:
             items = asyncio.run(read_sra_activities(sra_by_collector[collector]))
         elif collector in bili_dyn_by_collector:

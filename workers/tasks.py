@@ -25,6 +25,7 @@ from workers.collectors.gacha_core import GACHA_CORE_SOURCE, run_gacha_core_self
 from workers.collectors.genshin import GENSHIN_SOURCE
 from workers.collectors.launch_calendar import DISCOVERY_SOURCE
 from workers.collectors.mihoyo import MIHOYO_SOURCES
+from workers.collectors.starrail_special import SOURCE as STARRAIL_SPECIAL_SOURCE
 from workers.collectors.nte import NTE_SOURCE
 from workers.collectors.promilia import PROMILIA_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
@@ -77,13 +78,14 @@ def scheduled_collections(
     re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
     taptap_launches_interval=0, bilibili_livestreams_interval=0,
     sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0, gacha_core_interval=0, ffxiv_interval=0,
-    community_forecast_interval=0,
+    community_forecast_interval=0, starrail_special_interval=0,
 ):
     schedule = {}
     entries = [
         (ARKNIGHTS_SOURCE, interval),
         (ENDFIELD_SOURCE, endfield_interval),
         (MIHOYO_SOURCES["starrail"], starrail_interval),
+        (STARRAIL_SPECIAL_SOURCE, starrail_special_interval),
         (MIHOYO_SOURCES["zzz"], zzz_interval),
         (GENSHIN_SOURCE, genshin_interval),
         (WUWA_SOURCE, wuwa_interval),
@@ -142,6 +144,7 @@ schedule = scheduled_collections(
     gacha_core_interval=int(os.getenv("TRACKER_GACHA_CORE_INTERVAL_SECONDS", "3600")),
     ffxiv_interval=int(os.getenv("TRACKER_FFXIV_INTERVAL_SECONDS", "1800")),
     community_forecast_interval=int(os.getenv("TRACKER_COMMUNITY_FORECAST_INTERVAL_SECONDS", "7200")),
+    starrail_special_interval=int(os.getenv("TRACKER_STARRAIL_SPECIAL_INTERVAL_SECONDS", "1800")),
 )
 for source_key in paused_collection_sources():
     schedule.pop(source_key + "-archive", None)

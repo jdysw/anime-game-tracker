@@ -304,6 +304,8 @@ def _schedule_preview_rows(today, kind=None, *, include_cycle_estimates=False):
 
 
 def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=False):
+    from workers.collectors.starrail_special import SOURCE as special_source, picture_opening, topic_payload
+
     latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     snapshots = db.execute(
         select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
@@ -317,6 +319,31 @@ def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=Fal
         for item in db.scalars(select(ForecastDecision))
     }
     catalog = with_community_updates(snapshots, decisions)
+    if kind != "version":
+        topics = db.scalars(select(AnnouncementRevision).join(Announcement).where(
+            Announcement.source_key == special_source["source_key"],
+            AnnouncementRevision.id.in_(latest_revisions),
+        ).order_by(AnnouncementRevision.id.desc()))
+        seen_specials = set()
+        for revision in topics:
+            data = topic_payload(revision.body)
+            if not data or data["version"] in seen_specials:
+                continue
+            seen_specials.add(data["version"])
+            observed = date.fromisoformat(data["observed_day"])
+            expires = observed + timedelta(days=65)
+            if today > expires:
+                continue
+            for index, pool in enumerate(data["pools"]):
+                catalog.append(SchedulePreview(
+                    id=f"starrail-special-{data['version']}-{index}", game=special_source["game"],
+                    version=data["version"], title=pool["title"], aliases=(pool["target"],),
+                    earliest=observed.isoformat(), latest=expires.isoformat(),
+                    source=special_source["source_name"], url=revision.url,
+                    pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=False,
+                    announced_on=picture_opening((revision.ocr_images or {}).get(pool.get("picture")), observed),
+                    estimate="具体跃迁时段待官方公告",
+                ))
     for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
         if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:
             continue

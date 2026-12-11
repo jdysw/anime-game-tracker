@@ -277,7 +277,8 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now
                      ocr_retry_at=retry_at, ocr_images=images))
             if not result.rowcount:
                 continue
-            if status in ("done", "partial") and combined and not source_key.endswith("-cn-bili"):
+            if (status in ("done", "partial") and combined and not source_key.endswith("-cn-bili")
+                    and source_key != "starrail-cn-special"):
                 candidate = {
                     "kind": "activity",
                     "title": rev.title,

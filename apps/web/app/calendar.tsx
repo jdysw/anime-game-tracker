@@ -445,7 +445,8 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
     listSyncHealthy,
   ).filter((item) => {
     const day = timelineDay(item, listFrom);
-    if (!day || day < listFrom || day >= listEnd) return false;
+    if (day ? day < listFrom || day >= listEnd
+      : item.status !== "official_preview" || item.source !== "星穹铁道国服版本专题") return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
     return (
       (!filters.kinds.length || filters.kinds.includes(item.kind)) &&
