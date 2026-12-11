@@ -90,25 +90,23 @@ function CurrentVersionsPanel({
             const span = versionSpanText(item, { compact: true }) ?? item.starts_on;
             const startsToday = item.starts_on === today;
             const displayTitle = formatVersionCardTitle(item);
+            const badge = gameBadge(item.game);
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelectEvent(item)}
-                title={displayTitle}
-                className="flex min-w-0 items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5 text-left transition hover:border-border hover:bg-muted/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                title={`${item.game} · ${displayTitle}`}
+                className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-2 text-left transition hover:border-border hover:bg-muted/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <TimelineIcon game={item.game} iconUrl={item.icon_url} className="size-6 shrink-0 rounded-md" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-1.5">
-                    {item.game === "明日方舟" && (
-                      <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">
-                        {gameBadge(item.game).short}
-                      </span>
-                    )}
-                    <span className="truncate text-xs font-bold text-foreground">{displayTitle}</span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="line-clamp-2 break-words text-xs leading-snug font-bold text-foreground">
+                    {displayTitle}
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-semibold text-foreground/75">{badge.short}</span>
+                    <span aria-hidden="true">·</span>
                     <span className="truncate">{span}</span>
                     {startsToday && (
                       <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-semibold text-primary">

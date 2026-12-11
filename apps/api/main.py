@@ -271,7 +271,8 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
                         resolved_name = _ffxiv_minor_name(minor_match.group(1))
                 if resolved_name:
                     qual = re.search(r"（(?:预计|暂定|待定)）$", item["title"])
-                    item["title"] = f"{ver}版本「{resolved_name}」" + (qual.group(0) if qual else "")
+                    keep_qual = "" if gname == "最终幻想14" else (qual.group(0) if qual else "")
+                    item["title"] = f"{ver}版本「{resolved_name}」" + keep_qual
         end_day, is_est = resolve_version_end(
             ev,
             gname,
