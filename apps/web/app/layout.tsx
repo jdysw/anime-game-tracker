@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "星历 · 国服二游日历",
-  description: "追踪国服二游的新游开服、版本更新、前瞻直播、卡池排期与限时活动。",
+  description: "追踪国服二游的新游开服、版本、前瞻直播、卡池排期与限时活动。",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

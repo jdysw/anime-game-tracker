@@ -47,7 +47,11 @@ import EventDetailSheet from "./event-detail-sheet";
 import TimelineList from "./timeline-list";
 
 async function getSchedules(start: string, end: string | null, signal: AbortSignal): Promise<Schedule[]> {
-  const query = new URLSearchParams({ start, hide_other_activities: "false" });
+  const query = new URLSearchParams({
+    start,
+    hide_other_activities: "false",
+    include_ongoing_versions: "true",
+  });
   if (end) query.set("end", end);
   const response = await fetch("/backend/events?" + query, { signal, cache: "no-store" });
   if (!response.ok) throw new Error();
@@ -635,6 +639,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
               ) : (
                 <TimelineList
                   months={months}
+                  today={listFrom}
                   onSelectEvent={(item) => void selectEvent(item)}
                   onSelectPreview={selectPreview}
                 />

@@ -11,7 +11,7 @@ import gameRegistry from "./game-registry.generated.json";
 
 export const labels = {
   launch: "开服",
-  version: "版本更新",
+  version: "版本",
   livestream: "前瞻直播",
   banner: "卡池",
   activity: "限时活动",
@@ -160,7 +160,7 @@ export default function CalendarFilters({
             <button
               type="button"
               aria-pressed={!filters.kinds.length}
-              title="展示开服、版本更新、前瞻直播与卡池（限时活动单独查看）"
+              title="展示开服、版本、前瞻直播与卡池（限时活动单独查看）"
               onClick={() => onChange({ ...filters, kinds: [] })}
               className={cn(
                 filterChipClass,

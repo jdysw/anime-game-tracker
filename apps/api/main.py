@@ -36,7 +36,12 @@ from apps.api.models import (
     Source,
 )
 from apps.api.version_context import LOOKBACK, PERMANENT_BANNER, VersionContext, banner_phase_from_text
-from apps.api.version_cycles import estimate_cycle_versions
+from apps.api.version_cycles import (
+    estimate_cycle_versions,
+    estimate_preview_version_end,
+    is_major_version_event,
+    resolve_version_end,
+)
 from workers.version_evidence import version_number, version_phase
 
 app = FastAPI(title="国服二游资讯聚合")
@@ -193,10 +198,59 @@ def schedule_context(db, start, end, query=None):
     )
 
 
+def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], previews: list[dict]):
+    version_items = [item for item in result if item["kind"] == "version"]
+    if not version_items:
+        return
+    min_start = min(item["starts_on"] for item in version_items)
+    max_start = max(item["starts_on"] for item in version_items)
+    span_rows = db.execute(active_schedules().where(
+        Event.kind.in_(("version", "activity")),
+        Event.starts_on >= min_start,
+        Event.starts_on <= max_start + timedelta(days=120),
+    )).all()
+    major_starts_by_game: dict[str, list[date]] = defaultdict(list)
+    activities_by_game: dict[str, list[tuple[date, date | None]]] = defaultdict(list)
+    for ev, src, rev, _ in span_rows:
+        gname = display_game_name(src, rev)
+        if ev.kind == "version" and is_major_version_event(ev, gname):
+            major_starts_by_game[gname].append(ev.starts_on)
+        elif ev.kind == "activity":
+            activities_by_game[gname].append((ev.starts_on, ev.ends_on))
+    preview_days_by_game: dict[str, list[date]] = defaultdict(list)
+    for preview in previews:
+        if preview.get("kind") != "version" or preview.get("status") != "official_preview":
+            continue
+        day_str = preview.get("announced_on")
+        if day_str:
+            try:
+                preview_days_by_game[preview["game"]].append(date.fromisoformat(day_str))
+            except ValueError:
+                continue
+    for item in version_items:
+        row = rows_by_id.get(item["id"])
+        if not row:
+            continue
+        ev = row[0]
+        gname = item["game"]
+        major = is_major_version_event(ev, gname)
+        end_day, is_est = resolve_version_end(
+            ev,
+            gname,
+            same_game_major_starts=major_starts_by_game.get(gname, []),
+            same_game_activities=activities_by_game.get(gname, []),
+            next_preview_days=preview_days_by_game.get(gname, []),
+        )
+        item["is_major_version"] = major
+        item["version_ends_on"] = end_day.isoformat() if end_day else None
+        item["version_ends_estimated"] = is_est
+
+
 @app.get("/events")
 def events(start: date, end: date | None = None,
            kind: Literal["launch", "version", "livestream", "banner", "activity"] | None = None,
-           hide_other_activities: bool = False):
+           hide_other_activities: bool = False,
+           include_ongoing_versions: bool = False):
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
     end = end or (start + timedelta(days=min(100, (date.max - start).days)))
@@ -217,8 +271,16 @@ def events(start: date, end: date | None = None,
         Event.evidence_excerpt.contains("特许寻访"),
         Event.starts_on >= start - timedelta(days=90),
     )
+    ongoing_version_clause = and_(
+        Event.kind == "version",
+        Event.starts_on >= start - timedelta(days=90),
+        Event.starts_on < start,
+    )
+    date_clauses = [func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction, open_arsenal]
+    if include_ongoing_versions and kind in (None, "version"):
+        date_clauses.append(ongoing_version_clause)
     query = active_schedules().where(
-        or_(func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction, open_arsenal),
+        or_(*date_clauses),
         Event.starts_on < end,
     )
     if kind in ("launch", "version", "livestream"):
@@ -229,26 +291,50 @@ def events(start: date, end: date | None = None,
         rows = []
         for row in db.execute(query.order_by(Event.starts_on, Event.id)):
             ev, src, rev, _ = row
+            gname = display_game_name(src, rev)
             # Maintenance and ordinary updates are release-day milestones.
-            if ev.kind == "version" and ev.starts_on < start and not (
-                src.game == "明日方舟" and is_story_version(ev)
-            ):
-                continue
+            if ev.kind == "version" and ev.starts_on < start:
+                is_arknights_story = src.game == "明日方舟" and is_story_version(ev)
+                if not is_arknights_story and not (include_ongoing_versions and is_major_version_event(ev, gname)):
+                    continue
             if not is_public(row, hide_other_activities):
                 continue
-            if kind in ("banner", "activity") and public_kind_for(ev, display_game_name(src, rev)) != kind:
+            if kind in ("banner", "activity") and public_kind_for(ev, gname) != kind:
                 continue
             rows.append(row)
         if not rows:
             return []
         earliest = min(row[0].starts_on for row in rows)
         context = schedule_context(db, earliest, max(row[0].starts_on for row in rows))
+        rows_by_id = {row[0].id: row for row in rows}
         result = [
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
-    if any(item["kind"] in {"banner", "version"} for item in result):
-        apply_confirmed_preview_metadata(result, _schedule_preview_rows(start))
+        previews = _schedule_preview_rows(start) if any(item["kind"] in {"banner", "version"} for item in result) else []
+        if previews:
+            apply_confirmed_preview_metadata(result, previews)
+        _attach_version_spans(db, rows_by_id, result, previews)
+        if include_ongoing_versions:
+            latest_started_by_game: dict[str, date] = {}
+            for item in result:
+                if item["kind"] == "version" and item.get("is_major_version") and item["starts_on"] <= start:
+                    prev = latest_started_by_game.get(item["game"])
+                    if prev is None or item["starts_on"] > prev:
+                        latest_started_by_game[item["game"]] = item["starts_on"]
+            filtered = []
+            for item in result:
+                if item["kind"] == "version" and item["starts_on"] < start:
+                    row = rows_by_id.get(item["id"])
+                    is_arknights_story = bool(row and row[1].game == "明日方舟" and is_story_version(row[0]))
+                    if not is_arknights_story:
+                        ver_end = item.get("version_ends_on")
+                        if not ver_end or ver_end < start.isoformat():
+                            continue
+                        if item["starts_on"] < latest_started_by_game.get(item["game"], item["starts_on"]):
+                            continue
+                filtered.append(item)
+            result = filtered
     return result
 
 
@@ -440,6 +526,13 @@ def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=Fal
             Event.starts_on >= today - timedelta(days=90),
         )).all()
         previews.extend(estimate_cycle_versions(recent_versions, previews, today))
+    for preview in previews:
+        if preview.get("kind") == "version" and not preview.get("version_ends_on"):
+            raw_start = preview.get("announced_on") or preview.get("estimated_on") or preview.get("starts_on")
+            start_iso = raw_start.isoformat() if isinstance(raw_start, date) else raw_start
+            ver_end, is_est = estimate_preview_version_end(preview["game"], start_iso)
+            preview["version_ends_on"] = ver_end
+            preview["version_ends_estimated"] = is_est
     return previews
 
 
@@ -465,7 +558,10 @@ def _event_relations(db, event_id, hide_other_activities, *, row=None, context=N
         context = schedule_context(db, event.starts_on, event.starts_on, query)
     if event.kind == "activity":
         parent = context.for_activity(row)
-        return {"version": schedule(parent, context) if parent else None, "activities": [], "phases": [], "sources": []}
+        parent_schedule = schedule(parent, context) if parent else None
+        if parent_schedule and parent:
+            _attach_version_spans(db, {parent[0].id: parent}, [parent_schedule], [])
+        return {"version": parent_schedule, "activities": [], "phases": [], "sources": []}
     canonical = context.canonical[event.id]
     primary = canonical[0]
     parent = context.for_phase(canonical)
@@ -473,13 +569,25 @@ def _event_relations(db, event_id, hide_other_activities, *, row=None, context=N
         Event.kind == "activity", Event.starts_on >= primary.starts_on,
         Event.starts_on <= primary.starts_on + LOOKBACK,
     ).order_by(Event.starts_on, Event.id))
+    parent_schedule = schedule(parent, context) if parent else None
+    phase_rows = [
+        phase for phase in context.by_game[game]
+        if (match := context.for_phase(phase)) and match[0].id == primary.id
+    ]
+    phase_schedules = [schedule(phase, context) for phase in phase_rows]
+    span_rows_by_id = {phase[0].id: phase for phase in phase_rows}
+    span_items = list(phase_schedules)
+    if parent_schedule and parent:
+        span_rows_by_id[parent[0].id] = parent
+        span_items.append(parent_schedule)
+    if span_items:
+        _attach_version_spans(db, span_rows_by_id, span_items, [])
     return {
-        "version": schedule(parent, context) if parent else None,
+        "version": parent_schedule,
         "activities": [schedule(activity, context) for activity in activities
                        if is_public(activity, hide_other_activities) and (match := context.for_activity(activity))
                        and match[0].id == primary.id],
-        "phases": [schedule(phase, context) for phase in context.by_game[game]
-                   if (match := context.for_phase(phase)) and match[0].id == primary.id],
+        "phases": phase_schedules,
         "sources": [evidence(other[2], other[0].event_key, other[0].evidence_excerpt, other[3])
                     for other in context.same_version_sources[primary.id]],
     }
@@ -646,5 +754,8 @@ def event_detail(event_id: int):
         relations = _event_relations(db, event_id, False, row=row, context=context)
         changes = _event_history(db, event_id, False, row=row)
         if item["kind"] in {"banner", "version"}:
-            apply_confirmed_preview_metadata([item], _read_schedule_previews(db, event.starts_on, item["kind"]))
+            previews = _read_schedule_previews(db, event.starts_on, item["kind"])
+            apply_confirmed_preview_metadata([item], previews)
+            if item["kind"] == "version":
+                _attach_version_spans(db, {event.id: row}, [item], previews)
         return {"status": "available", "schedule": item, "relations": relations, "changes": changes}

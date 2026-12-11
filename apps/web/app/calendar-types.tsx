@@ -39,6 +39,9 @@ export type Schedule = {
   banner_phase?: "上半" | "下半" | "同期" | null;
   activity_type?: "banner" | "other" | null;
   pool_type?: PoolType | null;
+  is_major_version?: boolean;
+  version_ends_on?: string | null;
+  version_ends_estimated?: boolean;
 };
 
 export type Relations = {
@@ -68,6 +71,8 @@ export type SchedulePreview = {
   starts_at: string | null;
   ends_on?: string | null;
   ends_at?: string | null;
+  version_ends_on?: string | null;
+  version_ends_estimated?: boolean;
 };
 
 export type TimelineItem = Schedule | SchedulePreview;
@@ -219,11 +224,25 @@ export function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) 
   );
 }
 
+export function versionSpanText(item: TimelineItem, { compact = false } = {}): string | null {
+  if (item.kind !== "version" || !item.version_ends_on) return null;
+  const start = "evidence" in item ? item.starts_on : (item.announced_on || item.estimated_on || item.starts_on);
+  if (!start) return null;
+  const startText = compact ? start.slice(5) : start;
+  const endText = compact ? item.version_ends_on.slice(5) : item.version_ends_on;
+  const suffix = item.version_ends_estimated ? "（预计）" : "";
+  return `${startText} 至 ${endText}${suffix}`;
+}
+
 export function timelineTiming(item: Schedule, _day?: string) {
+  const versionSpan = versionSpanText(item);
+  if (versionSpan) return versionSpan;
   return dateRange(item);
 }
 
 export function previewTiming(item: SchedulePreview): string {
+  const versionSpan = versionSpanText(item);
+  if (versionSpan) return versionSpan;
   const start = item.announced_on || item.starts_on;
   if (start) {
     return dateRange({
