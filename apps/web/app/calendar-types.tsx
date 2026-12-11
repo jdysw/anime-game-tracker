@@ -145,17 +145,19 @@ export function detailStatus(
   item: Schedule,
   today: string,
 ): { label: string; tone: "active" | "upcoming" | "ended" } {
-  const end = item.ends_on || item.starts_on;
+  const effectiveEnd =
+    item.kind === "version" && item.version_ends_on ? item.version_ends_on : item.ends_on;
+  const end = effectiveEnd || item.starts_on;
   if (!item.end_hint && end < today) return { label: "已结束", tone: "ended" };
   if (item.starts_on > today) {
     const diff = daysBetween(today, item.starts_on);
     return { label: diff === 1 ? "明日开启" : `${diff} 天后开启`, tone: "upcoming" };
   }
-  if (item.ends_on && item.ends_on > today) {
-    const left = daysBetween(today, item.ends_on);
+  if (effectiveEnd && effectiveEnd > today) {
+    const left = daysBetween(today, effectiveEnd);
     return { label: `进行中 · 剩 ${left} 天`, tone: "active" };
   }
-  if (item.ends_on === today) return { label: "今日截止", tone: "active" };
+  if (effectiveEnd === today) return { label: "今日截止", tone: "active" };
   return { label: item.end_hint ? "进行中" : "今日进行", tone: "active" };
 }
 
