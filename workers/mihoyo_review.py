@@ -146,6 +146,42 @@ def _warp_candidates(title, body):
     return candidates
 
 
+ZZR_VERSION_RELEASE = re.compile(
+    r"(\d+\.\d+\s*版本(?:「[^」]+」)?)\s*(?:将于|即将于)\s*(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(?:正式)?(?:上线|更新|开启)"
+)
+VERSION_RELEASE_EXCLUDE = re.compile(r"前瞻|直播|特别节目|预约|预下载|测试|活动|卡池|跃迁|频段|维护")
+
+
+def _version_release_candidates(title, body):
+    if re.search(r"延期至|时间调整为|取消本次", body):
+        return []
+    for line in (title + "\n" + body).splitlines():
+        match = ZZR_VERSION_RELEASE.search(line)
+        if not match:
+            continue
+        prefix = line[:match.start()]
+        if VERSION_RELEASE_EXCLUDE.search(prefix) or VERSION_RELEASE_EXCLUDE.search(match.group(1)):
+            continue
+        ver_title = re.sub(r"\s+", "", match.group(1))
+        try:
+            release_day = date(int(match.group(2)), int(match.group(3)), int(match.group(4)))
+        except ValueError:
+            continue
+        quote = line.strip()[:400]
+        data = {
+            "kind": "version",
+            "title": ver_title,
+            "title_quote": quote,
+            "start": {"day": release_day, "clock": None, "quote": quote, "year_inferred": False},
+            "end": None,
+        }
+        try:
+            return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+        except ValueError:
+            return []
+    return []
+
+
 def official_candidates(title, body, versions=()):
     if (phase := phase_candidates(title, body)) is not None:
         return phase
@@ -166,6 +202,8 @@ def official_candidates(title, body, versions=()):
     elif any(marker in title for marker in ("活动说明", "活动：", "活动:", "限时频段")):
         kind = "activity"
         quotes = time_quotes(body, {"活动时间", "开放时间"})
+    elif (release := _version_release_candidates(title, body)):
+        return release
     else:
         return []
     entry = {

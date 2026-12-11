@@ -390,6 +390,82 @@ def nte_recap_weapon_candidates(title, body, *, observed_day=None):
     return result
 
 
+STARRAIL_RECAP_PAIR_RE = re.compile(
+    r"^[「『【]?\s*([^&＆「」『』【】\n]{2,20}?)\s*[」』】]?\s*[&＆]\s*(流光定影|溯回忆象)\s*$"
+)
+STARRAIL_RECAP_STOP_RE = re.compile(
+    r"^(?:4星角色|4星光锥|登录即领|版本活动|联动|全新场景|更多《崩坏|HONKAI[:：]?STARRAIL)"
+)
+
+
+def _starrail_recap_phase(line: str) -> str | None:
+    text = line.strip()
+    if re.search(r"持续整个\s*\d+\.\d+\s*版本|版本同期", text):
+        return ""
+    if re.search(r"第一期|上半", text):
+        return "上半"
+    if re.search(r"第二期|下半", text):
+        return "下半"
+    return None
+
+
+def extract_starrail_recap_previews(title: str, ocr_text: str) -> list[dict]:
+    if not ocr_text or not RECAP_HINT_RE.search(title):
+        return []
+    lines = [line.strip() for line in ocr_text.splitlines() if line.strip()]
+    start = next((idx + 1 for idx, line in enumerate(lines) if "跃迁情报" in line), None)
+    if start is None:
+        return []
+
+    section: list[str] = []
+    for line in lines[start:]:
+        if STARRAIL_RECAP_STOP_RE.match(line):
+            break
+        section.append(line)
+
+    pools: list[dict] = []
+    idx = 0
+    while idx < len(section):
+        pair = STARRAIL_RECAP_PAIR_RE.match(section[idx])
+        if not pair:
+            idx += 1
+            continue
+        role_pool = _strip_outer_brackets(pair.group(1))
+        cone_pool = pair.group(2).strip()
+        cursor = idx + 1
+        if cursor >= len(section):
+            break
+        phase = _starrail_recap_phase(section[cursor])
+        if phase is None:
+            idx += 1
+            continue
+        cursor += 1
+        targets: list[str] = []
+        while cursor < len(section) and len(targets) < 2:
+            candidate = section[cursor]
+            if STARRAIL_RECAP_PAIR_RE.match(candidate) or _starrail_recap_phase(candidate) is not None:
+                break
+            if not NOISE_LINE_RE.match(candidate) and not RULE_LINE_RE.search(candidate):
+                targets.append(_strip_outer_brackets(candidate))
+            cursor += 1
+        if len(targets) == 2:
+            role_target, cone_target = targets
+            pools.append({
+                "phase": phase, "pool": "role",
+                "title": f"「{role_pool}」角色活动跃迁 · {role_target}",
+                "target": role_target,
+            })
+            pools.append({
+                "phase": phase, "pool": "weapon",
+                "title": f"「{cone_pool}」光锥活动跃迁 · {cone_target}",
+                "target": cone_target,
+            })
+            idx = cursor
+        else:
+            idx += 1
+    return pools
+
+
 def ocr_recap_candidates(
     game_key: str,
     title: str,

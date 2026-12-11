@@ -305,6 +305,9 @@ def _schedule_preview_rows(today, kind=None, *, include_cycle_estimates=False):
 
 def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=False):
     from workers.collectors.starrail_special import SOURCE as special_source, picture_opening, topic_payload
+    from workers.ocr_recap_extract import extract_starrail_recap_previews
+    from workers.processors.proposals import announcement_reference_day
+    from workers.version_evidence import version_number
 
     latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     snapshots = db.execute(
@@ -327,7 +330,7 @@ def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=Fal
         seen_specials = set()
         for revision in topics:
             data = topic_payload(revision.body)
-            if not data or data["version"] in seen_specials:
+            if not data or not data.get("pools") or data["version"] in seen_specials:
                 continue
             seen_specials.add(data["version"])
             observed = date.fromisoformat(data["observed_day"])
@@ -343,6 +346,40 @@ def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=Fal
                     pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=False,
                     announced_on=picture_opening((revision.ocr_images or {}).get(pool.get("picture")), observed),
                     estimate="具体跃迁时段待官方公告",
+                ))
+        recaps = db.execute(
+            select(AnnouncementRevision, Source, Announcement)
+            .select_from(AnnouncementRevision)
+            .join(Announcement).join(Source)
+            .where(
+                Announcement.source_key == "starrail-cn-bili",
+                AnnouncementRevision.id.in_(latest_revisions),
+                AnnouncementRevision.ocr_text.is_not(None),
+                AnnouncementRevision.ocr_text.contains("跃迁情报"),
+            )
+            .order_by(AnnouncementRevision.id.desc())
+            .limit(4)
+        ).all()
+        for revision, source, announcement in recaps:
+            version = version_number(revision.title)
+            if not version or version in seen_specials:
+                continue
+            pools = extract_starrail_recap_previews(revision.title, revision.ocr_text)
+            if not pools:
+                continue
+            observed = announcement_reference_day(revision.body, revision.observed_at)
+            expires = observed + timedelta(days=65)
+            if today > expires:
+                continue
+            seen_specials.add(version)
+            public_url = announcement.public_url(revision.url)
+            for index, pool in enumerate(pools):
+                catalog.append(SchedulePreview(
+                    id=f"starrail-recap-{version}-{index}", game=special_source["game"],
+                    version=version, title=pool["title"], aliases=(pool["target"],),
+                    earliest=observed.isoformat(), latest=expires.isoformat(),
+                    source=source.name, url=public_url,
+                    pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=True,
                 ))
     for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
         if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:

@@ -23,6 +23,7 @@ ORIGIN = "https://act.mihoyo.com"
 TOPIC = r"/puzzle/hkrpg/(?:e\d{8}version_[A-Za-z0-9_]+|pz_[A-Za-z0-9_]+)"
 CONFIG_LINK = re.compile(re.escape(ORIGIN) + rf"{TOPIC}/config\.[a-f0-9]+\.js")
 PICTURE_DATES = re.compile(r"(?:跃迁|活动)时间[：:]?\s*(\d{4}/\d{1,2}/\d{1,2})[^\n]*?\s*[-~～至]\s*(\d{4}/\d{1,2}/\d{1,2})")
+FULL_DATE_RE = re.compile(r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})")
 SOURCE = {
     "collector": "starrail_special", "source_key": "starrail-cn-special",
     "source_name": "星穹铁道国服版本专题", "game": "崩坏：星穹铁道", "source_url": HOME,
@@ -78,6 +79,25 @@ def _config_url(page, topic):
     raise ArchiveUnavailable("星铁专题缺少配置文件")
 
 
+def _is_stale_pool_entry(entry, version: str, observed_day: date) -> bool:
+    raw_time = str(entry.get("time") or "")
+    if not raw_time:
+        return False
+    time_version = version_number(raw_time)
+    if time_version and time_version != version:
+        return True
+    lower = observed_day - timedelta(days=30)
+    upper = observed_day + timedelta(days=120)
+    for match in FULL_DATE_RE.finditer(raw_time):
+        try:
+            found = date(int(match[1]), int(match[2]), int(match[3]))
+        except ValueError:
+            continue
+        if not (lower <= found <= upper):
+            return True
+    return False
+
+
 def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=None):
     match = re.search(r"window\.PUZZLE_CONFIG_[\w]+\s*=\s*(\{)", script)
     if not match:
@@ -95,11 +115,17 @@ def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=
         raise ArchiveUnavailable("星铁专题未声明国服内容")
 
     pools, pictures = [], []
+    saw_pool_entries = 0
+    stale_pool_entries = 0
     for node in config.get("h5", {}).get("nodes", []):
         for panel in node.get("options", {}).get("treeData", []):
             for entry in panel.get("pageData", {}).get("poolList", []):
                 phase = re.match(r"第([一二])期", entry.get("name", ""))
                 if not phase:
+                    continue
+                saw_pool_entries += 1
+                if _is_stale_pool_entry(entry, version, observed_day):
+                    stale_pool_entries += 1
                     continue
                 phase_name = "上半" if phase[1] == "一" else "下半"
                 picture = entry.get("pic", "")
@@ -115,10 +141,11 @@ def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=
                                   "target": name, "picture": picture})
                 if picture and picture not in pictures:
                     pictures.append(picture)
-    if not pools:
+    if not pools and not (saw_pool_entries and stale_pool_entries == saw_pool_entries):
         raise ArchiveUnavailable("星铁专题没有可识别的活动跃迁")
-    # 4.8 contains 3.6 template dates in poolList.time. Retain the official lineup only.
     payload = {"version": version, "observed_day": observed_day.isoformat(), "pools": pools, "signal_url": signal_url}
+    if stale_pool_entries:
+        payload["stale_pool_entries_skipped"] = stale_pool_entries
     body = "\n".join([title, "专题跃迁：" + json.dumps(payload, ensure_ascii=False), *pictures])
     return CollectedAnnouncement(external_id=sha256(url.encode()).hexdigest(), title=title, url=url, body=body,
                                  content_kind="official_media" if pictures else "official_article")
