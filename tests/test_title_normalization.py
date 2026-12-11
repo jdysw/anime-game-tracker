@@ -46,8 +46,10 @@ from workers.publishers.review import ReviewRequest, review_candidate
             "崩坏：星穹铁道",
             "activity",
             "4.7版本活动跃迁 · 黄泉 / 丹恒•饮月 / 景元 返场",
-            "4.7版本活动跃迁 · 黄泉 / 丹恒·饮月 / 景元（返场）",
+            "4.7版本活动跃迁 · 黄泉 / 丹恒·饮月 / 景元（复刻）",
         ),
+        ("明日方舟", "activity", "「现实之上六百米」限时寻访复刻 · 娜斯提", "「现实之上六百米」限时寻访 · 娜斯提（复刻）"),
+        ("异环", "activity", "返场限定棋盘 · 卡厄斯", "限定棋盘 · 卡厄斯（复刻）"),
         ("重返未来：1999", "activity", "「湖的涟漪」限时征集：自选 1 位 6★", "「湖的涟漪」限时征集 · 自选 1 位 6★"),
         # 5. 限时活动 (activity)
         ("原神", "activity", "「灵圣纪行」活动说明", "「灵圣纪行」"),
@@ -122,7 +124,7 @@ def test_review_gate_normalizes_valid_and_blocks_non_compliant_banner(tmp_path):
     with Session(engine) as db:
         ev = db.scalar(select(Event))
         assert ev is not None
-        assert ev.title == "4.7版本活动跃迁 · 黄泉 / 景元（返场）"
+        assert ev.title == "4.7版本活动跃迁 · 黄泉 / 景元（复刻）"
     engine.dispose()
 
 

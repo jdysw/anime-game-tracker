@@ -24,7 +24,8 @@ GENSHIN_WISH_SPLIT = re.compile(r"^(.+?祈愿)[：:]\s*(.+)$")
 BANNER_COLON_SPLIT = re.compile(
     r"^(.+?(?:卡池|寻访|祈愿|活动跃迁|限时频段|独家频段|调频|唤取|观测|棋盘|研募|征集|剧目|独白))[：:]\s*(.+)$"
 )
-BANNER_TRAILING_RERUN = re.compile(r"(?:\s+|（|\()返场[）)]?$")
+BANNER_TRAILING_RERUN = re.compile(r"(?:\s+|（|\()(?:返场|复刻)[）)]?$")
+BANNER_LEFT_RERUN = re.compile(r"(?:（|\()?(?:返场|复刻)(?:）|\))?")
 BANNER_COMPLIANT_HINT = re.compile(r"概率\s*UP|自选|集录")
 
 ALL_SQUARE_BRACKETS = re.compile(r"[【『]([^】』]+)[】』]")
@@ -177,6 +178,18 @@ def _normalize_banner(game: str, text: str) -> str:
         rerun = bool(BANNER_TRAILING_RERUN.search(right))
         if rerun:
             right = BANNER_TRAILING_RERUN.sub("", right).strip()
+        # Strip rerun markers outside 「...」 on the left side and unify as trailing （复刻）.
+        left_parts = re.split(r"(「[^」]+」)", left)
+        cleaned_left = []
+        for seg in left_parts:
+            if seg.startswith("「") and seg.endswith("」"):
+                cleaned_left.append(seg)
+            else:
+                if BANNER_LEFT_RERUN.search(seg):
+                    rerun = True
+                    seg = BANNER_LEFT_RERUN.sub("", seg)
+                cleaned_left.append(seg)
+        left = _clean_spaces("".join(cleaned_left))
         split_pattern = (
             r"\s*[/／、]\s*"
             if ("「" in left or any(marker in left for marker in BANNER_POOL_MARKERS))
@@ -185,8 +198,12 @@ def _normalize_banner(game: str, text: str) -> str:
         parts = [_clean_spaces(p) for p in re.split(split_pattern, right) if p.strip()]
         right_norm = " / ".join(parts)
         if rerun and right_norm:
-            right_norm += "（返场）"
+            right_norm += "（复刻）"
         body = f"{_clean_spaces(left)} · {right_norm}" if right_norm else _clean_spaces(left)
+    else:
+        rerun = bool(BANNER_TRAILING_RERUN.search(body))
+        if rerun:
+            body = BANNER_TRAILING_RERUN.sub("", body).strip() + "（复刻）"
 
     return _clean_spaces(body)
 

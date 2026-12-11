@@ -79,18 +79,42 @@ def _anchor_version(version_num, versions):
     return anchor_version(version_num, versions)
 
 
+WARP_POOL_DETAIL = re.compile(
+    r"「([^」]+)」(角色|光锥)活动跃迁期间[，,]?\s*限定\s*5\s*星(?:角色|光锥)\s*「([^」]+)」"
+)
+
+
+def _strip_starrail_pool_target(pool_name: str, target_name: str) -> str:
+    clean_pool = pool_name.replace("•", "·").replace("・", "·").strip()
+    clean_target = target_name.replace("•", "·").replace("・", "·").strip()
+    if clean_pool.endswith("·" + clean_target):
+        clean_pool = clean_pool[: -(len(clean_target) + 1)].strip()
+    return clean_pool
+
+
 def _warp_candidates(title, body):
     candidates = []
     seen_titles = set()
-    version_prefix = re.match(r"^(\d+\.\d+版本)", title)
-    base_prefix = version_prefix.group(1) if version_prefix else title
 
     def _clean_names(raw_block):
         return list(dict.fromkeys(
-            re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
+            re.sub(r"[（(][^）)]*[）)]", "", raw).replace("•", "·").replace("・", "·").strip()
             for raw in re.findall(r"「([^」]+)」", raw_block)
             if raw.strip()
         ))
+
+    role_pools: dict[str, str] = {}
+    cone_pools: dict[str, str] = {}
+    for detail in WARP_POOL_DETAIL.finditer(body):
+        raw_pool, pool_kind, raw_target = detail.groups()
+        target = re.sub(r"[（(][^）)]*[）)]", "", raw_target).replace("•", "·").replace("・", "·").strip()
+        pool_name = _strip_starrail_pool_target(raw_pool, target)
+        if not pool_name or not target:
+            continue
+        if pool_kind == "角色":
+            role_pools.setdefault(target, pool_name)
+        else:
+            cone_pools.setdefault(target, pool_name)
 
     for line in body.splitlines():
         if line.startswith("▌"):
@@ -127,9 +151,17 @@ def _warp_candidates(title, body):
         cones = _clean_names(cones_match.group(1)) if cones_match else []
         if not roles and not cones:
             continue
-        suffix = "（返场）" if "返场" in line else ""
-        role_titles = [f"{base_prefix}角色活动跃迁 · {name}{suffix}" for name in roles]
-        cone_titles = [f"{base_prefix}光锥活动跃迁 · {name}{suffix}" for name in cones]
+        suffix = "（复刻）" if ("返场" in line or "复刻" in line) else ""
+        role_titles = [
+            (f"「{role_pools[name]}」角色活动跃迁 · {name}{suffix}" if name in role_pools
+             else f"角色活动跃迁 · {name}{suffix}")
+            for name in roles
+        ]
+        cone_titles = [
+            (f"「{cone_pools[name]}」光锥活动跃迁 · {name}{suffix}" if name in cone_pools
+             else f"光锥活动跃迁 · {name}{suffix}")
+            for name in cones
+        ]
         pool_titles = interleave_role_and_weapon(role_titles, cone_titles)
         for item_title in pool_titles:
             if item_title in seen_titles:
