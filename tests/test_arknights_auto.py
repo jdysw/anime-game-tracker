@@ -27,6 +27,13 @@ def test_story_versions_use_content_opening_and_label_reruns():
         assert row["kind"] == "version" and row["title"].endswith("（复刻）")
 
 
+def test_historical_arknights_notice_uses_signature_year():
+    from workers.processors.proposals import announcement_reference_day
+
+    text = "一、故事集「十字路口」限时开启\n关卡开放时间：03月10日 12:00\n〖明日方舟〗运营组\n2026年3月5日"
+    assert announcement_reference_day(text, "2026-12-11T12:54:17+00:00").isoformat() == "2026-03-05"
+
+
 def test_official_activity_year_and_ambiguity():
     title = "[活动预告]SideStory「冬日例子」限时活动即将开启"
     body = "一、SideStory「冬日例子」开启\n活动时间：12月31日 12:00 - 01月02日 03:59\n【明日方舟】运营组\n2026年12月20日"

@@ -10,12 +10,20 @@ CLOCK_TOKEN = re.compile(r"(?<![\d:：])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)(?:
 CLOCK_RANGE = re.compile(r"\s*(?:[-~～—–]|至|到)\s*")
 PUBLICATION_DATE = re.compile(r"^(?:发布日期|发布时间)\s*[：:]\s*(\d{4}-\d{2}-\d{2})(?:$|\s)", re.MULTILINE)
 ARCHIVED_PUBLICATION_DATE = re.compile(r"\A(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}(?:\n|$)")
+ARKNIGHTS_SIGNATURE_DATE = re.compile(
+    r"(?m)^[【〖]明日方舟[】〗]运营组\s*\n(20\d{2})年(\d{1,2})月(\d{1,2})日\s*$"
+)
 
 
 def announcement_reference_day(body: str, observed_at: str) -> date:
     published = PUBLICATION_DATE.search(body) or ARCHIVED_PUBLICATION_DATE.match(body)
     if published:
         return date.fromisoformat(published[1])
+    if signed := ARKNIGHTS_SIGNATURE_DATE.search(body):
+        try:
+            return date(*map(int, signed.groups()))
+        except ValueError:
+            pass
     if len(observed_at) == 10:
         return date.fromisoformat(observed_at)
     moment = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
