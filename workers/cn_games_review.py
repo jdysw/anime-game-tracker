@@ -33,6 +33,10 @@ WEIBO_RELEASE = re.compile(
     r"(?:(?P<year>20\d{2})年)?(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
     r"(?:\s*(?P<hour>\d{1,2})[:：](?P<minute>[0-5]\d))?\s*(?:正式开启|正式上线|正式开幕)"
 )
+WUWA_CHAPTER_RELEASE = re.compile(
+    r"《鸣潮[：:](?P<chapter>[^》\n]+)》[^\n。！]{0,16}?"
+    r"(?:(?P<year>20\d{2})年)?(?P<month>\d{1,2})月(?P<day>\d{1,2})日\s*(?:正式开启|正式上线)"
+)
 WUWA_ROLE_CONVENES = re.compile(
     r"((?:[\[「【][^\]」】\n]{2,20}[\]」】][ \t]*[、，,]?[ \t]*)+)角色活动唤取"
 )
@@ -161,6 +165,47 @@ def _classify(title: str) -> str | None:
     return None
 
 
+def _wuwa_version_release_candidates(title: str, body: str, observed_day: date | None):
+    if "鸣潮" not in title or not any(k in title for k in ("版本内容前瞻", "版本前瞻通讯")):
+        return []
+    if CANCEL.search(body):
+        return []
+    ver = version_number(title) or version_number(body)
+    if not ver:
+        return []
+    ref = _pub_reference(body, fallback_day=observed_day)
+    for line in body.splitlines():
+        m = WUWA_CHAPTER_RELEASE.search(line)
+        if not m:
+            continue
+        year_s, month_s, day_s = m.group("year"), m.group("month"), m.group("day")
+        try:
+            if year_s:
+                start_day = date(int(year_s), int(month_s), int(day_s))
+                inferred = False
+            elif ref is not None:
+                start_day = _infer_date(int(month_s), int(day_s), ref)
+                inferred = True
+            else:
+                continue
+        except ValueError:
+            continue
+        chapter = m.group("chapter").strip()
+        quote = line.strip()[:400]
+        data = {
+            "kind": "version",
+            "title": f"{ver}版本「{chapter}」",
+            "title_quote": quote,
+            "start": {"day": start_day, "clock": None, "quote": quote, "year_inferred": inferred},
+            "end": None,
+        }
+        try:
+            return ground_proposals(Proposals.model_validate({"events": [data]}), body, title)
+        except ValueError:
+            return []
+    return []
+
+
 def cn_official_candidates(
     title: str,
     body: str,
@@ -173,6 +218,8 @@ def cn_official_candidates(
 ):
     if kind is None and (phase := phase_candidates(title, body)) is not None:
         return phase
+    if kind is None and (wuwa_ver := _wuwa_version_release_candidates(title, body, observed_day)):
+        return wuwa_ver
     kind = kind or _classify(title)
     if kind is None:
         return []

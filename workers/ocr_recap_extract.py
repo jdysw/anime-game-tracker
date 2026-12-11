@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from workers.date_parsing import pad_clock, resolve_day
+from workers.date_parsing import anchor_version, interleave_role_and_weapon, pad_clock, resolve_day
 from workers.processors.proposals import Proposals, ground_proposals
 
 RECAP_HINT_RE = re.compile(r"前瞻|回顾|情报|汇总|一览|长图|版本")
@@ -466,6 +466,83 @@ def extract_starrail_recap_previews(title: str, ocr_text: str) -> list[dict]:
     return pools
 
 
+WUWA_COLLAB_REL_WINDOW = re.compile(
+    r"(?:(\d+\.\d+)\s*)?版本更新后\s*[-~～—至]\s*(20\d{2})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})\s*日?"
+    r"(?:\s*(\d{1,2})\s*[:：]\s*([0-5]\d))?"
+)
+WUWA_COLLAB_ROLE_POOL = re.compile(r"「([^」\n]{2,16})」\s*角色联动唤取")
+WUWA_COLLAB_ROLE_TARGET = re.compile(r"5\s*星(?:UP)?角色\s*「([^」\n]{1,16})」")
+WUWA_COLLAB_WEAPON_POOL = re.compile(r"「([^」\n]{2,16})」\s*武器联动唤取")
+WUWA_COLLAB_WEAPON_TARGET = re.compile(r"5\s*星(?:UP)?武器\s*「([^」\n]{1,16})」")
+
+
+def extract_wuwa_collab_banners(
+    title: str,
+    ocr_text: str,
+    versions=(),
+    observed_day: date | None = None,
+) -> list[dict]:
+    if not ocr_text or ("联动唤取" not in title and "联动唤取" not in ocr_text):
+        return []
+    win_match = WUWA_COLLAB_REL_WINDOW.search(ocr_text)
+    if not win_match:
+        return []
+    ver_num, ey, em, ed, eh, emin = win_match.groups()
+    version = anchor_version(ver_num, versions)
+    if version is None:
+        return []
+    try:
+        end_day = date(int(ey), int(em), int(ed))
+    except ValueError:
+        return []
+    if not (version.starts_on <= end_day <= version.starts_on + timedelta(days=120)):
+        return []
+    quote = win_match.group(0)
+    start = {
+        "day": version.starts_on,
+        "clock": None,
+        "quote": quote,
+        "year_inferred": False,
+        "anchored_event_id": version.id,
+    }
+    end = {
+        "day": end_day,
+        "clock": pad_clock(eh, emin),
+        "quote": quote,
+        "year_inferred": False,
+    }
+
+    role_pools = list(dict.fromkeys(m.group(1).strip() for m in WUWA_COLLAB_ROLE_POOL.finditer(ocr_text)))
+    role_targets = list(dict.fromkeys(m.group(1).strip() for m in WUWA_COLLAB_ROLE_TARGET.finditer(ocr_text)))
+    weapon_pools = list(dict.fromkeys(m.group(1).strip() for m in WUWA_COLLAB_WEAPON_POOL.finditer(ocr_text)))
+    if not weapon_pools:
+        weapon_pools = list(dict.fromkeys(m.group(1).strip() for m in WUWA_COLLAB_WEAPON_TARGET.finditer(ocr_text)))
+
+    suffix = "（复刻）" if ("返场" in title or "复刻" in title or "联动返场" in ocr_text) else ""
+    role_events = []
+    for idx, target in enumerate(role_targets):
+        pool = role_pools[idx] if idx < len(role_pools) else ""
+        ev_title = f"「{pool}」角色联动唤取 · {target}{suffix}" if pool else f"角色联动唤取 · {target}{suffix}"
+        role_events.append({"kind": "activity", "title": ev_title, "title_quote": target, "start": start, "end": end})
+    weapon_events = [
+        {"kind": "activity", "title": f"武器联动唤取 · {weapon}{suffix}", "title_quote": weapon, "start": start, "end": end}
+        for weapon in weapon_pools
+    ]
+    events = interleave_role_and_weapon(role_events, weapon_events)
+    if not events:
+        return []
+    try:
+        return ground_proposals(
+            Proposals.model_validate({"events": events}),
+            "",
+            title,
+            ocr_text=ocr_text,
+            anchored_events={version.id: version.starts_on},
+        )
+    except ValueError:
+        return []
+
+
 def ocr_recap_candidates(
     game_key: str,
     title: str,
@@ -474,7 +551,13 @@ def ocr_recap_candidates(
     *,
     observed_day: date | None = None,
 ) -> list[dict]:
-    if not ocr_text or not RECAP_HINT_RE.search(title):
+    if not ocr_text:
+        return []
+    if game_key == "wuwa":
+        collab = extract_wuwa_collab_banners(title, ocr_text, versions, observed_day)
+        if collab:
+            return collab
+    if not RECAP_HINT_RE.search(title):
         return []
     results: list[dict] = []
     seen_titles: set[str] = set()

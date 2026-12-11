@@ -235,3 +235,44 @@ def test_nte_weapon_parser_preserves_symbolic_names_and_grounded_aliases():
     rows = nte_recap_weapon_candidates("1.6版本前瞻回顾", text, observed_day=date(2026, 12, 10))
     assert [row["title"] for row in rows] == ["「终局特刊」弧盘研募 · E8=Q#", "「摄心特刊」弧盘研募 · 噬心诡刃"]
     assert rows[-1]["title_quote"] == "摄心特刊\n噬心谁刃"
+
+
+def test_wuwa_40_version_release_and_collab_rerun_ocr_banners():
+    from types import SimpleNamespace
+    from apps.api.game_registry import infer_pool_type
+    from workers.cn_games_review import cn_official_candidates
+
+    ver_body = "发布日期：2026-12-11\n#鸣潮4.0版本#\n《鸣潮：永明的烬焰》全新年度篇章12月22日正式开启！"
+    ver_items = cn_official_candidates("《鸣潮》4.0版本内容前瞻", ver_body, observed_day=date(2026, 12, 11))
+    assert len(ver_items) == 1
+    assert ver_items[0]["kind"] == "version"
+    assert ver_items[0]["title"] == "4.0版本「永明的烬焰」"
+    assert ver_items[0]["start"]["day"] == "2026-12-22"
+
+    ocr = "\n".join([
+        "联动返场资讯",
+        "开放时间",
+        "4.0版本更新后~2027年2月1日11:59(服务器时间)",
+        "联动唤取开放期间，5星角色「露西」4星角色「炽霞」唤取概率限时提升！",
+        "「梦行于月畔」角色联动唤取",
+        "联动唤取开放期间，5星角色「丽贝卡」4星角色「炽霞」唤取概率限时提升！",
+        "「怒炽中重燃」角色联动唤取",
+        "「蜃影」武器联动唤取",
+        "「碎骨」武器联动唤取",
+    ])
+    v40 = SimpleNamespace(id=999, title="4.0版本「永明的烬焰」", starts_on=date(2026, 12, 22))
+    banners = ocr_recap_candidates(
+        "wuwa",
+        "《鸣潮》× 《赛博朋克：边缘行者》联动唤取返场资讯",
+        ocr,
+        versions=[v40],
+        observed_day=date(2026, 12, 11),
+    )
+    assert [(b["title"], b["start"]["day"], b["end"]["day"], b["end"]["clock"]) for b in banners] == [
+        ("「梦行于月畔」角色联动唤取 · 露西（复刻）", "2026-12-22", "2027-02-01", "11:59"),
+        ("武器联动唤取 · 蜃影（复刻）", "2026-12-22", "2027-02-01", "11:59"),
+        ("「怒炽中重燃」角色联动唤取 · 丽贝卡（复刻）", "2026-12-22", "2027-02-01", "11:59"),
+        ("武器联动唤取 · 碎骨（复刻）", "2026-12-22", "2027-02-01", "11:59"),
+    ]
+    assert infer_pool_type("鸣潮", "武器联动唤取 · 蜃影（复刻）") == "weapon"
+    assert infer_pool_type("鸣潮", "「梦行于月畔」角色联动唤取 · 露西（复刻）") == "role"

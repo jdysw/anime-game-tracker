@@ -82,7 +82,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
         bilibili=(1955897084, 6),
         short="鸣潮",
         official_sources=frozenset({"wuwa-cn", "wuwa-cn-bili"}),
-        weapon_terms=re.compile(r"武器(?:活动)?唤取"),
+        weapon_terms=re.compile(r"武器(?:活动|联动)?唤取"),
         version_cycle_days=42,
     ),
     GameSpec(
