@@ -73,7 +73,8 @@ def evidence(revision, event_key, excerpt, announcement):
 
 
 def event_fields(item, *, public_kind: str | None = None):
-    spans_days = item.kind == "version" and item.ends_on is not None and item.ends_on > item.starts_on
+    story_period = item.kind == "version" and item.title.startswith(("主线", "SideStory", "故事集"))
+    spans_days = item.kind == "version" and not story_period and item.ends_on is not None and item.ends_on > item.starts_on
     excerpt = item.evidence_excerpt or ""
     end_hint = None
     if item.kind == "activity" and item.ends_on is None:

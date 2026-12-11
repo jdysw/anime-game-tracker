@@ -108,7 +108,10 @@ export default function EventDetailSheet({
                   </div>
                   {(selected.ends_on || selected.end_hint) && (
                     <div>
-                      <span className="block text-[11px] font-medium text-muted-foreground">结束时间</span>
+                      <span className="block text-[11px] font-medium text-muted-foreground">
+                        {selected.game === "明日方舟" && selected.kind === "version" && selected.title.startsWith("主线")
+                          ? "首发期结束（之后常驻）" : "结束时间"}
+                      </span>
                       <strong className="mt-0.5 block text-sm font-bold text-foreground tabular-nums">
                         {selected.ends_on || selected.end_hint}
                         {selected.ends_at ? " " + selected.ends_at : ""}

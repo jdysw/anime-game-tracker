@@ -12,6 +12,7 @@ from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview
 from workers.processors.proposals import Proposals, ground_proposals
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
+from workers.publishers.event_history import record
 from workers.publishers.review_view import current_revisions
 
 POLICY = "arknights-official-v1"
@@ -20,6 +21,7 @@ OPERATOR = "自动审核 · 明日方舟"
 DAY = r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日"
 TIME = r"([01]?\d|2[0-3]):([0-5]\d)"
 WINDOW = re.compile(rf"^{DAY}\s*{TIME}\s*(?:~|～|-|—|至)\s*(?:{DAY}\s*)?{TIME}(?:\s*期间)?$")
+STORY_WINDOW = re.compile(rf"{DAY}\s*{TIME}\s*(?:~|～|-|—|至)\s*{DAY}\s*{TIME}")
 FOOTER = re.compile(rf"^{DAY}$")
 SECTION = re.compile(r"^[一二三四五六七八九十]+、")
 SECTION_TIME = re.compile(r"^(?:活动|开放|售卖|◆家具商店售卖)时间[：:]\s*(.+)$")
@@ -125,16 +127,18 @@ def story_version_candidates(title, body):
         match = re.search(rf"{DAY}\s*{TIME}", time_line)
         if not match:
             continue
-        quote = match[0]
+        period = STORY_WINDOW.match(time_line, match.start())
+        quote = period[0] if period else match[0]
         try:
             start = point(*match.groups(), quote, reference)
+            end = point(*period.groups()[5:], quote, start["day"]) if period else None
             ep = re.search(r"主题曲\s*(EP\s*\d+)", "\n".join([heading, *following[:4]]), re.I)
             subtype = label
             if label == "主题曲":
                 subtype = f"主线 {ep[1].replace(' ', '')}" if ep else "主线"
             rerun = "（复刻）" if "复刻" in heading or "复刻" in title and name in title else ""
             row = {"kind": "version", "title": f"{subtype}「{name}」{rerun}",
-                   "title_quote": heading, "start": start, "end": None}
+                   "title_quote": heading, "start": start, "end": end}
             candidates.extend(ground_proposals(
                 Proposals.model_validate({"events": [row]}), body, title, reference_day=reference,
             ))
@@ -146,10 +150,31 @@ def story_version_candidates(title, body):
 def run_story_version_review(engine):
     from workers.official_review import review_official_source
 
-    return review_official_source(
+    filled = 0
+    with Session(engine) as db, db.begin():
+        rows = db.execute(select(Event, AnnouncementRevision).select_from(Event)
+            .join(Announcement, Event.announcement_id == Announcement.id)
+            .join(AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id)
+            .where(Announcement.source_key == "arknights-cn", Event.kind == "version", Event.active.is_(True),
+                   Event.ends_on.is_(None)).order_by(Event.id).with_for_update(of=Event))
+        for event, revision in rows:
+            if not event.title.startswith(("主线", "SideStory", "故事集")):
+                continue
+            matches = [row for row in story_version_candidates(revision.title, revision.body)
+                       if row["title"] == event.title and row["start"]["day"] == event.starts_on.isoformat()
+                       and row["start"]["clock"] == event.starts_at and row["end"]]
+            if len(matches) != 1:
+                continue
+            end = matches[0]["end"]
+            event.ends_on, event.ends_at = date.fromisoformat(end["day"]), end["clock"]
+            event.evidence_excerpt = end["quote"]
+            record(db, event, revision.id, active=True)
+            filled += 1
+    result = review_official_source(
         engine, "arknights-cn", "arknights-story-version-v1", OPERATOR, story_version_candidates,
         skip_confirmed=True,
     )
+    return {**result, "deadlines_updated": filled}
 
 
 SIX_STAR_LINE = re.compile(r"^★{6}[：:]\s*([^\n]+)$")

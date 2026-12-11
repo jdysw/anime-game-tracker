@@ -20,7 +20,7 @@ def test_story_versions_use_content_opening_and_label_reruns():
         item, = story_version_candidates("官方活动公告", body)
         assert item["kind"] == "version" and item["title"] == expected
         assert item["start"]["day"] == "2026-12-02" and item["start"]["clock"] == "12:00"
-        assert item["end"] is None
+        assert item["end"]["day"] > item["start"]["day"]
     for kind in ("SideStory", "故事集", "主题曲"):
         row, = story_version_candidates("官方活动公告",
             f"一、{kind}「旧活动」复刻开启\n活动时间：12月02日 12:00" + footer)
