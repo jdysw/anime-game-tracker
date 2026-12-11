@@ -224,6 +224,20 @@ export function compareTimelineSameDay(left: TimelineItem, right: TimelineItem) 
   );
 }
 
+export function formatVersionCardTitle(item: TimelineItem): string {
+  if (item.kind !== "version" || item.game === "明日方舟") return item.title;
+  if ("evidence" in item && !item.is_major_version) return item.title;
+  const qualMatch = item.title.match(/\s*[（(](预计|暂定|待定)[）)]\s*$/);
+  const qualifier = qualMatch ? `（${qualMatch[1]}）` : "";
+  const raw = qualMatch ? item.title.slice(0, qualMatch.index).trim() : item.title.trim();
+  const ver = raw.match(/(?<![\d.])(\d+\.\d+)/)?.[1] || (!("evidence" in item) ? item.version?.trim() || "" : "");
+  const name = raw.match(/[「『【]([^」』】]+)[」』】]/)?.[1]?.trim() || "";
+  if (ver && name) return `${item.game} ${ver}版本「${name}」${qualifier}`;
+  if (ver) return `${item.game} ${ver}版本${qualifier}`;
+  if (name) return `${item.game} 「${name}」版本${qualifier}`;
+  return item.title.startsWith(item.game) ? item.title : `${item.game} ${item.title}`;
+}
+
 export function versionSpanText(item: TimelineItem, { compact = false } = {}): string | null {
   if (item.kind !== "version" || !item.version_ends_on) return null;
   const start = "evidence" in item ? item.starts_on : (item.announced_on || item.estimated_on || item.starts_on);

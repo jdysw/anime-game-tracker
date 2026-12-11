@@ -7,6 +7,7 @@ import {
   TimelineIcon,
   bannerPriorityTier,
   bannerVersionLabel,
+  formatVersionCardTitle,
   previewTiming,
   scheduleLabel,
   sourceUrl,
@@ -283,6 +284,7 @@ export function TimelineCard({
   }
 
   const badge = gameBadge(item.game);
+  const displayTitle = formatVersionCardTitle(item);
   const versionNum = item.kind !== "version" ? itemVersionNumber(item) : null;
   const previewPhase = isPreview && item.kind !== "banner" ? item.phase : null;
 
@@ -310,7 +312,7 @@ export function TimelineCard({
             </span>
             <ScheduleBadgeStrip item={item} showKind={true} showPreviewStatus={true} surface="card" />
           </span>
-          <strong className="block break-words text-sm leading-snug font-bold text-foreground">{item.title}</strong>
+          <strong className="block break-words text-sm leading-snug font-bold text-foreground">{displayTitle}</strong>
           {timing && <span className="block text-xs text-muted-foreground tabular-nums">{timing}</span>}
         </span>
       </button>

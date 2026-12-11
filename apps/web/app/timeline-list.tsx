@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { gameBadge } from "./calendar-filters";
 import {
   TimelineIcon,
+  formatVersionCardTitle,
   monthAbbr,
   monthLabel,
   shortDate,
@@ -63,7 +64,7 @@ function CurrentVersionsPanel({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectEvent(item)}
-                title={`${item.game} · ${item.title}（${versionSpanText(item) ?? item.starts_on}）`}
+                title={`${formatVersionCardTitle(item)}（${versionSpanText(item) ?? item.starts_on}）`}
                 className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/45 px-2 py-0.5 text-[11px] font-medium text-foreground transition hover:border-border hover:bg-muted"
               >
                 <span>{compactVersionChipLabel(item)}</span>
@@ -88,20 +89,24 @@ function CurrentVersionsPanel({
           {items.map((item) => {
             const span = versionSpanText(item, { compact: true }) ?? item.starts_on;
             const startsToday = item.starts_on === today;
+            const displayTitle = formatVersionCardTitle(item);
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelectEvent(item)}
+                title={displayTitle}
                 className="flex min-w-0 items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5 text-left transition hover:border-border hover:bg-muted/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <TimelineIcon game={item.game} iconUrl={item.icon_url} className="size-6 shrink-0 rounded-md" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">
-                      {gameBadge(item.game).short}
-                    </span>
-                    <span className="truncate text-xs font-bold text-foreground">{item.title}</span>
+                    {item.game === "明日方舟" && (
+                      <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">
+                        {gameBadge(item.game).short}
+                      </span>
+                    )}
+                    <span className="truncate text-xs font-bold text-foreground">{displayTitle}</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
                     <span className="truncate">{span}</span>

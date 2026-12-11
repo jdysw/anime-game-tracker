@@ -211,12 +211,39 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
     )).all()
     major_starts_by_game: dict[str, list[date]] = defaultdict(list)
     activities_by_game: dict[str, list[tuple[date, date | None]]] = defaultdict(list)
+    named_by_game_ver: dict[tuple[str, str], str] = {}
     for ev, src, rev, _ in span_rows:
         gname = display_game_name(src, rev)
         if ev.kind == "version" and is_major_version_event(ev, gname):
             major_starts_by_game[gname].append(ev.starts_on)
+            ver = version_number(ev.title)
+            quoted = re.search(r"「([^」]+)」", ev.title)
+            if ver and quoted:
+                named_by_game_ver.setdefault((gname, ver), quoted.group(1).strip())
         elif ev.kind == "activity":
             activities_by_game[gname].append((ev.starts_on, ev.ends_on))
+    ffxiv_minor_cache: dict[str, str | None] = {}
+
+    def _ffxiv_minor_name(base_minor: str) -> str | None:
+        if base_minor in ffxiv_minor_cache:
+            return ffxiv_minor_cache[base_minor]
+        token = f"{base_minor}版本「"
+        titles = db.scalars(
+            select(AnnouncementRevision.title)
+            .join(Announcement)
+            .where(Announcement.source_key == "ffxiv-cn", AnnouncementRevision.title.contains(token))
+            .order_by(AnnouncementRevision.id.desc())
+            .limit(3)
+        ).all()
+        found = None
+        for raw_title in titles:
+            m = re.search(rf"{re.escape(base_minor)}\s*版本「([^」]+)」", raw_title)
+            if m:
+                found = m.group(1).strip()
+                break
+        ffxiv_minor_cache[base_minor] = found
+        return found
+
     preview_days_by_game: dict[str, list[date]] = defaultdict(list)
     for preview in previews:
         if preview.get("kind") != "version" or preview.get("status") != "official_preview":
@@ -234,6 +261,17 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
         ev = row[0]
         gname = item["game"]
         major = is_major_version_event(ev, gname)
+        if major and "「" not in item["title"]:
+            ver = version_number(item["title"])
+            if ver:
+                resolved_name = named_by_game_ver.get((gname, ver))
+                if not resolved_name and gname == "最终幻想14":
+                    minor_match = re.fullmatch(r"(\d+\.\d)\d+", ver)
+                    if minor_match:
+                        resolved_name = _ffxiv_minor_name(minor_match.group(1))
+                if resolved_name:
+                    qual = re.search(r"（(?:预计|暂定|待定)）$", item["title"])
+                    item["title"] = f"{ver}版本「{resolved_name}」" + (qual.group(0) if qual else "")
         end_day, is_est = resolve_version_end(
             ev,
             gname,
