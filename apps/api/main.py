@@ -327,12 +327,11 @@ def events(start: date, end: date | None = None,
                 if item["kind"] == "version" and item["starts_on"] < start:
                     row = rows_by_id.get(item["id"])
                     is_arknights_story = bool(row and row[1].game == "明日方舟" and is_story_version(row[0]))
-                    if not is_arknights_story:
-                        ver_end = item.get("version_ends_on")
-                        if not ver_end or ver_end < start.isoformat():
-                            continue
-                        if item["starts_on"] < latest_started_by_game.get(item["game"], item["starts_on"]):
-                            continue
+                    ver_end = item.get("version_ends_on")
+                    if not ver_end or ver_end < start.isoformat():
+                        continue
+                    if not is_arknights_story and item["starts_on"] < latest_started_by_game.get(item["game"], item["starts_on"]):
+                        continue
                 filtered.append(item)
             result = filtered
     return result
