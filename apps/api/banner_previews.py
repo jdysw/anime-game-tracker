@@ -37,6 +37,9 @@ class SchedulePreview:
     estimate: str | None = None
     estimated_on: str | None = None
     announced_on: str | None = None
+    starts_at: str | None = None
+    ends_on: str | None = None
+    ends_at: str | None = None
     official: bool = False
     community_feed: str | None = None
     source_checked_at: str | None = None
@@ -664,9 +667,9 @@ def schedule_previews(rows, announcements, active, catalog):
                             if verified and preview.kind == "version" else preview.announced_on)
             estimate = None if verified else preview.estimate
             estimated_on = None if verified else preview.estimated_on
-            starts_at = None
-            ends_on = None
-            ends_at = None
+            starts_at = preview.starts_at
+            ends_on = preview.ends_on
+            ends_at = preview.ends_at
             if verified and preview.kind == "banner":
                 if window := _announced_banner_window(preview, verified[0]):
                     announced_on, starts_at, ends_on, ends_at = window

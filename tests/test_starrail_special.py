@@ -6,7 +6,9 @@ import httpx
 import pytest
 
 from workers.collectors.official_pages import ArchiveUnavailable
-from workers.collectors.starrail_special import discover_topic_links, parse_topic, picture_opening, resolve_qr_topic, topic_payload
+from workers.collectors.starrail_special import (
+    discover_topic_links, mi18n_url, parse_topic, picture_opening, resolve_qr_topic, topic_payload,
+)
 from workers.mihoyo_review import official_candidates
 from workers.ocr_recap_extract import extract_starrail_recap_previews
 
@@ -112,3 +114,54 @@ def test_mihoyo_version_release_announcement_parses_official_launch_date():
 
     livestream = "《崩坏：星穹铁道》4.8版本「来自胶卷的旅客」前瞻特别节目将于2026年12月11日19:30正式播出。"
     assert official_candidates(livestream, livestream) == []
+
+
+def test_topic_config_overlays_mi18n_and_extracts_exact_pool_windows():
+    picture = "https://act-webstatic.mihoyo.com/puzzle/hkrpg/example-banner.jpg"
+    stale_entry = {
+        "name": "第一期活动跃迁", "role": "「无我所忆」角色活动跃迁",
+        "roleInfo": "限定5星角色「长夜月（记忆•冰）」", "cone": "「流光定影」光锥活动跃迁",
+        "coneInfo": "限定5星光锥「致长夜的星光（记忆）」", "pic": picture,
+        "time": "3.6版本更新后 - 2025/10/15 11:59",
+    }
+    doc = {
+        "baseInfo": {
+            "bizList": ["hkrpg_cn"],
+            "head": {"seoTitle": "《崩坏：星穹铁道》4.8版本专题展示页现已上线"},
+            "mi18n": {"enable": True, "key": "m20261123hy5i5pshz4"},
+        },
+        "h5": {"nodes": [{"options": {"treeData": [{"pageData": {"poolList": [stale_entry, stale_entry, stale_entry]}}]}}]},
+    }
+    js = "window.PUZZLE_CONFIG_example = " + json.dumps(doc, ensure_ascii=False)
+    assert mi18n_url(js) == "https://webstatic.mihoyo.com/admin/mi18n/hkrpg_cn/m20261123hy5i5pshz4/m20261123hy5i5pshz4-zh-cn.json"
+
+    mi18n = {
+        "poolList_name_1": "第一期活动跃迁",
+        "poolList_time_1": "2026/12/23 4.8版本更新后 - 2027/02/01 03:59",
+        "poolList_role_1": "「深海勿扰」角色活动跃迁",
+        "poolList_roleInfo_1": "角色活动跃迁期间，限定5星角色「艾莲（毁灭•冰）」跃迁成功概率限时提升。",
+        "poolList_cone_1": "「流光定影•雨天请勿排班」光锥活动跃迁",
+        "poolList_coneInfo_1": "光锥活动跃迁期间，限定5星光锥「雨天请勿排班（毁灭）」跃迁成功概率限时提升。",
+        "poolList_name_2": "第一期活动跃迁",
+        "poolList_time_2": "2026/12/23 4.8版本更新后 - 2027/01/13 11:59",
+        "poolList_role_2": "「晴音和鸣」角色活动跃迁",
+        "poolList_roleInfo_2": "角色活动跃迁期间，限定5星角色「知更鸟•晴歌（记忆•风）」跃迁成功概率限时提升。",
+        "poolList_cone_2": "「溯回忆象•你将起身歌唱」光锥活动跃迁",
+        "poolList_coneInfo_2": "光锥活动跃迁期间，限定5星光锥「你将起身歌唱（记忆）」跃迁成功概率限时提升。",
+        "poolList_name_3": "第二期活动跃迁",
+        "poolList_time_3": "2027/01/13 12:00 - 2027/02/01 03:59",
+        "poolList_role_3": "「激浪跃金」角色活动跃迁",
+        "poolList_roleInfo_3": "角色活动跃迁期间，限定5星角色「砂金•戏浪（欢愉•量子）」跃迁成功概率限时提升。",
+        "poolList_cone_3": "「溯回忆象•向浪花掷下盛夏」光锥活动跃迁",
+        "poolList_coneInfo_3": "光锥活动跃迁期间，限定5星光锥「向浪花掷下盛夏（欢愉）」跃迁成功概率限时提升。",
+    }
+    row = parse_topic(js, CN, date(2026, 12, 11), expected_version="4.8", mi18n=mi18n)
+    pools = topic_payload(row.body)["pools"]
+    assert [(p["phase"], p["pool"], p["title"], p["starts_on"], p["starts_at"], p["ends_on"], p["ends_at"]) for p in pools] == [
+        ("", "role", "「深海勿扰」角色活动跃迁 · 艾莲", "2026-12-23", None, "2027-02-01", "03:59"),
+        ("", "weapon", "「流光定影」光锥活动跃迁 · 雨天请勿排班", "2026-12-23", None, "2027-02-01", "03:59"),
+        ("上半", "role", "「晴音和鸣」角色活动跃迁 · 知更鸟·晴歌", "2026-12-23", None, "2027-01-13", "11:59"),
+        ("上半", "weapon", "「溯回忆象」光锥活动跃迁 · 你将起身歌唱", "2026-12-23", None, "2027-01-13", "11:59"),
+        ("下半", "role", "「激浪跃金」角色活动跃迁 · 砂金·戏浪", "2027-01-13", "12:00", "2027-02-01", "03:59"),
+        ("下半", "weapon", "「溯回忆象」光锥活动跃迁 · 向浪花掷下盛夏", "2027-01-13", "12:00", "2027-02-01", "03:59"),
+    ]

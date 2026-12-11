@@ -338,14 +338,22 @@ def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=Fal
             if today > expires:
                 continue
             for index, pool in enumerate(data["pools"]):
+                announced = pool.get("starts_on") or picture_opening(
+                    (revision.ocr_images or {}).get(pool.get("picture")), observed,
+                )
+                pool_end = pool.get("ends_on")
+                latest_day = max(expires.isoformat(), pool_end) if pool_end else expires.isoformat()
                 catalog.append(SchedulePreview(
                     id=f"starrail-special-{data['version']}-{index}", game=special_source["game"],
                     version=data["version"], title=pool["title"], aliases=(pool["target"],),
-                    earliest=observed.isoformat(), latest=expires.isoformat(),
+                    earliest=observed.isoformat(), latest=latest_day,
                     source=special_source["source_name"], url=revision.url,
                     pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=False,
-                    announced_on=picture_opening((revision.ocr_images or {}).get(pool.get("picture")), observed),
-                    estimate="具体跃迁时段待官方公告",
+                    announced_on=announced,
+                    starts_at=pool.get("starts_at"),
+                    ends_on=pool_end,
+                    ends_at=pool.get("ends_at"),
+                    estimate=None if announced else "具体跃迁时段待官方公告",
                 ))
         recaps = db.execute(
             select(AnnouncementRevision, Source, Announcement)

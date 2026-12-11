@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision
-from workers.collectors.http_client import fetch_text, official_http_client, request_with_retry
+from workers.collectors.http_client import fetch_json, fetch_text, official_http_client, request_with_retry
 from workers.collectors.items import CollectedAnnouncement
 from workers.collectors.official_pages import ArchiveUnavailable
 from workers.ocr import _fetch_image, extract_image_urls, is_allowed_media_url
@@ -24,6 +24,15 @@ TOPIC = r"/puzzle/hkrpg/(?:e\d{8}version_[A-Za-z0-9_]+|pz_[A-Za-z0-9_]+)"
 CONFIG_LINK = re.compile(re.escape(ORIGIN) + rf"{TOPIC}/config\.[a-f0-9]+\.js")
 PICTURE_DATES = re.compile(r"(?:跃迁|活动)时间[：:]?\s*(\d{4}/\d{1,2}/\d{1,2})[^\n]*?\s*[-~～至]\s*(\d{4}/\d{1,2}/\d{1,2})")
 FULL_DATE_RE = re.compile(r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})")
+MI18N_KEY_RE = re.compile(r"^m[A-Za-z0-9_]{6,40}$")
+POOL_WINDOW_RE = re.compile(
+    r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})"
+    r"(?:\s*(\d{1,2}):([0-5]\d))?"
+    r"(?:\s*\d+\.\d+\s*版本更新后)?"
+    r"\s*[-~～至—]\s*"
+    r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})"
+    r"(?:\s*(\d{1,2}):([0-5]\d))?"
+)
 SOURCE = {
     "collector": "starrail_special", "source_key": "starrail-cn-special",
     "source_name": "星穹铁道国服版本专题", "game": "崩坏：星穹铁道", "source_url": HOME,
@@ -79,8 +88,65 @@ def _config_url(page, topic):
     raise ArchiveUnavailable("星铁专题缺少配置文件")
 
 
+def _decode_config(script: str) -> dict:
+    match = re.search(r"window\.PUZZLE_CONFIG_[\w]+\s*=\s*(\{)", script)
+    if not match:
+        raise ArchiveUnavailable("星铁专题配置格式异常")
+    try:
+        config, _ = json.JSONDecoder().raw_decode(script[match.start(1):])
+    except ValueError as error:
+        raise ArchiveUnavailable("星铁专题配置解析失败") from error
+    return config
+
+
+def mi18n_url(script: str) -> str | None:
+    try:
+        config = _decode_config(script)
+    except ArchiveUnavailable:
+        return None
+    mi18n = config.get("baseInfo", {}).get("mi18n") or {}
+    key = str(mi18n.get("key") or "").strip()
+    if mi18n.get("enable") and MI18N_KEY_RE.fullmatch(key):
+        return f"https://webstatic.mihoyo.com/admin/mi18n/hkrpg_cn/{key}/{key}-zh-cn.json"
+    return None
+
+
+def _clean_i18n_text(value: str) -> str:
+    text = re.sub(r"<[^>]+>", "", str(value or "")).replace("&nbsp;", " ").replace("•", "·")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _parse_pool_window(raw_time: str, observed_day: date) -> dict | None:
+    match = POOL_WINDOW_RE.search(_clean_i18n_text(raw_time))
+    if not match:
+        return None
+    sy, sm, sd, sh, smin, ey, em, ed, eh, emin = match.groups()
+    try:
+        start_day = date(int(sy), int(sm), int(sd))
+        end_day = date(int(ey), int(em), int(ed))
+    except ValueError:
+        return None
+    if not (observed_day - timedelta(days=30) <= start_day <= end_day <= start_day + timedelta(days=90)):
+        return None
+    if end_day > observed_day + timedelta(days=120):
+        return None
+    return {
+        "starts_on": start_day.isoformat(),
+        "starts_at": f"{int(sh):02d}:{smin}" if sh else None,
+        "ends_on": end_day.isoformat(),
+        "ends_at": f"{int(eh):02d}:{emin}" if eh else None,
+    }
+
+
+def _normalize_pool_title(pool: str, pool_title: str, name: str) -> str:
+    clean_title = _clean_i18n_text(pool_title)
+    if pool == "weapon":
+        clean_title = re.sub(rf"「([^」·]+)·{re.escape(name)}」", r"「\1」", clean_title)
+    return f"{clean_title} · {name}"
+
+
 def _is_stale_pool_entry(entry, version: str, observed_day: date) -> bool:
-    raw_time = str(entry.get("time") or "")
+    raw_time = _clean_i18n_text(entry.get("time") or "")
     if not raw_time:
         return False
     time_version = version_number(raw_time)
@@ -98,12 +164,9 @@ def _is_stale_pool_entry(entry, version: str, observed_day: date) -> bool:
     return False
 
 
-def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=None):
-    match = re.search(r"window\.PUZZLE_CONFIG_[\w]+\s*=\s*(\{)", script)
-    if not match:
-        raise ArchiveUnavailable("星铁专题配置格式异常")
+def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=None, mi18n=None):
+    config = _decode_config(script)
     try:
-        config, _ = json.JSONDecoder().raw_decode(script[match.start(1):])
         info = config["baseInfo"]
         title = info["head"].get("seoTitle", "")
         version = version_number(title)
@@ -114,13 +177,20 @@ def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=
     if "hkrpg_cn" not in info.get("bizList", []) and info.get("game_biz") != "hkrpg_cn":
         raise ArchiveUnavailable("星铁专题未声明国服内容")
 
-    pools, pictures = [], []
+    i18n = mi18n if isinstance(mi18n, dict) else {}
+    raw_entries = []
+    pictures = []
     saw_pool_entries = 0
     stale_pool_entries = 0
     for node in config.get("h5", {}).get("nodes", []):
         for panel in node.get("options", {}).get("treeData", []):
-            for entry in panel.get("pageData", {}).get("poolList", []):
-                phase = re.match(r"第([一二])期", entry.get("name", ""))
+            for idx, raw_entry in enumerate(panel.get("pageData", {}).get("poolList", []), start=1):
+                entry = dict(raw_entry)
+                for field in ("name", "time", "role", "roleInfo", "cone", "coneInfo"):
+                    key = f"poolList_{field}_{idx}"
+                    if key in i18n and str(i18n[key]).strip():
+                        entry[field] = _clean_i18n_text(i18n[key])
+                phase = re.match(r"第([一二])期", _clean_i18n_text(entry.get("name", "")))
                 if not phase:
                     continue
                 saw_pool_entries += 1
@@ -128,19 +198,38 @@ def parse_topic(script, url, observed_day, *, expected_version=None, signal_url=
                     stale_pool_entries += 1
                     continue
                 phase_name = "上半" if phase[1] == "一" else "下半"
+                window = _parse_pool_window(entry.get("time", ""), observed_day)
                 picture = entry.get("pic", "")
                 picture = picture if is_allowed_media_url(picture) else None
-                for pool, field, target_type in (("role", "role", "角色"), ("weapon", "cone", "光锥")):
-                    pool_title = entry.get(field, "").strip()
-                    evidence = entry.get(field + "Info", "")
-                    target = re.search(rf"限定\s*5\s*星{target_type}\s*「([^」]+)」", evidence)
-                    if not pool_title or not target:
-                        continue
-                    name = re.split(r"[（(]", target[1], maxsplit=1)[0]
-                    pools.append({"phase": phase_name, "pool": pool, "title": f"{pool_title} · {name}",
-                                  "target": name, "picture": picture})
+                raw_entries.append((phase_name, window, picture, entry))
                 if picture and picture not in pictures:
                     pictures.append(picture)
+
+    phase2_ends = {w["ends_on"] for p, w, _, _ in raw_entries if p == "下半" and w}
+    phase1_ends = {w["ends_on"] for p, w, _, _ in raw_entries if p == "上半" and w}
+    pools = []
+    for phase_name, window, picture, entry in raw_entries:
+        effective_phase = "" if (
+            phase_name == "上半" and window and window["ends_on"] in phase2_ends and len(phase1_ends) > 1
+        ) else phase_name
+        for pool, field, target_type in (("role", "role", "角色"), ("weapon", "cone", "光锥")):
+            pool_title = _clean_i18n_text(entry.get(field, ""))
+            evidence = _clean_i18n_text(entry.get(field + "Info", ""))
+            target = re.search(rf"限定\s*5\s*星{target_type}\s*「([^」]+)」", evidence)
+            if not pool_title or not target:
+                continue
+            name = re.split(r"[（(]", target[1], maxsplit=1)[0].strip()
+            item = {
+                "phase": effective_phase,
+                "pool": pool,
+                "title": _normalize_pool_title(pool, pool_title, name),
+                "target": name,
+                "picture": picture,
+            }
+            if window:
+                item.update(window)
+            pools.append(item)
+
     if not pools and not (saw_pool_entries and stale_pool_entries == saw_pool_entries):
         raise ArchiveUnavailable("星铁专题没有可识别的活动跃迁")
     payload = {"version": version, "observed_day": observed_day.isoformat(), "pools": pools, "signal_url": signal_url}
@@ -216,7 +305,15 @@ async def read_starrail_special(engine):
             try:
                 page = await fetch_text(client, "GET", url, label="星铁专题")
                 script = await fetch_text(client, "GET", _config_url(page, url), label="星铁专题配置")
-                results.append(parse_topic(script, url, observed, expected_version=version, signal_url=signal))
+                i18n = None
+                if i18n_link := mi18n_url(script):
+                    try:
+                        i18n = await fetch_json(client, "GET", i18n_link, label="星铁专题多语言配置")
+                    except (ArchiveUnavailable, httpx.HTTPError, ValueError):
+                        i18n = None
+                results.append(parse_topic(
+                    script, url, observed, expected_version=version, signal_url=signal, mi18n=i18n,
+                ))
             except (ArchiveUnavailable, httpx.HTTPError):
                 if signal:
                     raise
