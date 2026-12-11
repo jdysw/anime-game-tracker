@@ -13,6 +13,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <body>
         {children}
         <Toaster position="top-right" richColors />
+        <script
+          defer
+          src="https://stats.zhixia.uk/script.js"
+          data-website-id="131001d5-8725-4e17-a707-4a6dd9a5f38c"
+        />
       </body>
     </html>
   );
