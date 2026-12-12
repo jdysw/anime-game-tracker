@@ -8,80 +8,33 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
-from workers.collectors.community_forecasts import read_community_forecasts
-from workers.collectors.arknights import read_arknights_news
-from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES, read_bilibili_dynamics
-from workers.collectors.bilibili_livestreams import read_bilibili_livestreams
-from workers.collectors.endfield import read_endfield_news
-from workers.collectors.ffxiv import read_ffxiv_news
-from workers.collectors.gacha_core import read_gacha_core
-from workers.collectors.genshin import read_genshin_news
-from workers.collectors.launch_calendar import discover_launches
-from workers.collectors.mihoyo import MIHOYO_SOURCES, read_mihoyo_news
-from workers.collectors.starrail_special import read_starrail_special
-from workers.collectors.nte import read_nte_news
-from workers.collectors.promilia import read_promilia_news
-from workers.collectors.re1999 import read_re1999_news
-from workers.collectors.re1999_weibo import read_re1999_weibo
+from workers.collectors.items import CollectionResult
+from workers.collector_registry import DISCOVERY, read_collector
 from workers.collectors.rss import read_feed
-from workers.collectors.silverpalace import read_silverpalace_launch
-from workers.collectors.sra import SRA_SOURCES, read_sra_activities
-from workers.collectors.taptap_launches import read_taptap_launches
-from workers.collectors.wuwa import read_wuwa_news
 from workers.processors.extract import extract_candidates
 from workers.publishers.event_history import record
+from workers.reservation_status import restore_reservation
 
 
 def ingest(engine, location, *, source_key, source_name, game, source_url,
            publish_structured=False, collector="rss"):
-    if collector == "launch_discovery":
-        return discover_launches()
+    if collector in DISCOVERY:
+        return DISCOVERY[collector]()
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     skipped_articles = []
-    readers = {
-        "arknights": read_arknights_news,
-        "endfield": read_endfield_news,
-        "genshin": read_genshin_news,
-        "wuwa": read_wuwa_news,
-        "re1999": read_re1999_news,
-        "re1999_weibo": read_re1999_weibo,
-        "silverpalace_launch": read_silverpalace_launch,
-        "taptap_launches": read_taptap_launches,
-        "bilibili_livestreams": read_bilibili_livestreams,
-        "gacha_core": read_gacha_core,
-        "promilia": read_promilia_news,
-        "nte": read_nte_news,
-        "ffxiv": read_ffxiv_news,
-    }
-    sra_by_collector = {src["collector"]: gid for gid, src in SRA_SOURCES.items()}
-    bili_dyn_by_collector = {src["collector"]: gkey for gkey, src in BILIBILI_DYNAMIC_SOURCES.items()}
-    if (collector in readers or collector in MIHOYO_SOURCES or collector in sra_by_collector
-            or collector in bili_dyn_by_collector or collector in {"community_forecasts", "starrail_special"}):
-        if publish_structured:
-            raise ValueError("真实公告应先归档")
-        if collector == "re1999_weibo":
-            items = asyncio.run(read_re1999_weibo(article_url=location, skipped_articles=skipped_articles))
-        elif collector == "arknights" and location:
-            items = asyncio.run(read_arknights_news(article_url=location))
-        elif collector == "silverpalace_launch":
-            items = asyncio.run(read_silverpalace_launch(skipped_articles=skipped_articles))
-        elif collector in readers:
-            items = asyncio.run(readers[collector]())
-        elif collector == "community_forecasts":
-            items = asyncio.run(read_community_forecasts(source_key))
-        elif collector == "starrail_special":
-            items = asyncio.run(read_starrail_special(engine))
-        elif collector in sra_by_collector:
-            items = asyncio.run(read_sra_activities(sra_by_collector[collector]))
-        elif collector in bili_dyn_by_collector:
-            items = asyncio.run(read_bilibili_dynamics(bili_dyn_by_collector[collector]))
-        else:
-            items = asyncio.run(read_mihoyo_news(collector))
-    elif collector == "rss":
+    if collector == "rss":
         items = read_feed(location)
     else:
-        raise ValueError(f"未知采集器: {collector}")
+        if publish_structured:
+            raise ValueError("真实公告应先归档")
+        items = asyncio.run(read_collector(collector, source_key, location, engine, skipped_articles))
     counts = {"announcements": 0, "events": 0, "rejected": 0}
+    if isinstance(items, CollectionResult):
+        counts.update(items.summary())
+        items = items.items
+    elif collector in {"arknights", "endfield", "genshin", "starrail", "zzz", "nte", "ffxiv", "promilia"}:
+        # Count decoded entries, not just newly-created revisions.
+        counts["parsed"] = len(items)
     if skipped_articles:
         counts["skipped_articles"] = skipped_articles
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
@@ -120,6 +73,8 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
                 db.add(revision)
                 db.flush()
                 counts["announcements"] += 1
+            elif collector == "bilibili_livestreams":
+                restore_reservation(db, announcement, revision)
             if publish_structured:
                 try:
                     candidates = extract_candidates(item.body)

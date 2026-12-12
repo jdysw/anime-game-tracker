@@ -13,6 +13,10 @@ class ArchiveUnavailable(RuntimeError):
     pass
 
 
+class PageUnavailable(ArchiveUnavailable):
+    """The public page did not return usable content. Avoid immediate retries."""
+
+
 def article_text(article):
     for tag in article.select("br, p, li, h1, h2, h3, h4, blockquote, tr"):
         tag.append("\n")

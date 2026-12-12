@@ -4,7 +4,8 @@ import httpx
 from bs4 import BeautifulSoup
 
 from workers.collectors.http_client import fetch_json, official_http_client
-from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.items import CollectedAnnouncement, CollectionResult
+from workers.collectors.official_pages import ArchiveUnavailable
 
 WUWA_JSON_BASE = "https://media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/zh"
 KUROBBS_WIKI_HOME_API = "https://api.kurobbs.com/wiki/core/homepage/getPage"
@@ -115,12 +116,14 @@ def parse_kurobbs_wuwa_banners(payload: dict, entry_names: dict[str, str]) -> li
     return items
 
 
-async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[CollectedAnnouncement]:
+async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient, result: CollectionResult) -> list[CollectedAnnouncement]:
     try:
         payload = await fetch_json(
             client, "POST", KUROBBS_WIKI_HOME_API, label="库街区鸣潮 Wiki 首页", headers=KUROBBS_WIKI_HEADERS,
         )
         side_modules = payload.get("data", {}).get("contentJson", {}).get("sideModules") or []
+        if not isinstance(side_modules, list) or not side_modules:
+            raise ArchiveUnavailable("库街区首页缺少模块")
         entry_ids: list[str] = []
         for mod in side_modules:
             if (mod.get("title") or "").strip() != "角色活动唤取":
@@ -142,33 +145,49 @@ async def _read_kurobbs_wuwa_banners(client: httpx.AsyncClient) -> list[Collecte
                 name = (entry_payload.get("data") or {}).get("name") or ""
                 if name:
                     entry_names[eid] = name.strip()
-            except Exception:
-                continue
-        return parse_kurobbs_wuwa_banners(payload, entry_names)
-    except Exception:
+                else:
+                    result.components["wiki_entries"] = "partial"
+            except SOURCE_ERRORS:
+                result.components["wiki_entries"] = "partial"
+        items = parse_kurobbs_wuwa_banners(payload, entry_names)
+        result.components["wiki"] = "ok" if items else "nomatch"
+        result.fetched += len(side_modules)
+        return items
+    except SOURCE_ERRORS:
+        result.components["wiki"] = "failed"
         return []
 
 
-async def read_wuwa_news() -> list[CollectedAnnouncement]:
+SOURCE_ERRORS = (ArchiveUnavailable, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError)
+
+
+async def read_wuwa_news() -> CollectionResult:
+    result = CollectionResult()
     async with official_http_client() as client:
-        menu = await fetch_json(client, "GET", f"{WUWA_JSON_BASE}/MainMenu.json", label="鸣潮官网新闻列表", allow_list=True)
-        raw_articles = menu.get("article", []) if isinstance(menu, dict) else menu
-        seen: set[int] = set()
-        ids: list[int] = []
-        for entry in raw_articles:
-            aid = entry.get("articleId")
-            if aid and int(aid) not in seen:
-                seen.add(int(aid))
-                ids.append(int(aid))
-            if len(ids) >= MAX_ITEMS:
-                break
-        items: list[CollectedAnnouncement] = []
-        for aid in ids:
-            art_payload = await fetch_json(
-                client, "GET", f"{WUWA_JSON_BASE}/article/{aid}.json", label="鸣潮官网公告正文",
-            )
-            parsed = parse_wuwa_article(art_payload)
-            if parsed is not None:
-                items.append(parsed)
-        items.extend(await _read_kurobbs_wuwa_banners(client))
-    return items
+        try:
+            menu = await fetch_json(client, "GET", f"{WUWA_JSON_BASE}/MainMenu.json", label="鸣潮官网公告列表", allow_list=True)
+            rows = menu.get("article") if isinstance(menu, dict) else menu
+            if not isinstance(rows, list) or not rows:
+                raise ArchiveUnavailable("鸣潮公告列表缺失或为空")
+            ids = list(dict.fromkeys(int(row["articleId"]) for row in rows if isinstance(row, dict)
+                                     and str(row.get("articleId", "")).isdigit()))[:MAX_ITEMS]
+            if not ids:
+                raise ArchiveUnavailable("鸣潮公告列表缺少文章编号")
+            result.fetched += len(ids)
+            malformed = any(not isinstance(row, dict) or not str(row.get("articleId", "")).isdigit() for row in rows)
+            for aid in ids:
+                try:
+                    article = await fetch_json(client, "GET", f"{WUWA_JSON_BASE}/article/{aid}.json", label="鸣潮官网公告")
+                    parsed = parse_wuwa_article(article)
+                    if parsed and parsed.external_id == str(aid):
+                        result.items.append(parsed)
+                except SOURCE_ERRORS:
+                    continue
+            result.components["official"] = ("ok" if not malformed and len(result.items) == len(ids)
+                                             else "partial" if result.items else "failed")
+        except SOURCE_ERRORS:
+            result.components["official"] = "failed"
+        result.items.extend(await _read_kurobbs_wuwa_banners(client, result))
+    if not result.items:
+        raise ArchiveUnavailable("鸣潮官网与库街区均未获得有效内容")
+    return result

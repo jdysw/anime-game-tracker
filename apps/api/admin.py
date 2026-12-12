@@ -25,6 +25,7 @@ from apps.api.game_registry import infer_pool_type
 from apps.api.version_context import banner_phase_from_text
 from apps.api.title_normalization import normalize_event_title, validate_event_title
 from workers.collection_status import collection_status
+from workers.reservation_status import withdraw_reservation
 from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
 from workers.processors.proposals import LocalDateTime
 from workers.publishers.launch_leads import publish_launch_lead
@@ -66,6 +67,10 @@ class CandidateDecision(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
     link_event_id: int | None = Field(default=None, gt=0)
     schedule: ReviewedSchedule | None = None
+
+
+class ReservationDecision(BaseModel):
+    observed_at: str = Field(min_length=1, max_length=32)
 
 
 class LaunchLeadDecision(BaseModel):
@@ -226,6 +231,16 @@ def review_router(get_engine, get_previews):
     def collection(before: Annotated[int | None, Query(gt=0)] = None):
         with Session(get_engine()) as db:
             return collection_status(db, before=before)
+
+    @router.post("/reservations/{event_id}/withdraw")
+    def confirm_withdrawal(event_id: int, payload: ReservationDecision,
+                           operator: Annotated[str, Depends(identify_operator)]):
+        with Session(get_engine()) as db, db.begin():
+            try:
+                withdraw_reservation(db, event_id, payload.observed_at, operator)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return {"event_id": event_id}
 
     @router.get("/coverage")
     def coverage():

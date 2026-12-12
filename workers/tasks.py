@@ -8,7 +8,7 @@ from celery.schedules import schedstate, schedule as IntervalSchedule
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from workers.collector_registry import GROUPS, task_queue
+from workers.collector_registry import GROUPS, TAPTAP_KEYS, review_jobs, task_queue
 from apps.api.db import make_engine
 from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
@@ -18,13 +18,7 @@ from workers.arknights_auto import run_auto_review, run_story_version_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.gacha_core import run_gacha_core_self_check
-from workers.collectors.mihoyo import MIHOYO_SOURCES
-from workers.collectors.nte import NTE_SOURCE
-from workers.collectors.re1999 import RE1999_SOURCE
-from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
-from workers.collectors.sra import SRA_SOURCES
-from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.ffxiv_review import run_ffxiv_review
@@ -102,74 +96,11 @@ app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1
 schedule = collection_schedule({group.key: group.interval() for group in GROUPS})
 for source_key in paused_collection_sources():
     schedule.pop(source_key + "-archive", None)
-if "taptap-cn-launches-archive" in schedule:
-    schedule["taptap-launches-auto-review"] = {
-        "task": "workers.tasks.review_taptap_launches", "schedule": 300, "options": {"expires": 300},
-    }
-if "bilibili-cn-livestreams-archive" in schedule:
-    schedule["bilibili-livestreams-auto-review"] = {
-        "task": "workers.tasks.review_bilibili_livestreams", "schedule": 300, "options": {"expires": 300},
-    }
-if "promilia-cn-archive" in schedule:
-    schedule["promilia-auto-review"] = {
-        "task": "workers.tasks.review_promilia", "schedule": 300, "options": {"expires": 300},
-    }
-if "ffxiv-cn-archive" in schedule:
-    schedule["ffxiv-auto-review"] = {
-        "task": "workers.tasks.review_ffxiv", "schedule": 300, "options": {"expires": 300},
-    }
-if "gacha-core-cn-archive" in schedule:
-    schedule["gacha-core-auto-review"] = {
-        "task": "workers.tasks.review_gacha_core", "schedule": 300, "options": {"expires": 300},
-    }
-    schedule["gacha-core-self-check"] = {
-        "task": "workers.tasks.self_check_gacha_core", "schedule": 21600, "options": {"expires": 21600},
-    }
-if "silverpalace-cn-launch-archive" in schedule:
-    schedule["silverpalace-auto-review"] = {
-        "task": "workers.tasks.review_silverpalace", "schedule": 300, "options": {"expires": 300},
-    }
-if "arknights-cn-archive" in schedule:
-    schedule["arknights-auto-review"] = {
-        "task": "workers.tasks.review_arknights", "schedule": 300, "options": {"expires": 300},
-    }
-if "endfield-cn-archive" in schedule:
-    schedule["endfield-auto-review"] = {
-        "task": "workers.tasks.review_endfield", "schedule": 300, "options": {"expires": 300},
-    }
-if "genshin-cn-archive" in schedule:
-    schedule["genshin-auto-review"] = {
-        "task": "workers.tasks.review_genshin", "schedule": 300, "options": {"expires": 300},
-    }
-    schedule["genshin-link-sync"] = {
-        "task": "workers.tasks.sync_genshin_links", "schedule": 1800, "options": {"expires": 1800},
-    }
-for cn_game, source in (
-    ("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE),
-    ("re1999_weibo", RE1999_WEIBO_SOURCE), ("nte", NTE_SOURCE),
-):
+for source, name, task, args, seconds in review_jobs():
     if source["source_key"] + "-archive" in schedule:
-        schedule[cn_game + "-auto-review"] = {
-            "task": "workers.tasks.review_cn_game", "args": (cn_game,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game, source in MIHOYO_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule[game + "-auto-review"] = {
-            "task": "workers.tasks.review_mihoyo", "args": (game,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game_id, source in SRA_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule["sra-" + game_id + "-auto-review"] = {
-            "task": "workers.tasks.review_sra", "args": (game_id,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game_key, source in BILIBILI_DYNAMIC_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule["bili-dyn-" + game_key + "-auto-review"] = {
-            "task": "workers.tasks.review_bilibili_dynamics", "args": (game_key,),
-            "schedule": 300, "options": {"expires": 300},
+        schedule[name] = {
+            "task": "workers.tasks." + task, "args": args,
+            "schedule": seconds, "options": {"expires": seconds},
         }
 if os.getenv("TRACKER_R2_BUCKET"):
     schedule["archive-announcement-snapshots"] = {
@@ -397,6 +328,16 @@ def ingest_feed(self, location, *, trigger="queued", **source):
         return {"status": "skipped", "reason": "source_paused"}
     engine = make_engine()
     try:
+        if trigger == "scheduled" and source["source_key"] in TAPTAP_KEYS:
+            # Retry a blocked public page at most once per six hours, without hiding its failure.
+            with Session(engine) as db:
+                last = db.scalar(select(CollectionRun).where(
+                    CollectionRun.source_key == source["source_key"],
+                    CollectionRun.status.in_(("succeeded", "failed")),
+                ).order_by(CollectionRun.id.desc()).limit(1))
+                if (last and last.error_code in ("http_405", "http_403", "page_unavailable")
+                        and last.finished_at and last.finished_at > timestamp(datetime.now(timezone.utc) - timedelta(hours=6))):
+                    return {"status": "skipped", "reason": "page_cooldown"}
         task_id = self.request.id or str(uuid4())
         run_id = start_run(engine, source["source_key"], task_id, self.request.retries + 1, trigger)
         if run_id is None:
@@ -433,11 +374,15 @@ def ingest_feed(self, location, *, trigger="queued", **source):
 def check_calendar_quality():
     import logging
     from workers.quality import quality_issues
+    from workers.collection_status import coverage_gaps
+    from workers.reservation_status import missing_reservations
 
     engine = make_engine()
     try:
         with Session(engine) as db:
             issues = quality_issues(db, datetime.now(timezone.utc))
+            issues.extend((gap["game"], "missing_version") for gap in coverage_gaps(db))
+            issues.extend(("livestream", f"verify:{item['id']}") for item in missing_reservations(db))
         if issues:
             logging.getLogger(__name__).warning("calendar_quality issues=%s", issues)
         return len(issues)

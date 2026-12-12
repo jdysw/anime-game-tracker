@@ -9,13 +9,14 @@ from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, Event, EventProposalReview, ManualPreview, Source
 from workers.collection_runs import RUN_TIMEOUT, error_message, timestamp
 from workers.collection_config import paused_collection_sources
+from workers.reservation_status import missing_reservations
 from apps.api.title_normalization import resolve_public_kind
 
 
 def recent_launch_leads(db, *, now=None):
     cutoff = timestamp((now or datetime.now(timezone.utc)) - timedelta(days=30))
     snapshots = db.scalars(select(CollectionRun.counts).where(
-        CollectionRun.source_key == "launch-discovery-cn", CollectionRun.status == "succeeded",
+        CollectionRun.source_key.in_(("launch-discovery-cn", "launch-17173-cn")), CollectionRun.status == "succeeded",
         or_(CollectionRun.finished_at >= cutoff, CollectionRun.started_at >= cutoff),
     ).order_by(CollectionRun.id.desc()))
     leads = {}
@@ -32,8 +33,13 @@ def recent_launch_leads(db, *, now=None):
         Source.key.in_(["manual-launch-" + key for key in leads]),
         Event.kind == "launch", Event.active.is_(True),
     ).order_by(EventProposalReview.id)).all())
-    return [{**item, "published_event_id": published.get("manual-launch-" + key)}
-            for key, item in leads.items()]
+    grouped = {}
+    for key, item in leads.items():
+        name = "".join(item["name"].split()).casefold()
+        event_id = published.get("manual-launch-" + key)
+        if name not in grouped or event_id:
+            grouped[name] = {**item, "published_event_id": event_id}
+    return list(grouped.values())
 
 
 def coverage_matrix(db, previews, *, today=None):
@@ -173,7 +179,7 @@ def collection_status(db, *, before=None):
     )
     latest = query.add_columns(func.row_number().over(
         partition_by=run.source_key, order_by=run.id.desc(),
-    ).label("position")).where(status.in_(("succeeded", "failed", "interrupted"))).subquery()
+    ).label("position")).where(status.in_(("succeeded", "partial", "stale", "failed", "interrupted"))).subquery()
     latest_results = select(
         latest.c.id, latest.c.source_key, latest.c.task_id, latest.c.trigger, latest.c.attempt,
         latest.c.started_at, latest.c.finished_at, latest.c.status, latest.c.error_code, latest.c.counts,
@@ -197,6 +203,7 @@ def collection_status(db, *, before=None):
                 AnnouncementRevision.id.in_(latest_revisions),
             ).group_by(ocr_state)).all())
     return {
+        "missing_reservations": missing_reservations(db) if before is None else [],
         "runs": [describe(row) for row in history[:30]],
         "next_before": history[29]["id"] if len(history) > 30 else None,
         "recent_successes": [row for row in current_results if row["status"] == "succeeded"],

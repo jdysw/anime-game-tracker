@@ -48,7 +48,13 @@ function makeStorage(cachePath, selectedGames, allIds) {
       state[key] = value;
       if (cachePath) {
         fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-        fs.writeFileSync(cachePath, JSON.stringify(state), "utf8");
+        const temp = cachePath + "." + process.pid + ".tmp";
+        try {
+          fs.writeFileSync(temp, JSON.stringify(state), "utf8");
+          fs.renameSync(temp, cachePath);
+        } finally {
+          fs.rmSync(temp, { force: true });
+        }
       }
     },
   };

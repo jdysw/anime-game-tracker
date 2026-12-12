@@ -88,7 +88,7 @@ def test_official_revision_and_failed_batch_preserve_history(tmp_path, monkeypat
             raise ArchiveUnavailable("模拟详情 404")
         return [parse_article(article(text), "123")]
 
-    monkeypatch.setattr(publisher, "read_arknights_news", simulated_crawl)
+    monkeypatch.setattr("workers.collector_registry.read_arknights_news", simulated_crawl)
     source = dict(collector="arknights", source_key="arknights-cn", source_name="官网",
                   game="明日方舟", source_url=NEWS_URL)
 

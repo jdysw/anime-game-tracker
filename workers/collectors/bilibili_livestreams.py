@@ -1,11 +1,12 @@
 import asyncio
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from workers.collectors.http_client import fetch_json, official_http_client
 
-from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.items import CollectedAnnouncement, CollectionResult
 from workers.collectors.official_pages import ArchiveUnavailable
 
 BILIBILI_RESERVATION_API = "https://api.bilibili.com/x/space/reservation"
@@ -41,7 +42,9 @@ def parse_bilibili_reservations(game: str, uid: int, payload: dict) -> list[Coll
     if payload.get("code") != 0:
         msg = str(payload.get("message") or "").strip()
         raise ArchiveUnavailable(f"B站直播预约接口返回业务错误 code={payload.get('code')}: {msg}")
-    raw_data = payload.get("data")
+    if "data" not in payload:
+        raise ArchiveUnavailable("B站直播预约缺少 data 字段")
+    raw_data = payload["data"]
     if raw_data is None:
         return []
     if not isinstance(raw_data, list):
@@ -76,28 +79,42 @@ def parse_bilibili_reservations(game: str, uid: int, payload: dict) -> list[Coll
     return items
 
 
-async def read_bilibili_livestreams() -> list[CollectedAnnouncement]:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": "https://space.bilibili.com/",
-    }
-    items: list[CollectedAnnouncement] = []
-    succeeded = 0
-    last_error: Exception | None = None
+async def read_bilibili_livestreams() -> CollectionResult:
+    headers = {"Referer": "https://space.bilibili.com/"}
+    result = CollectionResult()
+    pending = list(OFFICIAL_BILIBILI_ACCOUNTS)
+    last_error = None
     async with official_http_client(timeout=15.0, headers=headers) as client:
-        for index, (game, uid) in enumerate(OFFICIAL_BILIBILI_ACCOUNTS):
-            if index > 0:
-                await asyncio.sleep(0.25)
-            try:
-                payload = await fetch_json(client, "GET", BILIBILI_RESERVATION_API,
-                                           params={"vmid": uid}, label="B站直播预约接口")
-                items.extend(parse_bilibili_reservations(game, uid, payload))
-                succeeded += 1
-            except Exception as exc:
-                last_error = exc
-                continue
-    if succeeded == 0 and last_error is not None:
-        if isinstance(last_error, (ArchiveUnavailable, httpx.TransportError, httpx.HTTPStatusError)):
+        for attempt in range(2):
+            failed = []
+            for index, (game, uid) in enumerate(pending):
+                if index or attempt:
+                    await asyncio.sleep(1 if attempt else 0.25)
+                try:
+                    payload = await fetch_json(client, "GET", BILIBILI_RESERVATION_API,
+                                               params={"vmid": uid}, retries=0, label="B站直播预约接口")
+                    items = parse_bilibili_reservations(game, uid, payload)
+                    entries = payload.get("data") or []
+                    if any(not isinstance(row, dict) or "type" not in row for row in entries):
+                        raise ArchiveUnavailable("B站预约条目格式异常")
+                    if len(items) != sum(row["type"] == 2 for row in entries):
+                        raise ArchiveUnavailable("B站直播预约条目不完整")
+                except (ArchiveUnavailable, httpx.HTTPError, ValueError, TypeError, AttributeError,
+                        OverflowError, OSError) as exc:
+                    last_error = exc
+                    result.components[str(uid)] = "failed"
+                    logging.getLogger(__name__).warning("reservation uid=%s failure=%s", uid, type(exc).__name__)
+                    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500 or exc.response.status_code in (408, 429):
+                        failed.append((game, uid))
+                    continue
+                result.components[str(uid)] = "ok"
+                result.items.extend(items)
+                result.fetched += len(entries)
+            if not failed or "ok" not in result.components.values():
+                break
+            pending = failed
+    if "ok" not in result.components.values():
+        if isinstance(last_error, (ArchiveUnavailable, httpx.HTTPError)):
             raise last_error
         raise ArchiveUnavailable("B站官方直播预约全部账号采集失败") from last_error
-    return items
+    return result

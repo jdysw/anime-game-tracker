@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
+import subprocess
+
 import httpx
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from apps.api.models import CollectionRun
-from workers.collectors.official_pages import ArchiveUnavailable
+from workers.collectors.official_pages import ArchiveUnavailable, PageUnavailable
 from workers.publishers.ingest import ingest
 
 RUN_TIMEOUT = timedelta(minutes=30)
@@ -18,6 +20,11 @@ ERROR_LABELS = {
     "file_missing": "采集文件不存在",
     "input_invalid": "采集配置或数据格式无效",
     "retry_dispatch": "重试任务未能入队",
+    "page_unavailable": "来源页面未返回有效内容，等待低频复查",
+    "partial": "部分来源异常，已保留可用数据",
+    "stale": "来源降级，使用历史缓存",
+    "bridge_timeout": "卡池引擎运行超时",
+    "bridge_failed": "卡池引擎执行失败",
     "internal": "采集发生内部错误，请检查任务日志",
 }
 
@@ -45,6 +52,12 @@ class CollectionFailed(Exception):
 
 
 def classify(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return CollectionFailed("bridge_timeout", True)
+    if isinstance(error, subprocess.CalledProcessError):
+        return CollectionFailed("bridge_failed", True)
+    if isinstance(error, PageUnavailable):
+        return CollectionFailed("page_unavailable")
     if isinstance(error, ArchiveUnavailable):
         return CollectionFailed("source_unavailable", True)
     if isinstance(error, httpx.TransportError):
@@ -102,5 +115,12 @@ def collect(engine, run_id, location, source, *, can_retry):
         status = "retrying" if can_retry and failure.retryable else "failed"
         finish_run(engine, run_id, status, error_code=failure.code)
         raise failure from None
-    finish_run(engine, run_id, "succeeded", counts=counts)
+    states = set(counts.get("components", {}).values())
+    status = "succeeded"
+    if states - {"ok", "stale"} or counts.get("skipped_articles"):
+        status = "partial"
+    elif "stale" in states:
+        status = "stale"
+    finish_run(engine, run_id, status, counts=counts,
+               error_code=None if status == "succeeded" else status)
     return counts

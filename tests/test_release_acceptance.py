@@ -81,6 +81,9 @@ def test_release_contract(release_db, monkeypatch):
         invalid = client.get("/events", params={"start": day, "end": day + timedelta(days=101)})
         assert invalid.status_code == 422 and "cache-control" not in invalid.headers
         assert "public" not in created.headers.get("cache-control", "")
+        from workers.quality import quality_issues
+        with Session(release_db) as session:
+            assert not any(key == "events" for key, _ in quality_issues(session, now))
         amended = client.post(path, json=launch_payload(day + timedelta(days=1)), headers=headers)
         assert amended.status_code == 200, amended.text
         assert amended.json()["event_id"] == event_id

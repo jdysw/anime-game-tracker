@@ -747,6 +747,11 @@ export default function ReviewDesk() {
             error={collectionError}
             refresh={() => void refreshCollection()}
             fetchHistory={(before) => adminRequest<CollectionStatus>(token, `/collection?before=${before}`)}
+            withdrawReservation={async (id, observedAt) => {
+              await adminRequest(token, `/reservations/${id}/withdraw`, undefined, {
+                method: "POST", body: JSON.stringify({ observed_at: observedAt }),
+              });
+            }}
             publishLead={async (id, payload) => {
               const result = await adminRequest<{ event_id: number }>(token, `/launch-leads/${id}/publish`, undefined, {
                 method: "POST", body: JSON.stringify(payload),
