@@ -8,12 +8,35 @@ from sqlalchemy.orm import Session
 
 from apps.api.game_identity import actual_game_name
 from apps.api.models import (
-    Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source,
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+    EventRevision,
+    Source,
 )
 from apps.api.title_normalization import normalize_event_title, validate_event_title
-from workers.processors.proposals import LocalDateTime, Proposals, announcement_reference_day
+from workers.processors.proposals import (
+    LocalDateTime,
+    Proposals,
+    announcement_reference_day,
+)
+from workers.publishers.candidate_policy import (
+    CandidateChanged,
+    event_state,
+    fingerprint,
+    manual_decisions,
+    rejected_subject,
+)
 from workers.publishers.event_history import record
-from workers.publishers.event_matching import game_event_rows, match_r1999_activity, possible_duplicates, r1999_priority, same_schedule
+from workers.publishers.event_matching import (
+    game_event_rows,
+    match_r1999_activity,
+    possible_duplicates,
+    r1999_priority,
+    same_schedule,
+)
 
 Kind = Literal["launch", "version", "activity", "livestream"]
 WITHHELD = "withheld"
@@ -47,13 +70,14 @@ class ReviewRequest(BaseModel):
         return self
 
 
-def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, *, match_r1999=False):
+def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, *, match_r1999=False,
+                     expected=None, automatic=False, reason_code=None, outcomes=None):
     request = review.model_dump(mode="json")
     with Session(engine) as db, db.begin():
         if engine.dialect.name == "sqlite":
             db.execute(text("BEGIN IMMEDIATE"))
         batch = db.get(EventProposalBatch, batch_id)
-        if batch is None or not 1 <= candidate_number <= len(batch.candidates):
+        if batch is None or candidate_number < 1 or (not expected and candidate_number > len(batch.candidates)):
             raise ValueError("批次或候选编号不存在")
         revision = db.get(AnnouncementRevision, batch.announcement_revision_id)
         announcement = db.get(Announcement, revision.announcement_id)
@@ -64,11 +88,20 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
             db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
         # PostgreSQL ingestion and review acquire the same source lock before checking revisions.
         db.execute(select(Source.key).where(Source.key == announcement.source_key).with_for_update()).one()
+        batch = db.scalar(select(EventProposalBatch).filter_by(id=batch_id)
+                          .with_for_update().execution_options(populate_existing=True))
+        if candidate_number > len(batch.candidates) or (
+            expected is not None and fingerprint(batch.candidates[candidate_number - 1]) != expected
+        ):
+            raise CandidateChanged("候选已变化，请刷新后重新审核")
         existing = db.scalar(select(EventProposalReview).filter_by(
             batch_id=batch_id, candidate_index=candidate_number,
         ))
         if existing is not None:
-            if {"link_event_id": None, "distinct": False, "schedule": None, **existing.request} == request:
+            previous = {k: v for k, v in existing.request.items() if k != "audit"}
+            if {"link_event_id": None, "distinct": False, "schedule": None, **previous} == request:
+                if outcomes is not None:
+                    outcomes["replayed"] += 1
                 return existing.id, existing.event_id
             if existing.status != WITHHELD or review.status == WITHHELD:
                 raise ValueError("此候选已有审核决定")
@@ -78,11 +111,16 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
         if revision.id != latest_id:
             raise ValueError("公告已修订，请审核最新快照")
 
+        audit = {"automatic": automatic}
+        if reason_code:
+            audit["reason_code"] = reason_code
         event = None
         linked_revision_id = None
         linked_excerpt = None
         if review.status == "approved":
             candidate = {**batch.candidates[candidate_number - 1]}
+            if automatic and rejected_subject(manual_decisions(db, announcement.id), candidate):
+                raise ValueError("该日程曾被驳回，请人工复核")
             for key in ("start", "end"):
                 point = candidate.get(key)
                 if point and re.fullmatch(r"\d{2}:\d{2}:00", point.get("clock") or ""):
@@ -167,7 +205,10 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                 )):
                     raise ValueError("此日历事件已由当前公告版本审核发布")
 
-            if linked_revision_id is None:
+            if linked_revision_id is not None:
+                audit["action"] = "linked"
+            else:
+                before = event_state(event) if event.id is not None else None
                 raw_title = review.title or proposal.title
                 game_name = actual_game_name(source, revision) or source.game
                 normalized_title = normalize_event_title(game_name, kind, raw_title, excerpt=excerpt)
@@ -181,6 +222,11 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                     (proposal.end.day, proposal.end.clock) if proposal.end else (None, None)
                 )
                 event.evidence_excerpt = excerpt
+                after = event_state(event)
+                audit["action"] = "created" if before is None else "unchanged" if before == after else "updated"
+                audit["after"] = after
+                if before:
+                    audit["before"] = before
                 record(db, event, revision.id, active=True)
 
         decision = existing or EventProposalReview(
@@ -190,9 +236,11 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
         decision.status = review.status
         decision.reviewer = review.reviewer
         decision.reviewed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        decision.request = request
+        decision.request = {**request, "audit": audit}
         decision.linked_event_revision_id = linked_revision_id
         decision.linked_evidence_excerpt = linked_excerpt
         db.add(decision)
         db.flush()
+        if outcomes is not None and "action" in audit:
+            outcomes[audit["action"]] += 1
         return decision.id, decision.event_id

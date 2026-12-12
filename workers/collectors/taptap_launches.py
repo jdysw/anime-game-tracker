@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from workers.collectors.http_client import fetch_text, official_http_client
 from bs4 import BeautifulSoup
 
+from workers.collectors.official_pages import PageUnavailable
 from workers.collectors.items import CollectedAnnouncement
 
 TAPTAP_UPCOMING_URL = "https://www.taptap.cn/upcoming"
@@ -61,6 +62,11 @@ def parse_taptap_upcoming_html(html_text: str) -> list[CollectedAnnouncement]:
         raise ValueError("TapTap 新游日历缺少页面数据")
     nuxt = json.loads(nuxt_tag.string)
 
+    if not isinstance(nuxt, list) or not any(
+        isinstance(row, dict) and {"game_id", "sub_event_type_title", "app_card_info"} <= row.keys()
+        for row in nuxt
+    ):
+        raise PageUnavailable("TapTap 日历条目结构异常")
     descriptions: dict[int, str] = {}
     for script in soup.find_all("script", type="application/ld+json"):
         try:
@@ -144,4 +150,7 @@ async def read_taptap_launches() -> list[CollectedAnnouncement]:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     async with official_http_client(timeout=25.0, follow_redirects=True, headers=headers) as client:
         page = await fetch_text(client, "GET", TAPTAP_UPCOMING_URL, label="TapTap 新游日历")
-    return parse_taptap_upcoming_html(page)
+    try:
+        return parse_taptap_upcoming_html(page)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise PageUnavailable("TapTap 日历页不可用") from exc

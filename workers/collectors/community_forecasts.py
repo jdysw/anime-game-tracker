@@ -15,7 +15,7 @@ from apps.api.community_forecasts import (
     read_forecast_snapshot_full,
 )
 from workers.collectors.items import CollectedAnnouncement
-from workers.collectors.official_pages import ArchiveUnavailable
+from workers.collectors.official_pages import ArchiveUnavailable, PageUnavailable
 
 NTE_VERSION = re.compile(r"(?<![\d.])(\d+\.\d+)\s*版本")
 NTE_PHASE = re.compile(r"^[①②\s]*(上半|下半)[：:]\s*([\u4e00-\u9fff]{2,12})[，,。\s]*")
@@ -159,13 +159,18 @@ async def read_community_forecasts(source_key, *, today=None):
     aliases_map = aliases_by_game.get(feed.game_slug, {})
     async with official_http_client(timeout=15, headers={"User-Agent": "anime-game-tracker/1.0 (forecast index)"}) as client:
         response = await request_with_retry(client, "GET", feed.url, raise_for_status=False)
-    if feed.parser == "taptap_moment" and response.status_code in {404, 410}:
+    if feed.parser == "taptap_moment" and response.status_code == 410:
         rows, pending_rows = [], []
     else:
         response.raise_for_status()
         page = BeautifulSoup(response.text, "html.parser")
         parser = PARSERS[feed.parser]
-        rows, pending_rows = parser(feed, page, today, aliases_map)
+        try:
+            rows, pending_rows = parser(feed, page, today, aliases_map)
+        except ArchiveUnavailable as exc:
+            if feed.parser == "taptap_moment":
+                raise PageUnavailable("TapTap 预测页不可用") from exc
+            raise
     payload = {"format": 1, "rows": rows}
     if pending_rows:
         payload["pending_rows"] = pending_rows

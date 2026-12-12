@@ -7,7 +7,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from workers.collectors.http_client import fetch_json, official_http_client, request_with_retry
-from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.items import CollectedAnnouncement, CollectionResult
 
 RE1999_API = "https://re.bluepoch.com/activity/official/websites/information/query"
 XIAOMI_RE1999_URL = "https://game.xiaomi.com/game/62346241"
@@ -104,7 +104,7 @@ def parse_xiaomi_re1999_html(raw_html: str) -> list[CollectedAnnouncement]:
     return items
 
 
-async def read_re1999_news() -> list[CollectedAnnouncement]:
+async def read_re1999_news() -> CollectionResult:
     async with official_http_client(follow_redirects=True) as client:
         payload = await fetch_json(
             client,
@@ -114,6 +114,7 @@ async def read_re1999_news() -> list[CollectedAnnouncement]:
             json={"current": 1, "pageSize": MAX_ITEMS, "gameId": 50001},
         )
         items = parse_re1999_payload(payload)
+        states = {"official": "ok" if items else "nomatch", "xiaomi": "failed"}
         try:
             xm_resp = await request_with_retry(
                 client,
@@ -125,7 +126,9 @@ async def read_re1999_news() -> list[CollectedAnnouncement]:
                 headers={"Referer": "https://game.xiaomi.com/"},
             )
             if xm_resp.status_code == 200:
-                items.extend(parse_xiaomi_re1999_html(xm_resp.text))
-        except Exception:
-            pass
-    return items
+                extra = parse_xiaomi_re1999_html(xm_resp.text)
+                states["xiaomi"] = "ok" if extra else "nomatch"
+                items.extend(extra)
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+            states["xiaomi"] = "failed"
+    return CollectionResult(items, states, len(items))

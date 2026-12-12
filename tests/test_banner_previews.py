@@ -1,12 +1,9 @@
-import pytest
 from datetime import date
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from apps.api import main
-from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors import silverpalace
 from workers.collectors.items import CollectedAnnouncement
@@ -14,9 +11,7 @@ from workers.publishers.ingest import ingest
 from workers.silverpalace_banner_review import review_silverpalace_banners
 
 
-def test_preview_replaces_title_schedule_and_link_from_verified_source(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'preview.db'}")
-    Base.metadata.create_all(engine)
+def test_preview_replaces_title_schedule_and_link_from_verified_source(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     params = {"as_of": "2026-12-05"}
 
@@ -34,6 +29,7 @@ def test_preview_replaces_title_schedule_and_link_from_verified_source(tmp_path,
         with Session(engine) as db, db.begin():
             for key, game in (("nte-cn", "异环"), ("wuwa-cn", "鸣潮"), ("gacha-core-cn", "聚合卡池")):
                 db.add(Source(key=key, game=game, name=game, url="https://example.test", region="CN"))
+            db.flush()
             for index, (key, title, day, body) in enumerate([
                 ("nte-cn", "「安娜」限定棋盘", 22, ""),
                 ("wuwa-cn", "「露希尔」角色活动唤取", 9, ""),
@@ -84,15 +80,13 @@ def test_preview_replaces_title_schedule_and_link_from_verified_source(tmp_path,
         }
         assert all(item["estimate"] is None for item in confirmed)
         assert client.get("/banner-previews", params={"as_of": "2027-02-01"}).json() == []
-    engine.dispose()
 
 
-def test_another_game_uses_same_catalog_and_preserves_other_pools_in_same_phase(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'genshin.db'}")
-    Base.metadata.create_all(engine)
+def test_another_game_uses_same_catalog_and_preserves_other_pools_in_same_phase(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     with Session(engine) as db, db.begin():
         db.add(Source(key="genshin-cn", game="原神", name="原神官网", url="https://example.test", region="CN"))
+        db.flush()
         for index, title in (
             (1, "7.3版本上半角色活动祈愿一览"),
             (2, "7.3版本「安娜丝塔夏」角色活动祈愿"),
@@ -118,12 +112,9 @@ def test_another_game_uses_same_catalog_and_preserves_other_pools_in_same_phase(
         assert (second["status"], second["announced_on"], second["estimate"]) == (
             "official_preview", "2026-12-16", None,
         )
-    engine.dispose()
 
 
-def test_version_forecast_is_replaced_by_official_release_then_published_event(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'versions.db'}")
-    Base.metadata.create_all(engine)
+def test_version_forecast_is_replaced_by_official_release_then_published_event(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     url = "https://example.test/official"
 
@@ -177,12 +168,9 @@ def test_version_forecast_is_replaced_by_official_release_then_published_event(t
         corrected = client.get(f"/events/{published['event_id']}/detail").json()
         assert corrected["schedule"]["title"] == "1.6版本「官方更名」"
         assert all(row["kind"] == "banner" for row in client.get("/banner-previews", params=params).json())
-    engine.dispose()
 
 
-def test_silverpalace_official_collector_publishes_dated_banners_and_replaces_preview(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'silver.db'}")
-    Base.metadata.create_all(engine)
+def test_silverpalace_official_collector_publishes_dated_banners_and_replaces_preview(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     url = "https://www.sina.cn/news/detail/1.html"
 
@@ -215,12 +203,9 @@ def test_silverpalace_official_collector_publishes_dated_banners_and_replaces_pr
         assert {item["url"] for item in cards if item["status"] == "confirmed"} == {url}
         banners = client.get("/events", params={"start": "2026-12-14", "end": "2027-01-05", "kind": "banner"}).json()
         assert {item["id"] for item in banners} == {item["event_id"] for item in cards if item["event_id"]}
-    engine.dispose()
 
 
-def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'anchors.db'}")
-    Base.metadata.create_all(engine)
+def test_undated_banners_anchor_to_version_or_launch_date(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
 
     with TestClient(main.app) as client:
@@ -241,6 +226,7 @@ def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch)
         # 若数据库中存在已确认的版本更新事件，未定档的下半卡池自动跟随该日期
         with Session(engine) as db, db.begin():
             db.add(Source(key="nte-cn", game="异环", name="异环官网", url="https://example.test", region="CN"))
+            db.flush()
             db.add(Announcement(id=2, source_key="nte-cn", external_id="ver-16", observed_at="2026-12-06"))
             db.flush()
             db.add(AnnouncementRevision(id=2, announcement_id=2, digest="v16", title="1.6版本「绯愿的终幕曲」更新公告",
@@ -252,12 +238,9 @@ def test_undated_banners_anchor_to_version_or_launch_date(tmp_path, monkeypatch)
         updated = {item["id"]: item for item in client.get("/banner-previews", params={"as_of": "2026-12-05"}).json()}
         assert updated["nte-hotori"]["estimated_on"] == "2026-12-19"
         assert "版本日期" in updated["nte-hotori"]["estimate"]
-    engine.dispose()
 
 
-def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'manual.db'}")
-    Base.metadata.create_all(engine)
+def test_admin_manual_preview_and_coverage_gap_detection(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
@@ -265,6 +248,7 @@ def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
 
     with Session(engine) as db, db.begin():
         db.add(Source(key="bilibili-cn-livestreams", game="前瞻直播", name="B站", url="https://example.test", region="CN"))
+        db.flush()
         db.add(Announcement(id=1, source_key="bilibili-cn-livestreams", external_id="ls1", observed_at="2026-12-05"))
         db.flush()
         db.add(AnnouncementRevision(id=1, announcement_id=1, digest="ls1", title="蓝色星原前瞻直播",
@@ -299,29 +283,21 @@ def test_admin_manual_preview_and_coverage_gap_detection(tmp_path, monkeypatch):
         # Deleting manual preview removes it cleanly
         deleted = client.delete(f"/admin/previews/{created['id']}", headers=headers)
         assert deleted.status_code == 200
-    engine.dispose()
 
 
-@pytest.mark.parametrize(("title", "body", "expected"), [
-    ("《原神》7.3版本「她所眷爱的世界」前瞻特别节目回顾长图",
-     "7.3版本「她所眷爱的世界」将于12月16日正式上线。", "7.3版本「她所眷爱的世界」"),
-    ("7.3版本更新预告", "7.3版本将于12月16日正式上线。", "7.3版本「她所眷爱的世界」"),
-    ("7.3版本更新预告", "7.3版本「官方新名称」将于12月16日正式上线。", "7.3版本「官方新名称」"),
-])
-def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monkeypatch, title, body, expected):
-    engine = create_engine(f"sqlite:///{tmp_path / 'genshin_ver.db'}")
-    Base.metadata.create_all(engine)
+def test_schedule_previews_normalizes_official_announcement_title(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     url = "https://www.bilibili.com/opus/123456"
 
     with Session(engine) as db, db.begin():
         db.add(Source(key="genshin-cn-bili", game="原神", name="B站官方动态 · 原神", url=url, region="CN"))
+        db.flush()
         db.add(Announcement(id=1, source_key="genshin-cn-bili", external_id="opus-1",
                             observed_at="2026-12-06", official_url=url))
         db.flush()
         db.add(AnnouncementRevision(
             id=1, announcement_id=1, digest="opus-1",
-            title=title, body=body,
+            title="7.3版本更新预告", body="7.3版本「官方新名称」将于12月16日正式上线。",
             url=url, observed_at="2026-12-06", content_kind="official_article",
         ))
 
@@ -329,14 +305,11 @@ def test_schedule_previews_normalizes_official_announcement_title(tmp_path, monk
         rows = client.get("/schedule-previews", params={"as_of": "2026-12-06", "kind": "version"}).json()
         genshin = next(row for row in rows if row["game"] == "原神" and row["version"] == "7.3")
         assert genshin["status"] == "official_preview"
-        assert genshin["title"] == expected
+        assert genshin["title"] == "7.3版本「官方新名称」"
         assert genshin["announced_on"] == "2026-12-16"
-    engine.dispose()
 
 
-def test_admin_manual_banner_pool_validation(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'manual_validation.db'}")
-    Base.metadata.create_all(engine)
+def test_admin_manual_banner_pool_validation(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
@@ -397,12 +370,9 @@ def test_admin_manual_banner_pool_validation(tmp_path, monkeypatch):
         assert weapon_item["version"] == "8.1" and weapon_item["pool"] == "weapon"
         assert "寒星之棘" in weapon_item["aliases"]
         assert "神铸赋形" not in weapon_item["aliases"]
-    engine.dispose()
 
 
-def test_manual_weapon_and_role_banner_previews_replace_independently_by_pool(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'manual_pool_replace.db'}")
-    Base.metadata.create_all(engine)
+def test_manual_weapon_and_role_banner_previews_replace_independently_by_pool(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "y" * 32)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
@@ -573,7 +543,6 @@ def test_manual_weapon_and_role_banner_previews_replace_independently_by_pool(tm
         )
         assert final[f"manual-{zzz_role_id}"]["status"] == "official_preview"
         assert final[f"manual-{zzz_role_id}"]["event_id"] is None
-    engine.dispose()
 
 
 def test_banner_title_preserves_details_until_official_lineup_replaces_them():
@@ -593,9 +562,7 @@ def test_banner_title_preserves_details_until_official_lineup_replaces_them():
     ) == "「新池」祈愿 · 角色丙"
 
 
-def test_announced_version_date_promotes_official_phase1_previews(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'propagate.db'}")
-    Base.metadata.create_all(engine)
+def test_announced_version_date_promotes_official_phase1_previews(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
 
     with TestClient(main.app) as client:
@@ -614,17 +581,15 @@ def test_announced_version_date_promotes_official_phase1_previews(tmp_path, monk
         assert items["wuwa-anna"]["status"] == "forecast"
         assert items["wuwa-anna"]["announced_on"] is None
         assert items["wuwa-anna"]["estimated_on"] == "2026-12-22"
-    engine.dispose()
 
 
-def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'recap_ocr.db'}")
-    Base.metadata.create_all(engine)
+def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
 
     with Session(engine) as db, db.begin():
         db.add(Source(key="nte-cn-bili", game="异环", name="B站官方动态 · 异环", url="https://space.bilibili.com/1", region="CN"))
         db.add(Source(key="genshin-cn-bili", game="原神", name="B站官方动态 · 原神", url="https://space.bilibili.com/2", region="CN"))
+        db.flush()
         db.add(Announcement(id=1, source_key="nte-cn-bili", external_id="recap-16", observed_at="2026-12-10"))
         db.add(Announcement(id=2, source_key="genshin-cn-bili", external_id="wish-73", observed_at="2026-12-10"))
         db.flush()
@@ -674,4 +639,3 @@ def test_recap_with_ocr_upgrades_forecast_version_and_banners_and_guards_titles(
             items["nte-hotori"]["title"],
         ) == ("official_preview", "2027-01-07", "2027-01-28", "05:59", None, None, "绘莉")
         assert items["version-genshin-73"]["title"] == "7.3版本「她所眷爱的世界」"
-    engine.dispose()

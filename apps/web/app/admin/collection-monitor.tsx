@@ -20,17 +20,25 @@ import gameRegistry from "../game-registry.generated.json";
 import { StatusPill } from "../ui-primitives";
 import type { StatusTone } from "../ui-primitives";
 
+const componentLabels: Record<string, string> = {
+  ok: "正常", partial: "部分成功", failed: "失败", stale: "缓存降级", nomatch: "未匹配",
+};
+
 const statuses = {
   running: "采集中",
   retrying: "等待重试",
   failed: "已失败",
   succeeded: "已完成",
+  partial: "部分成功",
+  stale: "缓存降级",
   skipped: "跳过重复",
   interrupted: "运行中断",
 };
 
 const statusTones: Record<keyof typeof statuses, StatusTone> = {
   succeeded: "ok",
+  partial: "warn",
+  stale: "warn",
   running: "info",
   retrying: "warn",
   failed: "danger",
@@ -64,6 +72,9 @@ type Run = {
     events: number;
     rejected: number;
     launch_leads?: LaunchLead[];
+    components?: Record<string, string>;
+    fetched?: number;
+    parsed?: number;
     skipped_articles?: { url: string; reason: string }[];
   } | null;
 };
@@ -71,6 +82,7 @@ type Run = {
 type CoverageGap = { game: string; reason: string; hint: string };
 
 export type CollectionStatus = {
+  missing_reservations?: { id: number; uid: string; title: string; day: string; checks: number; observed_at: string }[];
   runs: Run[];
   next_before?: number | null;
   recent_successes?: Run[];
@@ -96,11 +108,12 @@ const SOURCE_LABELS: Record<string, string> = {
   "promilia-cn": "蓝色星原 · 蛮啾公告",
   "ffxiv-cn": "最终幻想14 · 官网",
   "silverpalace-cn-launch": "白银之城 · 官方微博",
+  "launch-17173-cn": "17173 · 新游测试表",
   "launch-discovery-cn": "好游快爆 · 新游时间表",
   "taptap-cn-launches": "TapTap · 新游开服",
   "bilibili-cn-livestreams": "B站 · 官方前瞻直播",
   "gacha-core-cn": "gacha-core · 聚合卡池",
-  "sra-nte": "SRA · 异环活动",
+  "sra-nte-cn": "SRA · 异环活动",
   "community-nte-taptap": "社区预测 · 异环 TapTap",
   "community-wuwa-build": "社区预测 · 鸣潮 WuWaBuild",
 };
@@ -115,11 +128,13 @@ export default function CollectionMonitor({
   refresh,
   fetchHistory,
   publishLead,
+  withdrawReservation,
 }: {
   status: CollectionStatus | null;
   error: boolean;
   refresh: () => void;
   fetchHistory: (before: number) => Promise<CollectionStatus>;
+  withdrawReservation: (id: number, observedAt: string) => Promise<void>;
   publishLead: (id: string, payload: object) => Promise<number>;
 }) {
   const [filter, setFilter] = useState<"all" | "successes" | "issues" | "running">("successes");
@@ -208,6 +223,22 @@ export default function CollectionMonitor({
                 已停用 · {status.paused_sources?.map(sourceLabel).join("、")}
               </p>
             )}
+            {status.missing_reservations?.map(item => (
+              <section key={item.id} className="space-y-2 rounded-xl border p-4 text-sm">
+                <h3 className="font-semibold">待核验直播 · {item.title}（{item.day}）</h3>
+                <p>该账号已有 {item.checks} 次成功采集未发现此预约。请先核实官方信息。</p>
+                <a className="underline" target="_blank" rel="noreferrer" href={"https://space.bilibili.com/" + item.uid}>查看官方账号</a>
+                <Button className="ml-3" size="sm" variant="outline" onClick={async () => {
+                  if (!window.confirm("已核实预约取消，确认撤下这条直播日程？")) return;
+                  try {
+                    await withdrawReservation(item.id, item.observed_at);
+                  } catch {
+                    window.alert("未能撤下，预约状态可能已变化，请刷新核对。");
+                  }
+                  refresh();
+                }}>核验后撤下</Button>
+              </section>
+            ))}
             {status.alerts.length > 0 && (
               <section
                 className="rounded-xl border border-[#ecc7bf] bg-[var(--status-danger-bg)] p-4 text-[var(--status-danger-fg)]"
@@ -402,6 +433,14 @@ export default function CollectionMonitor({
                             </span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
+                          )}
+                          {run.counts?.components && (
+                            <details className="mt-1 text-xs">
+                              <summary className="cursor-pointer">子来源详情 · 解析 {run.counts.parsed ?? 0} 条</summary>
+                              {Object.entries(run.counts.components).map(([key, state]) => (
+                                <div key={key}>{key} · {componentLabels[state] ?? state}</div>
+                              ))}
+                            </details>
                           )}
                           {Boolean(run.counts?.skipped_articles?.length) && (
                             <details className="mt-1 text-[var(--status-warn-fg)]">

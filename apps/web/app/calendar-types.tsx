@@ -1,48 +1,17 @@
 "use client";
 
+import { dateRange } from "./date-range";
 import Image from "next/image";
 import { KIND_PRIORITY, gameBadge, labels } from "./calendar-filters";
 import type { Kind } from "./calendar-filters";
 import { cn } from "@/lib/utils";
 
-export type Evidence = {
-  title: string;
-  url: string;
-  observed_at: string;
-  excerpt: string | null;
-};
+import type { components } from "./generated-calendar";
 
-export type VersionRef = {
-  id: number;
-  title: string;
-  number: string | null;
-};
-
-export type PoolType = "role" | "weapon" | "chronicled";
-
-export type Schedule = {
-  id: number;
-  title: string;
-  kind: Kind;
-  starts_on: string;
-  ends_on: string | null;
-  starts_at: string | null;
-  ends_at: string | null;
-  end_hint?: string;
-  game: string;
-  source?: string;
-  evidence: Evidence;
-  active: boolean;
-  icon_url?: string | null;
-  version?: VersionRef | null;
-  version_phase?: string | null;
-  banner_phase?: "上半" | "下半" | "同期" | null;
-  activity_type?: "banner" | "other" | null;
-  pool_type?: PoolType | null;
-  is_major_version?: boolean;
-  version_ends_on?: string | null;
-  version_ends_estimated?: boolean;
-};
+export type Schedule = components["schemas"]["Schedule"];
+export type Evidence = components["schemas"]["Evidence"];
+export type VersionRef = components["schemas"]["VersionRef"];
+export type PoolType = NonNullable<Schedule["pool_type"]>;
 
 export type Relations = {
   version: Schedule | null;
@@ -120,15 +89,7 @@ export function nextDay(day: string, days = 1) {
   return value.toISOString().slice(0, 10);
 }
 
-export function dateRange(item: Pick<Schedule, "starts_on" | "ends_on" | "starts_at" | "ends_at" | "end_hint">) {
-  const start = item.starts_at ? item.starts_on + " " + item.starts_at : item.starts_on;
-  if (!item.ends_on) return item.end_hint ? start + " 至 " + item.end_hint : start;
-  if (item.ends_on !== item.starts_on) {
-    return start + " 至 " + item.ends_on + (item.ends_at ? " " + item.ends_at : "");
-  }
-  if (!item.ends_at) return start;
-  return item.starts_at ? start + " 至 " + item.ends_at : start + " 截至 " + item.ends_at;
-}
+export { dateRange };
 
 export function shortDate(day: string) {
   const [, month, date] = day.split("-");

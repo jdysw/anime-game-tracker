@@ -1,6 +1,5 @@
 from workers.collectors.bilibili_livestreams import parse_bilibili_reservations
 from workers.livestream_review import livestream_candidates
-from workers.tasks import scheduled_collections
 
 
 def test_bilibili_livestream_reservation_parsing_and_review():
@@ -36,4 +35,3 @@ def test_bilibili_livestream_reservation_parsing_and_review():
     assert (cands[0]["kind"], cands[0]["start"]["day"], cands[0]["start"]["clock"]) == (
         "livestream", "2026-12-04", "20:00",
     )
-    assert "bilibili-cn-livestreams-archive" in scheduled_collections(0, bilibili_livestreams_interval=1800)

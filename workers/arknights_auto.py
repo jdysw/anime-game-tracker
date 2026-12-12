@@ -9,10 +9,17 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+)
 from workers.processors.proposals import Proposals, ground_proposals
-from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
+from workers.publishers.candidate_policy import fingerprint
 from workers.publishers.event_history import record
+from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
 POLICY = "arknights-official-v1"
@@ -286,13 +293,13 @@ def run_auto_review(engine):
                 if already_published(engine, revision.id, primary):
                     review_candidate(engine, batch_id, 1, ReviewRequest(
                         status="rejected", reviewer=OPERATOR, reason="同一公告和时段已发布",
-                    ))
+                    ), automatic=True, expected=fingerprint(primary))
                     result["duplicates_closed"] += 1
                     result["duplicates_closed"] += close_duplicate_candidates(engine, revision.id, primary)
                     continue
                 review_candidate(engine, batch_id, 1, ReviewRequest(
                     status="approved", reviewer=OPERATOR, event_id=prior, reason="已核对官网主日程及起止证据",
-                ))
+                ), automatic=True, expected=fingerprint(primary))
             except ValueError:
                 result["needs_review"] += 1
             else:
@@ -335,14 +342,14 @@ def process_section(engine, insert, revision, candidate, result):
             return
         try:
             if already_published(engine, revision.id, candidate):
-                close_candidate(engine, batch_id, 1, "同一公告的此节日程已发布")
+                close_candidate(engine, batch_id, 1, "同一公告的此节日程已发布", candidate)
                 result["duplicates_closed"] += 1
             else:
                 # The exact heading and its own time window distinguish simultaneous official sections.
                 review_candidate(engine, batch_id, 1, ReviewRequest(
                     status="approved", reviewer=OPERATOR, event_id=prior, distinct=not bool(prior),
                     reason="已核对官网独立章节及其专属起止时间",
-                ))
+                ), automatic=True, expected=fingerprint(candidate))
                 result["published"] += 1
         except ValueError:
             result["needs_review"] += 1
@@ -354,8 +361,9 @@ def process_section(engine, insert, revision, candidate, result):
     ), "已按该章节的官网证据核实并发布")
 
 
-def close_candidate(engine, batch_id, number, reason):
-    review_candidate(engine, batch_id, number, ReviewRequest(status="rejected", reviewer=OPERATOR, reason=reason))
+def close_candidate(engine, batch_id, number, reason, candidate):
+    review_candidate(engine, batch_id, number, ReviewRequest(status="rejected", reviewer=OPERATOR, reason=reason),
+                     automatic=True, expected=fingerprint(candidate))
 
 
 def close_historical(engine, revision_id, matches, reason):
@@ -375,7 +383,7 @@ def close_historical(engine, revision_id, matches, reason):
             if (batch.id, number) in completed or not matches(item):
                 continue
             try:
-                close_candidate(engine, batch.id, number, reason)
+                close_candidate(engine, batch.id, number, reason, item)
             except ValueError:
                 continue
             closed += 1
@@ -443,7 +451,7 @@ def close_duplicate_candidates(engine, revision_id, primary):
             try:
                 review_candidate(engine, batch.id, number, ReviewRequest(
                     status="rejected", reviewer=OPERATOR, reason="与已自动发布的官网主日程重复",
-                ))
+                ), automatic=True, expected=fingerprint(item))
             except ValueError:
                 continue
             closed += 1

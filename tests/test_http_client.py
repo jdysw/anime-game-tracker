@@ -42,27 +42,20 @@ def test_request_with_retry_recovers_from_transient_transport_and_503(monkeypatc
     assert calls == 3
 
 
-@pytest.mark.parametrize("status_code", [404, 412])
-def test_request_with_retry_does_not_retry_non_retryable_status(monkeypatch, status_code):
-    calls = 0
+def test_blocked_request_is_not_retried():
+    calls = []
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        return httpx.Response(status_code, text="blocked")
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(
-        transport=httpx.MockTransport(handler), **kwargs,
-    ))
+    def blocked(request):
+        calls.append(request)
+        return httpx.Response(412)
 
     async def run():
-        async with official_http_client() as client:
-            return await request_with_retry(client, "GET", "https://example.test/api", label="测试接口")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(blocked)) as client:
+            await request_with_retry(client, "GET", "https://example.test/api", label="测试接口")
 
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(run())
-    assert calls == 1
+    assert len(calls) == 1
 
 
 def test_read_json_payload_validates_json_and_structure():

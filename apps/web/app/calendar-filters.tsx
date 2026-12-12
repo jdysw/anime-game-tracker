@@ -40,7 +40,7 @@ type Filterable = {
   ends_on: string | null;
   starts_at: string | null;
   ends_at: string | null;
-  end_hint?: string;
+  end_hint?: string | null;
   activity_type?: "banner" | "other" | null;
 };
 

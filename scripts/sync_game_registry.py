@@ -12,6 +12,7 @@ def main():
     parser.add_argument("--check", action="store_true")
     options = parser.parse_args()
     data = {
+        "slugs": {spec.slug: spec.name for spec in GAME_SPECS},
         "badges": {spec.name: {"short": spec.short, "tone": f"game-{spec.slug}"} for spec in GAME_SPECS},
         "bilibiliSourceLabels": {f"{slug}-cn-bili": f"{spec.name} · B站动态" for slug, spec in BILIBILI_GAMES.items()},
         "supportedGames": sorted(spec.name for spec in GAME_SPECS),

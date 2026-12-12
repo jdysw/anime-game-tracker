@@ -92,6 +92,7 @@ export default function EventDetailSheet({
                 </div>
               </div>
               <SheetTitle className="text-lg leading-snug font-bold text-foreground">{selected.title}</SheetTitle>
+              <a className="text-sm text-primary underline" href={"/events/" + selected.id}>打开可分享的日程页</a>
             </SheetHeader>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">

@@ -3,17 +3,15 @@ from datetime import date
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.community_forecasts import TAPTAP, WUWA_BUILD
-from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 from workers.collectors import community_forecasts
 from workers.publishers.ingest import ingest
 from workers.tasks import scheduled_collections
-
 
 TODAY = date(2026, 12, 5)
 
@@ -42,12 +40,10 @@ def use_feed(monkeypatch, feed, pages):
                         lambda **kwargs: real_client(transport=httpx.MockTransport(handle), **kwargs))
 
 
-def test_community_task_is_scheduled_and_snapshot_revises_without_formal_events(tmp_path, monkeypatch):
+def test_community_task_is_scheduled_and_snapshot_revises_without_formal_events(engine, monkeypatch):
     schedule = scheduled_collections(0, community_forecast_interval=7200)
     assert set(schedule) == {feed.key + "-archive" for feed in (TAPTAP, WUWA_BUILD)}
     assert all(row["task"] == "workers.tasks.ingest_feed" and row["schedule"] == 7200 for row in schedule.values())
-    engine = create_engine(f"sqlite:///{tmp_path / 'community.db'}")
-    Base.metadata.create_all(engine)
     monkeypatch.setattr(main, "engine", engine)
     pages = [(200, taptap_post(17)), (200, taptap_post(17)), (200, taptap_post(18)),
              (503, "temporarily unavailable"), (503, "temporarily unavailable"),
@@ -79,12 +75,9 @@ def test_community_task_is_scheduled_and_snapshot_revises_without_formal_events(
         revisions = list(db.scalars(select(AnnouncementRevision).order_by(AnnouncementRevision.id)))
     assert len(revisions) == 3
     assert "2026.12.17" in revisions[0].body and "2026.12.18" in revisions[1].body
-    engine.dispose()
 
 
-def test_moving_feed_discovers_new_slot_and_official_record_supersedes_it(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'wuwaforecast.db'}")
-    Base.metadata.create_all(engine)
+def test_moving_feed_discovers_new_slot_and_official_record_supersedes_it(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     use_feed(monkeypatch, WUWA_BUILD, [(200, """
         <section><p>Upcoming Banners</p>
@@ -125,12 +118,9 @@ def test_moving_feed_discovers_new_slot_and_official_record_supersedes_it(tmp_pa
         assert (slot["status"], slot["url"], slot["estimated_on"], slot["starts_on"], slot["source_checked_at"]) == (
             "confirmed", "https://example.test/official", None, "2027-01-22", None,
         )
-    engine.dispose()
 
 
-def test_unmapped_slug_enters_pending_and_admin_approval_publishes_it(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'pending.db'}")
-    Base.metadata.create_all(engine)
+def test_unmapped_slug_enters_pending_and_admin_approval_publishes_it(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "x" * 32)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")
@@ -194,16 +184,14 @@ def test_unmapped_slug_enters_pending_and_admin_approval_publishes_it(tmp_path, 
         public = [item for item in client.get("/schedule-previews", params={"as_of": TODAY.isoformat()}).json()
                   if item["game"] == WUWA_BUILD.game and item["kind"] == "banner"]
         assert public == []
-    engine.dispose()
 
 
-def test_version_cycle_estimator_projects_next_version_and_yields_to_official(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'cycles.db'}")
-    Base.metadata.create_all(engine)
+def test_version_cycle_estimator_projects_next_version_and_yields_to_official(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
 
     with Session(engine) as db, db.begin():
         db.add(Source(key="zzz-cn", game="绝区零", name="绝区零官网", url="https://zzz.mihoyo.com", region="CN"))
+        db.flush()
         db.add(Announcement(id=1, source_key="zzz-cn", external_id="v34", observed_at="2026-12-02",
                             official_url="https://zzz.mihoyo.com/news/34"))
         db.flush()
@@ -235,10 +223,7 @@ def test_version_cycle_estimator_projects_next_version_and_yields_to_official(tm
         after = [item for item in client.get("/schedule-previews", params={"as_of": "2026-12-05"}).json()
                  if item["game"] == "绝区零" and item["kind"] == "version"]
         assert after == []
-    engine.dispose()
-def test_official_archive_only_matches_same_pool_phase_and_survives_preview_expiry(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'archive.db'}")
-    Base.metadata.create_all(engine)
+def test_official_archive_only_matches_same_pool_phase_and_survives_preview_expiry(engine, monkeypatch):
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "x" * 32)
     monkeypatch.setenv("TRACKER_ADMIN_USER", "tester")

@@ -2,11 +2,14 @@ import json
 import os
 import re
 import subprocess
+from tempfile import NamedTemporaryFile
+import logging
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 
-from workers.collectors.items import CollectedAnnouncement
+from workers.collectors.items import CollectedAnnouncement, CollectionResult
+from workers.collectors.official_pages import ArchiveUnavailable
 from workers.collectors.re1999_notice import NOTICE_URL, parse_r1999_notice
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -295,17 +298,37 @@ def run_gacha_core_bridge(command: str, games: list[str] | None = None, *, timeo
     cmd = ["node", str(BRIDGE_SCRIPT), command, "--cache", str(CACHE_FILE)]
     if games:
         cmd.extend(["--games", ",".join(games)])
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
-    if proc.returncode != 0:
-        raise RuntimeError(f"gacha-core bridge failed ({proc.returncode}): {proc.stderr.strip()[:400]}")
-    return json.loads(proc.stdout)
+    env = os.environ.copy()
+    if any(env.get(key) for key in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")):
+        env.setdefault("NODE_USE_ENV_PROXY", "1")
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=timeout, env=env)
+    proc.check_returncode()
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError as exc:
+        raise ArchiveUnavailable("卡池引擎输出不是有效 JSON") from exc
+    if not isinstance(payload, dict):
+        raise ArchiveUnavailable("卡池引擎输出结构异常")
+    return payload
+
+
+def write_snapshot(path: Path, payload: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False, encoding="utf-8", mode="w")
+    temp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(payload, stream, ensure_ascii=False)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def run_gacha_core_self_check(games: list[str] | None = None) -> dict:
     target = games or enabled_gacha_core_games()
     result = run_gacha_core_bridge("self-check", target, timeout=120)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SELFCHECK_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_snapshot(SELFCHECK_FILE, result)
     return result
 
 
@@ -314,25 +337,62 @@ def load_gacha_core_health() -> dict:
     if HEALTH_FILE.exists():
         try:
             data["last_refresh"] = json.loads(HEALTH_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning("Unreadable gacha health snapshot", exc_info=True)
     if SELFCHECK_FILE.exists():
         try:
             data["last_self_check"] = json.loads(SELFCHECK_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning("Unreadable gacha health snapshot", exc_info=True)
     return data
 
 
-async def read_gacha_core() -> list[CollectedAnnouncement]:
+async def read_gacha_core() -> CollectionResult:
     games = enabled_gacha_core_games()
     payload = run_gacha_core_bridge("refresh", games, timeout=90)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not isinstance(payload.get("games"), dict) or not isinstance(payload.get("health"), dict):
+        raise ArchiveUnavailable("卡池引擎缺少游戏或健康状态")
     health_snapshot = {
         "version": payload.get("version"),
         "refreshedAt": payload.get("refreshedAt"),
         "games": games,
         "health": payload.get("health"),
     }
-    HEALTH_FILE.write_text(json.dumps(health_snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    return parse_gacha_core_result(payload)
+    write_snapshot(HEALTH_FILE, health_snapshot)
+    health = payload.get("health") or {}
+    details = health.get("details") or {}
+    if not isinstance(details, dict):
+        raise ArchiveUnavailable("无法识别卡池引擎健康报告")
+    components = {}
+    available = {}
+    for key in games:
+        info = (payload.get("games") or {}).get(key)
+        detail = details.get(key) or {}
+        if not isinstance(info, dict):
+            components[key + "/gacha"] = components[key + "/event"] = "failed"
+            continue
+        usable = dict(info)
+        for channel in ("gacha", "event"):
+            failure = detail.get(channel + "Fail") or info.get(channel + "Fail") or {}
+            state = "ok"
+            if detail.get(channel + "Stale") or info.get(channel + "Stale"):
+                state = "stale"
+            elif failure:
+                state = "nomatch" if failure.get("kind") == "nomatch" else "failed"
+            elif not detail and health.get("down", 0) >= len(games):
+                state = "failed"
+            elif detail.get("status") == "nomatch" and not failure:
+                state = "nomatch"
+            elif detail.get("status") == "down" and not (detail.get("eventFail") or detail.get("gachaFail")):
+                state = "failed"
+            components[f"{key}/{channel}"] = state
+            if state == "failed":
+                for field in (("gacha", "banner", "bannerDates") if channel == "gacha" else ("events", "event", "eventDates")):
+                    usable.pop(field, None)
+        if any(components[f"{key}/{channel}"] != "failed" for channel in ("gacha", "event")):
+            available[key] = usable
+    if not available:
+        raise ArchiveUnavailable("卡池引擎全部游戏不可用")
+    items = parse_gacha_core_result({**payload, "games": available})
+    return CollectionResult(items, components, len(available))

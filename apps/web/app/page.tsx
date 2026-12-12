@@ -1,3 +1,4 @@
+import { calendarSeed } from "./calendar-seed";
 import Link from "next/link";
 import BrandMark from "./brand-mark";
 import Calendar, { CalendarDateLabel } from "./calendar";
@@ -5,7 +6,7 @@ import "./fullcalendar-overrides.css";
 
 export const dynamic = "force-dynamic";
 
-export default function Page() {
+export default async function Page() {
   const now = new Date();
   const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(now);
 
@@ -68,7 +69,7 @@ export default function Page() {
       </header>
 
       <main className="mx-auto w-full max-w-[1120px] px-4 py-5 pb-14 sm:px-8">
-        <Calendar initialDate={shanghaiDay} />
+        <Calendar seed={await calendarSeed(shanghaiDay)} initialDate={shanghaiDay} />
       </main>
     </div>
   );

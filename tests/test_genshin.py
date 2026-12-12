@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from workers.collectors.genshin import normalize_ann_html, parse_genshin_announcements
 from workers.genshin_links import select_official_url
 from workers.genshin_review import genshin_candidates
-from workers.tasks import scheduled_collections
 
 
 def test_genshin_html_normalization_and_filtering():
@@ -69,7 +68,6 @@ def test_genshin_exact_and_version_anchored_candidates():
     )
     assert overall["end"]["day"] == "2026-12-15"
     assert anchored["end"]["day"] == "2026-11-24"
-    assert "genshin-cn-archive" in scheduled_collections(0, 0, 0, 0, 1800)
 
 
 def test_genshin_official_links_require_matching_title_and_time():

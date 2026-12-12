@@ -8,7 +8,7 @@ from celery.schedules import schedstate, schedule as IntervalSchedule
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from apps.api.community_forecasts import FEEDS
+from workers.collector_registry import GROUPS, TAPTAP_KEYS, review_jobs, task_queue
 from apps.api.db import make_engine
 from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
@@ -16,24 +16,9 @@ from workers.collection_config import paused_collection_sources
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
 from workers.arknights_auto import run_auto_review, run_story_version_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
-from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
-from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
-from workers.collectors.endfield import ENDFIELD_SOURCE
-from workers.collectors.ffxiv import FFXIV_SOURCE
-from workers.collectors.gacha_core import GACHA_CORE_SOURCE, run_gacha_core_self_check
-from workers.collectors.genshin import GENSHIN_SOURCE
-from workers.collectors.launch_calendar import DISCOVERY_SOURCE
-from workers.collectors.mihoyo import MIHOYO_SOURCES
-from workers.collectors.starrail_special import SOURCE as STARRAIL_SPECIAL_SOURCE
-from workers.collectors.nte import NTE_SOURCE
-from workers.collectors.promilia import PROMILIA_SOURCE
-from workers.collectors.re1999 import RE1999_SOURCE
-from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
+from workers.collectors.gacha_core import run_gacha_core_self_check
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
-from workers.collectors.sra import SRA_SOURCES
-from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
-from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
 from workers.ffxiv_review import run_ffxiv_review
@@ -72,39 +57,23 @@ class StaggeredCollectionSchedule(IntervalSchedule):
         return type(self), (self.run_every, self.offset)
 
 
-def scheduled_collections(
-    interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
-    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
-    re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
-    taptap_launches_interval=0, bilibili_livestreams_interval=0,
-    sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0, gacha_core_interval=0, ffxiv_interval=0,
-    community_forecast_interval=0, starrail_special_interval=0,
-):
+def scheduled_collections(interval=0, endfield_interval=0, starrail_interval=0, zzz_interval=0,
+                          genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0,
+                          **additional):
+    intervals = dict(arknights=interval, endfield=endfield_interval, starrail=starrail_interval,
+                     zzz=zzz_interval, genshin=genshin_interval, wuwa=wuwa_interval,
+                     re1999=re1999_interval, nte=nte_interval)
+    allowed = {group.key + "_interval" for group in GROUPS} - {key + "_interval" for key in intervals}
+    if unknown := additional.keys() - allowed:
+        raise TypeError(f"Unknown interval: {sorted(unknown)}")
+    intervals.update({key.removesuffix("_interval"): value for key, value in additional.items()})
+    return collection_schedule(intervals)
+
+
+def collection_schedule(intervals):
+    bilibili_dynamics_interval = intervals.get("bilibili_dynamics", 0)
     schedule = {}
-    entries = [
-        (ARKNIGHTS_SOURCE, interval),
-        (ENDFIELD_SOURCE, endfield_interval),
-        (MIHOYO_SOURCES["starrail"], starrail_interval),
-        (STARRAIL_SPECIAL_SOURCE, starrail_special_interval),
-        (MIHOYO_SOURCES["zzz"], zzz_interval),
-        (GENSHIN_SOURCE, genshin_interval),
-        (WUWA_SOURCE, wuwa_interval),
-        (RE1999_SOURCE, re1999_interval),
-        (RE1999_WEIBO_SOURCE, re1999_weibo_interval),
-        (DISCOVERY_SOURCE, launch_discovery_interval),
-        (SILVERPALACE_SOURCE, silverpalace_interval),
-        (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
-        (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
-        (NTE_SOURCE, nte_interval),
-        (PROMILIA_SOURCE, promilia_interval),
-        (GACHA_CORE_SOURCE, gacha_core_interval),
-        (FFXIV_SOURCE, ffxiv_interval),
-    ]
-    for source in SRA_SOURCES.values():
-        entries.append((source, sra_interval))
-    for source in BILIBILI_DYNAMIC_SOURCES.values():
-        entries.append((source, bilibili_dynamics_interval))
-    entries.extend((feed.source, community_forecast_interval) for feed in FEEDS.values())
+    entries = ((source, intervals.get(group.key, 0)) for group in GROUPS for source in group.sources)
     for source, seconds in entries:
         if seconds == 0:
             continue
@@ -124,98 +93,14 @@ def scheduled_collections(
     return schedule
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
-schedule = scheduled_collections(
-    int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_ENDFIELD_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_STARRAIL_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_ZZZ_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_GENSHIN_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_WUWA_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_RE1999_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_NTE_INTERVAL_SECONDS", "1800")),
-    re1999_weibo_interval=int(os.getenv("TRACKER_RE1999_WEIBO_INTERVAL_SECONDS", "1800")),
-    launch_discovery_interval=int(os.getenv("TRACKER_LAUNCH_DISCOVERY_INTERVAL_SECONDS", "21600")),
-    silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
-    taptap_launches_interval=int(os.getenv("TRACKER_TAPTAP_LAUNCHES_INTERVAL_SECONDS", "3600")),
-    bilibili_livestreams_interval=int(os.getenv("TRACKER_BILIBILI_LIVESTREAMS_INTERVAL_SECONDS", "1800")),
-    sra_interval=int(os.getenv("TRACKER_SRA_INTERVAL_SECONDS", "3600")),
-    bilibili_dynamics_interval=int(os.getenv("TRACKER_BILIBILI_DYNAMICS_INTERVAL_SECONDS", "7200")),
-    promilia_interval=int(os.getenv("TRACKER_PROMILIA_INTERVAL_SECONDS", "1800")),
-    gacha_core_interval=int(os.getenv("TRACKER_GACHA_CORE_INTERVAL_SECONDS", "3600")),
-    ffxiv_interval=int(os.getenv("TRACKER_FFXIV_INTERVAL_SECONDS", "1800")),
-    community_forecast_interval=int(os.getenv("TRACKER_COMMUNITY_FORECAST_INTERVAL_SECONDS", "7200")),
-    starrail_special_interval=int(os.getenv("TRACKER_STARRAIL_SPECIAL_INTERVAL_SECONDS", "1800")),
-)
+schedule = collection_schedule({group.key: group.interval() for group in GROUPS})
 for source_key in paused_collection_sources():
     schedule.pop(source_key + "-archive", None)
-if "taptap-cn-launches-archive" in schedule:
-    schedule["taptap-launches-auto-review"] = {
-        "task": "workers.tasks.review_taptap_launches", "schedule": 300, "options": {"expires": 300},
-    }
-if "bilibili-cn-livestreams-archive" in schedule:
-    schedule["bilibili-livestreams-auto-review"] = {
-        "task": "workers.tasks.review_bilibili_livestreams", "schedule": 300, "options": {"expires": 300},
-    }
-if "promilia-cn-archive" in schedule:
-    schedule["promilia-auto-review"] = {
-        "task": "workers.tasks.review_promilia", "schedule": 300, "options": {"expires": 300},
-    }
-if "ffxiv-cn-archive" in schedule:
-    schedule["ffxiv-auto-review"] = {
-        "task": "workers.tasks.review_ffxiv", "schedule": 300, "options": {"expires": 300},
-    }
-if "gacha-core-cn-archive" in schedule:
-    schedule["gacha-core-auto-review"] = {
-        "task": "workers.tasks.review_gacha_core", "schedule": 300, "options": {"expires": 300},
-    }
-    schedule["gacha-core-self-check"] = {
-        "task": "workers.tasks.self_check_gacha_core", "schedule": 21600, "options": {"expires": 21600},
-    }
-if "silverpalace-cn-launch-archive" in schedule:
-    schedule["silverpalace-auto-review"] = {
-        "task": "workers.tasks.review_silverpalace", "schedule": 300, "options": {"expires": 300},
-    }
-if "arknights-cn-archive" in schedule:
-    schedule["arknights-auto-review"] = {
-        "task": "workers.tasks.review_arknights", "schedule": 300, "options": {"expires": 300},
-    }
-if "endfield-cn-archive" in schedule:
-    schedule["endfield-auto-review"] = {
-        "task": "workers.tasks.review_endfield", "schedule": 300, "options": {"expires": 300},
-    }
-if "genshin-cn-archive" in schedule:
-    schedule["genshin-auto-review"] = {
-        "task": "workers.tasks.review_genshin", "schedule": 300, "options": {"expires": 300},
-    }
-    schedule["genshin-link-sync"] = {
-        "task": "workers.tasks.sync_genshin_links", "schedule": 1800, "options": {"expires": 1800},
-    }
-for cn_game, source in (
-    ("wuwa", WUWA_SOURCE), ("re1999", RE1999_SOURCE),
-    ("re1999_weibo", RE1999_WEIBO_SOURCE), ("nte", NTE_SOURCE),
-):
+for source, name, task, args, seconds in review_jobs():
     if source["source_key"] + "-archive" in schedule:
-        schedule[cn_game + "-auto-review"] = {
-            "task": "workers.tasks.review_cn_game", "args": (cn_game,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game, source in MIHOYO_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule[game + "-auto-review"] = {
-            "task": "workers.tasks.review_mihoyo", "args": (game,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game_id, source in SRA_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule["sra-" + game_id + "-auto-review"] = {
-            "task": "workers.tasks.review_sra", "args": (game_id,),
-            "schedule": 300, "options": {"expires": 300},
-        }
-for game_key, source in BILIBILI_DYNAMIC_SOURCES.items():
-    if source["source_key"] + "-archive" in schedule:
-        schedule["bili-dyn-" + game_key + "-auto-review"] = {
-            "task": "workers.tasks.review_bilibili_dynamics", "args": (game_key,),
-            "schedule": 300, "options": {"expires": 300},
+        schedule[name] = {
+            "task": "workers.tasks." + task, "args": args,
+            "schedule": seconds, "options": {"expires": seconds},
         }
 if os.getenv("TRACKER_R2_BUCKET"):
     schedule["archive-announcement-snapshots"] = {
@@ -243,7 +128,12 @@ if (
         "schedule": 900,
         "options": {"expires": 900},
     }
+schedule["calendar-quality"] = {
+    "task": "workers.tasks.check_calendar_quality", "schedule": 1800, "options": {"expires": 1800},
+}
 app.conf.update(
+    worker_prefetch_multiplier=1,
+    task_routes=(task_queue,) if os.getenv("TRACKER_SPLIT_QUEUES") == "1" else (),
     accept_content=["json"], task_serializer="json", task_ignore_result=True,
     timezone="Asia/Shanghai",
     beat_schedule=schedule,
@@ -438,6 +328,16 @@ def ingest_feed(self, location, *, trigger="queued", **source):
         return {"status": "skipped", "reason": "source_paused"}
     engine = make_engine()
     try:
+        if trigger == "scheduled" and source["source_key"] in TAPTAP_KEYS:
+            # Retry a blocked public page at most once per six hours, without hiding its failure.
+            with Session(engine) as db:
+                last = db.scalar(select(CollectionRun).where(
+                    CollectionRun.source_key == source["source_key"],
+                    CollectionRun.status.in_(("succeeded", "failed")),
+                ).order_by(CollectionRun.id.desc()).limit(1))
+                if (last and last.error_code in ("http_405", "http_403", "page_unavailable")
+                        and last.finished_at and last.finished_at > timestamp(datetime.now(timezone.utc) - timedelta(hours=6))):
+                    return {"status": "skipped", "reason": "page_cooldown"}
         task_id = self.request.id or str(uuid4())
         run_id = start_run(engine, source["source_key"], task_id, self.request.retries + 1, trigger)
         if run_id is None:
@@ -466,5 +366,25 @@ def ingest_feed(self, location, *, trigger="queued", **source):
             except Exception:
                 finish_run(engine, run_id, "failed", prior="retrying", error_code="retry_dispatch")
                 raise
+    finally:
+        engine.dispose()
+
+
+@app.task
+def check_calendar_quality():
+    import logging
+    from workers.quality import quality_issues
+    from workers.collection_status import coverage_gaps
+    from workers.reservation_status import missing_reservations
+
+    engine = make_engine()
+    try:
+        with Session(engine) as db:
+            issues = quality_issues(db, datetime.now(timezone.utc))
+            issues.extend((gap["game"], "missing_version") for gap in coverage_gaps(db))
+            issues.extend(("livestream", f"verify:{item['id']}") for item in missing_reservations(db))
+        if issues:
+            logging.getLogger(__name__).warning("calendar_quality issues=%s", issues)
+        return len(issues)
     finally:
         engine.dispose()

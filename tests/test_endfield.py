@@ -14,7 +14,6 @@ from apps.api.ical import calendar_feed
 from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, EventRevision, Source
 from workers.collectors.endfield import HOME_URL, article_urls, parse_article
 from workers.endfield_review import endfield_candidates, run_endfield_review
-from workers.tasks import scheduled_collections
 
 
 def soup(html):
@@ -56,13 +55,6 @@ def test_endfield_checks_article_identity_and_extracts_text():
     )
     with pytest.raises(ValueError, match="原始地址"):
         parse_article(article, HOME_URL + "news/42")
-
-
-def test_endfield_collection_schedule_can_be_disabled_independently():
-    assert list(scheduled_collections(0, 60)) == ["endfield-cn-archive"]
-    assert scheduled_collections(60, 1800)["endfield-cn-archive"]["kwargs"]["collector"] == "endfield"
-    with pytest.raises(ValueError):
-        scheduled_collections(0, 59)
 
 
 def test_image_only_endfield_article_retains_official_asset_link():

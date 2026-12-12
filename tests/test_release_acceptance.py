@@ -9,7 +9,15 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, EventProposalBatch, EventRevision, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    CollectionRun,
+    EventProposalBatch,
+    EventRevision,
+    Source,
+)
+from apps.api.public_schema import Schedule
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -70,6 +78,19 @@ def test_release_contract(release_db, monkeypatch):
         created = client.post(path, json=launch_payload(day), headers=headers)
         assert created.status_code == 200, created.text
         event_id = created.json()["event_id"]
+        start = day - timedelta(days=150)
+        limited = client.get("/events", params={"start": start, "end": start + timedelta(days=30)})
+        assert limited.status_code == 200 and not limited.json()
+        response = client.get("/events", params={"start": start.isoformat(), "all_future": True})
+        assert "s-maxage=60" in response.headers["cache-control"]
+        assert response.headers["server-timing"].startswith("api;dur=")
+        assert any(Schedule.model_validate(row).id == event_id for row in response.json())
+        invalid = client.get("/events", params={"start": day, "end": day + timedelta(days=101)})
+        assert invalid.status_code == 422 and "cache-control" not in invalid.headers
+        assert "public" not in created.headers.get("cache-control", "")
+        from workers.quality import quality_issues
+        with Session(release_db) as session:
+            assert not any(key == "events" for key, _ in quality_issues(session, now))
         amended = client.post(path, json=launch_payload(day + timedelta(days=1)), headers=headers)
         assert amended.status_code == 200, amended.text
         assert amended.json()["event_id"] == event_id
@@ -99,10 +120,12 @@ def test_release_contract(release_db, monkeypatch):
             db.add(batch)
             db.flush()
             decision_path = f"/admin/batches/{batch.id}/candidates"
+        candidates = client.get(decision_path.removesuffix("/candidates"), headers=headers).json()["candidates"]
         rejected = client.post(decision_path + "/1/decision", headers=headers,
-                               json={"status": "rejected", "reason": "重复候选"})
+                               json={"status": "rejected", "reason": "重复候选", "fingerprint": candidates[0]["fingerprint"]})
         assert rejected.status_code == 200 and rejected.json()["candidates"][0]["review"]["reviewer"] == "acceptance"
         linked = client.post(decision_path + "/2/decision", headers=headers, json={
+            "fingerprint": candidates[1]["fingerprint"],
             "status": "approved", "reason": "关联官方证据", "link_event_id": event_id,
             "schedule": {"start": launch_payload(day + timedelta(days=1))["start"]},
         })

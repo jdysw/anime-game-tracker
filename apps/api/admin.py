@@ -10,25 +10,39 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
 
 from apps.api.banner_previews import (
     OFFICIAL_SOURCES,
     derive_manual_preview_aliases,
     normalize_preview_version,
 )
-from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
-from apps.api.models import Announcement, AnnouncementRevision, ForecastArchive, ForecastDecision, ManualPreview, Source
+from apps.api.community_forecasts import (
+    FEEDS,
+    SNAPSHOT_ID,
+    make_candidate_key,
+    read_forecast_snapshot_full,
+)
 from apps.api.game_registry import infer_pool_type
-from apps.api.version_context import banner_phase_from_text
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    ForecastArchive,
+    ForecastDecision,
+    ManualPreview,
+    Source,
+)
 from apps.api.title_normalization import normalize_event_title, validate_event_title
+from apps.api.version_context import banner_phase_from_text
 from workers.collection_status import collection_status
-from workers.publishers.review import ReviewRequest, ReviewedSchedule, review_candidate
 from workers.processors.proposals import LocalDateTime
+from workers.publishers.candidate_policy import CandidateChanged
 from workers.publishers.launch_leads import publish_launch_lead
+from workers.publishers.review import ReviewedSchedule, ReviewRequest, review_candidate
 from workers.publishers.review_view import batch_details, list_review_batches
+from workers.reservation_status import withdraw_reservation
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -62,10 +76,15 @@ class ManualPreviewRequest(BaseModel):
 
 
 class CandidateDecision(BaseModel):
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     status: Literal["approved", "rejected"]
     reason: str = Field(min_length=1, max_length=500)
     link_event_id: int | None = Field(default=None, gt=0)
     schedule: ReviewedSchedule | None = None
+
+
+class ReservationDecision(BaseModel):
+    observed_at: str = Field(min_length=1, max_length=32)
 
 
 class LaunchLeadDecision(BaseModel):
@@ -227,6 +246,16 @@ def review_router(get_engine, get_previews):
         with Session(get_engine()) as db:
             return collection_status(db, before=before)
 
+    @router.post("/reservations/{event_id}/withdraw")
+    def confirm_withdrawal(event_id: int, payload: ReservationDecision,
+                           operator: Annotated[str, Depends(identify_operator)]):
+        with Session(get_engine()) as db, db.begin():
+            try:
+                withdraw_reservation(db, event_id, payload.observed_at, operator)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return {"event_id": event_id}
+
     @router.get("/coverage")
     def coverage():
         from workers.collection_status import coverage_matrix
@@ -271,7 +300,11 @@ def review_router(get_engine, get_previews):
     def candidate_decision(batch_id: int, number: int, payload: CandidateDecision,
                            operator: Annotated[str, Depends(identify_operator)]):
         try:
-            review_candidate(get_engine(), batch_id, number, ReviewRequest(reviewer=operator, **payload.model_dump()))
+            review_candidate(get_engine(), batch_id, number,
+                             ReviewRequest(reviewer=operator, **payload.model_dump(exclude={"fingerprint"})),
+                             expected=payload.fingerprint)
+        except CandidateChanged as error:
+            raise HTTPException(409, str(error), headers={"Cache-Control": "no-store"}) from None
         except ValueError as error:
             raise HTTPException(422, str(error), headers={"Cache-Control": "no-store"}) from None
         with Session(get_engine()) as db:
