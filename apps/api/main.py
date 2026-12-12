@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import Request, FastAPI, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only
@@ -47,6 +47,15 @@ from workers.version_evidence import version_number, version_phase
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
 app.include_router(review_router(lambda: engine, lambda: upcoming_previews()))
+
+
+@app.middleware("http")
+async def public_cache(request: Request, call_next):
+    response = await call_next(request)
+    ttl = {"/events": 60, "/games": 600, "/schedule-previews": 60}.get(request.url.path)
+    if ttl and request.method == "GET" and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", f"public, max-age=0, s-maxage={ttl}")
+    return response
 
 
 @app.get("/health")

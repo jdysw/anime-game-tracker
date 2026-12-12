@@ -1,10 +1,9 @@
 "use client";
 
-import FullCalendar from "@fullcalendar/react";
+import dynamic from "next/dynamic";
+import type { CalendarSeed } from "./calendar-seed";
 import { toast } from "sonner";
 import { CalendarPlus } from "lucide-react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +44,8 @@ import type {
 } from "./calendar-types";
 import EventDetailSheet from "./event-detail-sheet";
 import TimelineList from "./timeline-list";
+
+const MonthCalendar = dynamic(() => import("./month-calendar"), { ssr: false });
 
 async function getSchedules(start: string, end: string | null, signal: AbortSignal): Promise<Schedule[]> {
   const query = new URLSearchParams({
@@ -100,8 +101,7 @@ export function CalendarDateLabel({ initialDate }: { initialDate: string }) {
   return <time dateTime={day}>{calendarDateLabel.format(new Date(day + "T00:00:00+08:00"))}</time>;
 }
 
-export default function Calendar({ initialDate: serverDate }: { initialDate: string }) {
-  const calendar = useRef<FullCalendar>(null);
+export default function Calendar({ initialDate: serverDate, seed }: { initialDate: string; seed?: CalendarSeed }) {
   const selectedId = useRef<number | null>(null);
   const [savedFilters, setFilters] = useState<Filters>(emptyFilters);
   const [selected, setSelected] = useState<Schedule | null>(null);
@@ -113,21 +113,28 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
   const [subscribePreviews, setSubscribePreviews] = useState(false);
   const [initialDate, setCalendarDay] = useState(serverDate);
-  const [listRows, setListRows] = useState<Schedule[] | null>(null);
+  const [listRows, setListRows] = useState<Schedule[] | null>(seed?.list ?? null);
   const [listError, setListError] = useState(false);
   const [listSyncHealthy, setListSyncHealthy] = useState(true);
-  const [games, setGames] = useState<string[]>([]);
-  const [schedulePreviews, setSchedulePreviews] = useState<SchedulePreview[]>([]);
+  const [games, setGames] = useState<string[]>(seed?.games ?? []);
+  const [schedulePreviews, setSchedulePreviews] = useState<SchedulePreview[]>(seed?.previews ?? []);
   const [changes, setChanges] = useState<ScheduleChange[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
   const [relations, setRelations] = useState<Relations | null>(null);
-  const [agenda, setAgenda] = useState<Schedule[] | null>(null);
+  const [agenda, setAgenda] = useState<Schedule[] | null>(seed?.agenda ?? null);
   const [agendaError, setAgendaError] = useState(false);
   const [agendaExpanded, setAgendaExpanded] = useState(false);
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
 
   const hydrated = useRef(false);
-  const listFrom = initialDate;
+  const [page, setPage] = useState(0);
+  const listFrom = nextDay(initialDate, page * LIST_RANGE_DAYS);
+  function changePage(target: number) {
+    listRowsRef.current = null;
+    setListRows(null);
+    setListError(false);
+    setPage(target);
+  }
   const listEnd = nextDay(listFrom, onlyNext30Days ? 30 : LIST_RANGE_DAYS);
   const scope: CalendarViewScope = useMemo(
     () =>
@@ -139,8 +146,8 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
   const scopeRef = useRef<CalendarViewScope>(scope);
   scopeRef.current = scope;
 
-  const agendaRef = useRef<Schedule[] | null>(null);
-  const listRowsRef = useRef<Schedule[] | null>(null);
+  const agendaRef = useRef<Schedule[] | null>(seed?.agenda ?? null);
+  const listRowsRef = useRef<Schedule[] | null>(seed?.list ?? null);
   const calendarRowsRef = useRef<Schedule[] | null>(null);
   const previewsRef = useRef<SchedulePreview[]>([]);
   const previousPreviewsRef = useRef<SchedulePreview[]>([]);
@@ -304,6 +311,11 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
       }
       const result = await controller.sync({
         reason,
+        targets: reason === "initial" && seed && initialDate === serverDate ? {
+          previews: !seed.previews, games: !seed.games, agenda: !seed.agenda,
+          list: currentScope.view === "list" && (!seed.list || listFrom !== serverDate || onlyNext30Days),
+          calendar: currentScope.view === "month",
+        } : undefined,
         initialDate,
         scope: scopeRef.current,
       });
@@ -591,6 +603,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                         listRowsRef.current = null;
                         setListRows(null);
                         setListError(false);
+                        setPage(0);
                         setOnlyNext30Days(event.target.checked);
                       }}
                       className="size-3.5 accent-[var(--primary)]"
@@ -617,6 +630,13 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                 </div>
               </div>
 
+              {!onlyNext30Days && (
+                <nav aria-label="日程翻页" className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <Button variant="outline" size="sm" disabled={!page} onClick={() => changePage(page - 1)}>上一页</Button>
+                  <span>{listFrom} 至 {nextDay(listEnd, -1)}</span>
+                  <Button variant="outline" size="sm" onClick={() => changePage(page + 1)}>后 100 天</Button>
+                </nav>
+              )}
               {listError ? (
                 <p className="py-6 text-sm text-muted-foreground" role="alert">
                   列表暂时无法加载。{" "}
@@ -639,7 +659,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
               ) : (
                 <TimelineList
                   months={months}
-                  today={listFrom}
+                  today={initialDate}
                   onSelectEvent={(item) => void selectEvent(item)}
                   onSelectPreview={selectPreview}
                 />
@@ -670,10 +690,7 @@ export default function Calendar({ initialDate: serverDate }: { initialDate: str
                 </p>
               )}
 
-              <FullCalendar
-                ref={calendar}
-                plugins={[dayGridPlugin]}
-                locale={zhCn}
+              <MonthCalendar
                 initialDate={initialDate}
                 initialView="dayGridMonth"
                 timeZone="Asia/Shanghai"
