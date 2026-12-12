@@ -8,9 +8,16 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from apps.api import main
-from apps.api.public_schema import Schedule
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, EventProposalBatch, EventRevision, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    CollectionRun,
+    EventProposalBatch,
+    EventRevision,
+    Source,
+)
+from apps.api.public_schema import Schedule
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -113,10 +120,12 @@ def test_release_contract(release_db, monkeypatch):
             db.add(batch)
             db.flush()
             decision_path = f"/admin/batches/{batch.id}/candidates"
+        candidates = client.get(decision_path.removesuffix("/candidates"), headers=headers).json()["candidates"]
         rejected = client.post(decision_path + "/1/decision", headers=headers,
-                               json={"status": "rejected", "reason": "重复候选"})
+                               json={"status": "rejected", "reason": "重复候选", "fingerprint": candidates[0]["fingerprint"]})
         assert rejected.status_code == 200 and rejected.json()["candidates"][0]["review"]["reviewer"] == "acceptance"
         linked = client.post(decision_path + "/2/decision", headers=headers, json={
+            "fingerprint": candidates[1]["fingerprint"],
             "status": "approved", "reason": "关联官方证据", "link_event_id": event_id,
             "schedule": {"start": launch_payload(day + timedelta(days=1))["start"]},
         })

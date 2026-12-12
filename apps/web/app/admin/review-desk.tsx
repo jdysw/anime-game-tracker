@@ -60,7 +60,19 @@ const candidateStateTones: Record<keyof typeof states, StatusTone> = {
 
 type Point = { day: string; clock: string | null; quote: string };
 
+const reviewReasons: Record<string, string> = {
+  previous_rejection: "曾被驳回", ambiguous_update: "更新对象不明确", update_conflict: "更新规则冲突",
+  duplicate: "疑似重复", schedule_conflict: "时间冲突", stale: "候选已变化", validation: "证据校验失败",
+  missing_start: "缺少开始时间", ocr_conflict: "图片与已发布日程冲突", version_conflict: "版本时间冲突",
+  source_conflict: "跨来源冲突", title: "标题不合规",
+};
+type EventSnapshot = { title: string; kind: string; starts_on: string; starts_at?: string; ends_on?: string; ends_at?: string };
+function describeEvent(item: EventSnapshot) {
+  return [item.title, item.starts_on, item.starts_at, item.ends_on && "至", item.ends_on, item.ends_at].filter(Boolean).join(" ");
+}
+
 type Candidate = {
+  fingerprint: string;
   number: number;
   title: string;
   title_quote: string;
@@ -74,6 +86,12 @@ type Candidate = {
     reviewer?: string;
     reason?: string;
     linked?: boolean;
+    audit?: {
+      action?: "created" | "updated" | "linked" | "unchanged";
+      reason_code?: string;
+      before?: EventSnapshot;
+      after?: EventSnapshot;
+    };
     original_batch_id?: number;
     original_number?: number;
     original_status?: keyof typeof states;
@@ -172,6 +190,18 @@ function CandidateResult({ candidate, openOriginal }: { candidate: Candidate; op
             </div>
           )}
         </dl>
+        {review.audit?.reason_code && <p className="text-sm">{reviewReasons[review.audit.reason_code] ?? review.audit.reason_code}</p>}
+        {review.audit?.action && (
+          <div className="space-y-1 text-sm">
+            <strong>{{created: "新增日程", updated: "更新日程", linked: "关联来源", unchanged: "日程未变化"}[review.audit.action]}</strong>
+            {review.audit.action === "updated" && review.audit.before && review.audit.after && (
+              <>
+                <p>修订前　{describeEvent(review.audit.before)}</p>
+                <p>修订后　{describeEvent(review.audit.after)}</p>
+              </>
+            )}
+          </div>
+        )}
         {review.original_batch_id && (
           <Button type="button" variant="link" size="sm" onClick={() => openOriginal(review.original_batch_id!)}>
             查看原审核 · {review.original_status ? states[review.original_status] : "已处理"} · 候选 {review.original_number}
@@ -299,7 +329,9 @@ export default function ReviewDesk() {
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [page, setPage] = useState<BatchPage | null>(null);
+  const [reasonFilter, setReasonFilter] = useState("");
   const [batch, setBatch] = useState<Batch | null>(null);
+  useEffect(() => setReasonFilter(""), [batch]);
   const [withheld, setWithheld] = useState(false);
   const [gameFilter, setGameFilter] = useState("");
   const [query, setQuery] = useState("");
@@ -1004,18 +1036,27 @@ export default function ReviewDesk() {
 
                   <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] xl:items-start">
                     <div className="space-y-3">
-                      {batch.candidates.map((candidate) => (
+                      {batch.candidates.some(item => item.review.audit?.reason_code) && (
+                        <select aria-label="当前批次审核原因" className="rounded-md border bg-background p-2 text-sm"
+                          value={reasonFilter} onChange={event => setReasonFilter(event.target.value)}>
+                          <option value="">当前批次全部原因</option>
+                          {Object.entries(reviewReasons).map(([code, label]) => (
+                            <option key={code} value={code}>{label}</option>
+                          ))}
+                        </select>
+                      )}
+                      {batch.candidates.filter(item => !reasonFilter || item.review.audit?.reason_code === reasonFilter).map((candidate) => (
                         <div key={candidate.number} className="space-y-2">
                           <CandidateResult candidate={candidate} openOriginal={(id) => void openBatch(token, id)} />
                           {batch.current && (candidate.review.status === "pending" || candidate.review.status === "withheld") && (
                             <CandidateDecisionForm
-                              key={batch.batch_id + "-" + candidate.number}
+                              key={batch.batch_id + "-" + candidate.number + candidate.fingerprint}
                               duplicates={candidate.possible_duplicates ?? []}
                               canPublish={Boolean(candidate.start)}
                               submit={async (payload) => {
                                 const result = await adminRequest<Batch>(token,
                                   `/batches/${batch.batch_id}/candidates/${candidate.number}/decision`, undefined,
-                                  { method: "POST", body: JSON.stringify(payload) });
+                                  { method: "POST", body: JSON.stringify({ ...payload, fingerprint: candidate.fingerprint }) });
                                 setBatch(current => current?.batch_id === result.batch_id ? result : current);
                                 const params = new URLSearchParams();
                                 if (withheld) params.set("withheld", "true");

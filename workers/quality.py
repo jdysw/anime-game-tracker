@@ -3,11 +3,18 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from apps.api.models import AnnouncementRevision, CollectionRun, Event, EventProposalBatch, EventProposalReview
+from apps.api.models import (
+    AnnouncementRevision,
+    CollectionRun,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+)
 from workers.collection_config import paused_collection_sources
 from workers.collector_registry import GROUPS
+from workers.publishers.candidate_policy import subject
 
 
 def quality_issues(db: Session, now: datetime):
@@ -90,4 +97,29 @@ def quality_issues(db: Session, now: datetime):
     ))
     if invalid:
         issues.append(("events", f"invalid_range:{invalid}"))
+    duplicates = select(Event.announcement_id).where(Event.active.is_(True)).group_by(
+        Event.announcement_id, Event.kind, Event.title, Event.starts_on, Event.starts_at, Event.ends_on, Event.ends_at,
+    ).having(func.count() > 1)
+    groups = db.scalar(select(func.count()).select_from(duplicates.subquery()))
+    if groups:
+        issues.append(("events", f"duplicate_groups:{groups}"))
+    # Compare only the same extractor after it has processed the newer snapshot.
+    previous = aliased(EventProposalBatch)
+    revised = db.execute(select(Event.id, previous.candidates, EventProposalReview.candidate_index,
+                                EventProposalBatch.candidates)
+        .select_from(Event)
+        .join(EventProposalReview, (EventProposalReview.event_id == Event.id)
+              & (EventProposalReview.announcement_revision_id == Event.evidence_id))
+        .join(previous, previous.id == EventProposalReview.batch_id)
+        .join(AnnouncementRevision, AnnouncementRevision.announcement_id == Event.announcement_id)
+        .join(EventProposalBatch, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id)
+        .where(Event.active.is_(True), AnnouncementRevision.id.in_(current),
+               AnnouncementRevision.id > Event.evidence_id,
+               previous.extractor == EventProposalBatch.extractor,
+               previous.model == "official-structure", EventProposalBatch.model.in_(("official-structure", "settled-trace-v1"))))
+    missing = {}
+    for event_id, candidates, index, latest_candidates in revised:
+        present = any(subject(item) == subject(candidates[index - 1]) for item in latest_candidates)
+        missing[event_id] = missing.get(event_id, True) and not present
+    issues.extend(("events", f"verify_removed:{key}") for key, absent in missing.items() if absent)
     return issues

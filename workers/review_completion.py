@@ -1,7 +1,12 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from apps.api.models import AnnouncementRevision, EventProposalBatch, EventProposalReview
+from apps.api.models import (
+    AnnouncementRevision,
+    EventProposalBatch,
+    EventProposalReview,
+)
+from workers.publishers.candidate_policy import fingerprint
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
 
@@ -35,7 +40,7 @@ def complete_unreviewed(engine, *, limit=50):
             try:
                 review_candidate(engine, batch.id, number, ReviewRequest(
                     status=WITHHELD, reviewer="自动审核", reason=_reason(batch.extractor, candidate),
-                ))
+                ), expected=fingerprint(candidate), automatic=True)
             except ValueError:
                 # The source may have been revised or the rules may have approved it concurrently.
                 continue

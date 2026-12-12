@@ -2,7 +2,15 @@ from datetime import date
 
 from sqlalchemy import and_, case, func, or_, select
 
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+    Source,
+)
+from workers.publishers.candidate_policy import fingerprint
 from workers.publishers.event_matching import possible_duplicates
 from workers.publishers.review import WITHHELD
 
@@ -71,7 +79,7 @@ def batch_details(db, batch_id, *, include_body=False):
         **({"body": revision.body, "ocr_text": revision.ocr_text, "ocr_status": revision.ocr_status}
            if include_body else {}),
         "candidates": [
-            {**candidate, "number": number,
+            {**candidate, "number": number, "fingerprint": fingerprint(candidate),
              "review": review_summary(decisions.get(number), current),
              "possible_duplicates": duplicate_summary(db, source, revision, candidate)
              if current and (number not in decisions or decisions[number].status == WITHHELD) else []}
@@ -98,7 +106,7 @@ def review_summary(decision, current):
         return {"status": "pending" if current else "outdated"}
     prior = {key: decision.request.get(key) for key in
              ("original_batch_id", "original_number", "original_status", "original_event_id")}
-    return {"status": decision.status, "reviewer": decision.reviewer, "reviewed_at": decision.reviewed_at,
+    return {"audit": decision.request.get("audit"), "status": decision.status, "reviewer": decision.reviewer, "reviewed_at": decision.reviewed_at,
             "reason": decision.request["reason"], "event_id": decision.event_id,
             "linked": decision.linked_event_revision_id is not None,
             "schedule": decision.request.get("schedule"), **(prior if decision.status == "carried" else {})}

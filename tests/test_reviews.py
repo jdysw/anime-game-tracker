@@ -7,11 +7,19 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import make_engine
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, EventRevision, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+    EventRevision,
+    Source,
+)
+from workers.official_review import review_official_source
 from workers.publishers.event_history import record as record_event_revision
 from workers.publishers.review import ReviewRequest, review_candidate
 from workers.review_completion import complete_unreviewed
-from workers.official_review import review_official_source
 
 
 @pytest.mark.parametrize("decision", ["approved", "rejected"])
@@ -229,7 +237,14 @@ def test_admin_api_shows_automatic_decisions_and_preserves_terminal_reviews(tmp_
             assert detail["candidates"][0]["review"]["reviewer"] == "自动审核"
             assert detail["candidates"][0]["review"]["status"] == "approved"
             assert detail["candidates"][1]["review"]["status"] == "withheld"
-            assert response.json()["batches"][0]["remaining"] == 0
+            target = base + "/candidates/2/decision"
+            payload = {"status": "rejected", "reason": "旧页面", "fingerprint": detail["candidates"][1]["fingerprint"]}
+            with Session(engine) as db, db.begin():
+                batch = db.get(EventProposalBatch, current)
+                batch.candidates = list(reversed(batch.candidates[:2])) + batch.candidates[2:]
+            assert client.post(target, headers=headers, json=payload).status_code == 409
+            payload["fingerprint"] = client.get(base, headers=headers).json()["candidates"][1]["fingerprint"]
+            assert client.post(target, headers=headers, json=payload).status_code == 200
     finally:
         engine.dispose()
 
@@ -287,3 +302,71 @@ def test_event_history_deduplicates_cosmetic_revisions_and_avoids_redundant_writ
             assert [row["starts_on"] for row in updated_history] == ["2026-12-18", "2026-12-17"]
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("day,expected", [("17", "carried"), ("copy", "carried"), ("18", "withheld")])
+def test_rejection_survives_extractor_and_copy_changes(tmp_path, monkeypatch, day, expected):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    first = store_batch(engine, "17")
+    review_candidate(engine, first, 1, ReviewRequest(status="rejected", reviewer="operator", reason="非日程"))
+    latest = store_batch(engine, day) if day == "18" else first
+    with Session(engine) as db, db.begin():
+        batch = db.get(EventProposalBatch, latest)
+        candidate = batch.candidates[0]
+        if day == "copy":
+            old = db.get(AnnouncementRevision, batch.announcement_revision_id)
+            db.add(AnnouncementRevision(announcement_id=old.announcement_id, digest="copy", title=old.title,
+                                        body=old.body + " 欢迎参加", url=old.url, observed_at=old.observed_at,
+                                        content_kind=old.content_kind))
+    review_official_source(engine, "demo", "other", "auto", lambda title, body: [candidate])
+    with Session(engine) as db:
+        assert not db.scalar(select(Event.id))
+        assert db.scalar(select(EventProposalReview.status).join(EventProposalBatch)
+                         .where(EventProposalBatch.extractor == "other")) == expected
+    engine.dispose()
+
+
+def test_single_remaining_pool_never_overwrites_its_sibling(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from workers.gacha_core_review import run_gacha_core_review
+    from workers.quality import quality_issues
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    for day, title in [("17", "星海 & 远山 · 甲 / 乙"), ("18", "星海 · 甲")]:
+        batch_id = store_batch(engine, day, source_key="gacha-core-cn", game="异环", title=title)
+        with Session(engine) as db, db.begin():
+            rev = db.get(AnnouncementRevision, db.get(EventProposalBatch, batch_id).announcement_revision_id)
+            rev.body = "游戏：异环\n卡池时间：2026-12-17 10:00 ~ 2026-12-23 10:00\nUP角色：甲 / 乙"
+        run_gacha_core_review(engine)
+    with Session(engine) as db:
+        assert list(db.scalars(select(Event.title).order_by(Event.id))) == ["星海 · 甲", "远山 · 乙"]
+        assert ("events", "verify_removed:2") in quality_issues(db, datetime.now(UTC))
+    engine.dispose()
+
+
+def test_publish_actions_and_revision_evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = make_engine()
+    for day, expected in [("17", "created"), ("18", "updated")]:
+        batch_id = store_batch(engine, day)
+        with Session(engine) as db:
+            candidate = db.get(EventProposalBatch, batch_id).candidates[0]
+        stats = {}
+        for action in (expected, "unchanged"):
+            review_official_source(engine, "demo", "structured", "auto", lambda title, body, *, item=candidate: [item],
+                                   stats=stats)
+            assert stats[action] == 1
+            assert stats["failed"] == stats["needs_review"] == 0
+    with Session(engine) as db:
+        latest = db.scalar(select(EventProposalReview).order_by(EventProposalReview.id.desc()))
+        audit = latest.request["audit"]
+        assert audit["action"] == "updated"
+        assert audit["before"]["starts_on"] == "2026-12-17"
+        assert audit["after"]["starts_on"] == "2026-12-18"
+    engine.dispose()

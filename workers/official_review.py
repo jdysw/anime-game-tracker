@@ -1,5 +1,7 @@
 import inspect
+import logging
 import re
+from collections import Counter
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -8,19 +10,36 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from apps.api.calendar_visibility import activity_type
 from apps.api.banner_previews import GENERIC_BANNER_ALIAS, MIXED_TITLE
-from apps.api.game_registry import infer_pool_type
+from apps.api.calendar_visibility import activity_type
 from apps.api.game_identity import actual_game_name
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalBatch, EventProposalReview, Source
+from apps.api.game_registry import infer_pool_type
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalBatch,
+    EventProposalReview,
+    Source,
+)
 from apps.api.title_normalization import normalize_event_title
-from workers.publishers.event_matching import R1999_SOURCES, bracketed_lead_name, game_event_rows
+from workers.ocr import is_allowed_media_url
 from workers.processors.proposals import announcement_reference_day
+from workers.publishers.candidate_policy import (
+    fingerprint,
+    manual_decisions,
+    rejected_subject,
+    subject,
+    timing,
+)
+from workers.publishers.event_matching import (
+    R1999_SOURCES,
+    bracketed_lead_name,
+    game_event_rows,
+)
 from workers.publishers.review import WITHHELD, ReviewRequest, review_candidate
 from workers.publishers.review_view import current_revisions
-from workers.ocr import is_allowed_media_url
 from workers.version_evidence import version_number, version_phase
-
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -69,7 +88,7 @@ def _candidate_evidence(revision, *, use_ocr, ignore_media):
     return revision.title, body, revision.ocr_text if use_ocr else None
 
 
-def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr, ignore_media, trace=False):
+def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr, ignore_media, decisions, outcomes, trace=False):
     current = _candidate_evidence(revision, use_ocr=use_ocr, ignore_media=ignore_media)
     equivalent_revisions = []
     for prior in db.scalars(select(AnnouncementRevision).where(
@@ -78,8 +97,6 @@ def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr,
         if _candidate_evidence(prior, use_ocr=use_ocr, ignore_media=ignore_media) != current:
             break
         equivalent_revisions.append(prior.id)
-    if not equivalent_revisions:
-        return candidates
     rows = db.execute(select(EventProposalReview, EventProposalBatch)
         .join(EventProposalBatch, EventProposalReview.batch_id == EventProposalBatch.id)
         .outerjoin(Event, EventProposalReview.event_id == Event.id)
@@ -87,12 +104,18 @@ def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr,
                EventProposalBatch.extractor == extractor,
                or_(EventProposalReview.status == "rejected",
                    (EventProposalReview.status == "approved") & Event.active.is_(True)))
-        .order_by(EventProposalReview.id))
+        .order_by(EventProposalReview.id)) if equivalent_revisions else ()
     settled = {
         _candidate_identity(batch.candidates[review.candidate_index - 1]): (review, batch)
         for review, batch in rows
         if 0 < review.candidate_index <= len(batch.candidates)
     }
+    for candidate in candidates:
+        decision = decisions.get((subject(candidate), timing(candidate)))
+        if decision:
+            review, batch = decision
+            if (batch.announcement_revision_id, batch.extractor, batch.model) != (revision.id, extractor, "official-structure"):
+                settled[_candidate_identity(candidate)] = decision
     reused = [candidate for candidate in candidates if _candidate_identity(candidate) in settled]
     if trace and reused:
         insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
@@ -101,7 +124,10 @@ def _without_settled_candidates(db, revision, extractor, candidates, *, use_ocr,
         batch_id = db.scalar(insert(EventProposalBatch).values(
             **keys, candidates=reused, created_at=observed,
         ).on_conflict_do_nothing(index_elements=list(keys)).returning(EventProposalBatch.id))
+        if not batch_id:
+            outcomes["unchanged"] += len(reused)
         if batch_id:
+            outcomes["inherited"] += len(reused)
             for index, candidate in enumerate(reused, 1):
                 review, original = settled[_candidate_identity(candidate)]
                 db.add(EventProposalReview(
@@ -155,7 +181,7 @@ NON_SCHEDULE_OCR_TITLE_RE = re.compile(
 
 def review_official_source(engine, source_key, extractor, reviewer, extract, *, match_version_number=False,
                            guard_update=None, revision_id=None, include_unrecognized_media=False, use_ocr=False,
-                           skip_confirmed=False, ocr_fallback=True):
+                           skip_confirmed=False, ocr_fallback=True, stats=None):
     with Session(engine) as db:
         source = db.get(Source, source_key)
         query = current_revisions(include_unrecognized_media=include_unrecognized_media).join(Announcement).where(
@@ -172,6 +198,8 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
             Event.active.is_(True),
         ).order_by(Event.starts_on.desc(), Event.id.desc())))
     result = {"published": 0, "needs_review": 0}
+    outcomes = Counter(dict.fromkeys(("created", "updated", "linked", "unchanged", "inherited", "failed"), 0))
+    reasons = Counter()
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     for revision in revisions:
         keys = {"announcement_revision_id": revision.id, "extractor": extractor, "model": "official-structure"}
@@ -200,9 +228,10 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 "automation_note": "图片已识别，但未提取出可自动核验的日程，需查看原图。",
             }]
         if candidates:
-            with Session(engine) as db, db.begin():
+            with Session(engine, expire_on_commit=False) as db, db.begin():
+                decisions = manual_decisions(db, revision.announcement_id)
                 candidates = _without_settled_candidates(
-                    db, revision, extractor, candidates, use_ocr=use_ocr,
+                    db, revision, extractor, candidates, use_ocr=use_ocr, decisions=decisions, outcomes=outcomes,
                     ignore_media=not use_ocr and source_key.endswith("-cn-bili"), trace=True,
                 )
         if (use_ocr or skip_confirmed) and source is not None and candidates:
@@ -226,14 +255,15 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 )
                 if identity not in confirmed:
                     relevant.append(candidate)
+            outcomes["unchanged"] += len(candidates) - len(relevant)
             candidates = relevant
         if not candidates:
             continue
-        with Session(engine) as db, db.begin():
+        with Session(engine, expire_on_commit=False) as db, db.begin():
             db.execute(insert(EventProposalBatch).values(
                 **keys, candidates=candidates, created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             ).on_conflict_do_nothing(index_elements=list(keys)))
-            batch = db.scalar(select(EventProposalBatch).filter_by(**keys))
+            batch = db.scalar(select(EventProposalBatch).filter_by(**keys).with_for_update())
             batch_id = batch.id
             reviewed_indices = set(db.scalars(
                 select(EventProposalReview.candidate_index).filter_by(batch_id=batch_id)
@@ -265,20 +295,36 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
             extractors = [extractor]
             if source_key == "re1999-cn-weibo":
                 extractors.append("manual-official-weibo")
-            prior = db.scalar(select(EventProposalReview.event_id).join(EventProposalBatch).join(
+            prior_events = db.scalars(select(Event).select_from(EventProposalReview).join(EventProposalBatch).join(
                 AnnouncementRevision, EventProposalBatch.announcement_revision_id == AnnouncementRevision.id,
             ).join(Event, EventProposalReview.event_id == Event.id).where(
-                EventProposalBatch.extractor.in_(extractors),
+                EventProposalBatch.extractor.in_(extractors), Event.announcement_id == revision.announcement_id,
                 AnnouncementRevision.announcement_id == revision.announcement_id,
                 EventProposalReview.status == "approved",
                 EventProposalReview.linked_event_revision_id.is_(None),
                 Event.active.is_(True),
-            ).order_by(EventProposalReview.id.desc()).limit(1))
+            )).unique().all()
         for index, candidate in enumerate(candidates, 1):
             if index in reviewed_indices:
+                outcomes["unchanged"] += 1
+                continue
+
+            def defer(code, message, batch_id=batch_id, index=index, candidate=candidate):
+                reasons[code] += 1
+                result["needs_review"] += 1
+                try:
+                    review_candidate(engine, batch_id, index, ReviewRequest(
+                        status=WITHHELD, reviewer=reviewer, reason=message,
+                    ), expected=fingerprint(candidate), reason_code=code, automatic=True)
+                except ValueError:
+                    # A concurrent decision or replacement wins.
+                    outcomes["failed"] += 1
+
+            if rejected_subject(decisions, candidate):
+                defer("previous_rejection", "该日程曾被驳回，时间或证据发生变化，请人工复核")
                 continue
             if not candidate.get("start"):
-                result["needs_review"] += 1
+                defer("missing_start", "缺少可核验的开始时间")
                 continue
             request_kwargs = {"status": "approved", "reviewer": reviewer, "reason": "已核对官方公告的北京时间"}
             if use_ocr and source is not None:
@@ -293,21 +339,37 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                 if any(event.title == candidate["title"] or normalize_event_title(
                     game, event.kind, event.title, excerpt=event.evidence_excerpt or "",
                 ) == candidate_title for event in same_announcement):
-                    result["needs_review"] += 1
+                    defer("ocr_conflict", "图片与同公告已发布日程重叠")
                     continue
                 request_kwargs["reason"] = "已核对官方动态图片的日期引文"
             match_r1999 = (source_key in R1999_SOURCES and candidate["kind"] == "activity"
                           and actual_game_name(source, revision) == "重返未来：1999")
             if match_r1999:
                 request_kwargs["reason"] = "已核对活动名称、时间和官方来源"
-            elif len(candidates) == 1 and prior:
-                if guard_update:
-                    with Session(engine) as db:
-                        if not guard_update(db.get(Event, prior), candidate):
-                            result["needs_review"] += 1
-                            continue
-                request_kwargs["event_id"] = prior
-            elif source is not None:
+            elif prior_events and not use_ocr:
+                game = actual_game_name(source, revision) or source.game
+                normalized = normalize_event_title(game, candidate["kind"], candidate["title"],
+                                                   excerpt=candidate.get("title_quote") or "")
+                matches = [event for event in prior_events if event.kind == candidate["kind"]
+                           and event.title in (candidate["title"], normalized)]
+                if len(matches) > 1:
+                    matches = [event for event in matches if _same_candidate_schedule(event, candidate)]
+                    if len(matches) != 1:
+                        defer("ambiguous_update", "同一公告下存在多个同名日程，请核对更新对象")
+                        continue
+                if not matches and len(candidates) == 1:
+                    if len(prior_events) == 1 and guard_update and guard_update(prior_events[0], candidate):
+                        matches = prior_events
+                    else:
+                        defer("ambiguous_update", "公告修订后无法唯一确认原日程，请人工核对")
+                        continue
+                if matches:
+                    target = matches[0]
+                    if guard_update and not guard_update(target, candidate):
+                        defer("update_conflict", "修订内容未通过来源更新规则")
+                        continue
+                    request_kwargs["event_id"] = target.id
+            if not match_r1999 and not request_kwargs.get("event_id") and source is not None:
                 start = candidate["start"]
                 version = (
                     version_number(candidate["title"])
@@ -328,7 +390,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                     schedules = {(event.starts_on, event.starts_at, event.ends_on, event.ends_at) for event in same_version}
                     canonical = min(same_version, key=lambda event: event.id)
                     if len(schedules) != 1 or not _same_candidate_schedule(canonical, candidate):
-                        result["needs_review"] += 1
+                        defer("version_conflict", "版本号相同但日程不一致")
                         continue
                     request_kwargs["link_event_id"] = canonical.id
                     request_kwargs["reason"] = "已核对版本号和日期，关联同一版本的官方公告"
@@ -383,7 +445,7 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                         request_kwargs["link_event_id"] = lead_matches[0].id
                         request_kwargs["reason"] = "已核对跨来源同名活动与北京时间，关联已有日程"
                     elif source_key.endswith("-cn-bili") and cross_same_schedule:
-                        result["needs_review"] += 1
+                        defer("source_conflict", "不同来源的同时间日程无法确认归属")
                         continue
                     elif all(
                         item.title != candidate["title"]
@@ -393,11 +455,16 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                         request_kwargs["distinct"] = True
                         request_kwargs["reason"] = "已核对官网北京时间证据，为独立活动"
             try:
-                review_candidate(engine, batch_id, index, ReviewRequest(**request_kwargs), match_r1999=match_r1999)
-            except ValueError:
-                result["needs_review"] += 1
+                before = outcomes["replayed"]
+                review_candidate(engine, batch_id, index, ReviewRequest(**request_kwargs), match_r1999=match_r1999,
+                                 expected=fingerprint(candidate), automatic=True, outcomes=outcomes)
+            except ValueError as exc:
+                message = str(exc)
+                code = ("title" if "标题" in message else "duplicate" if "重复" in message else "schedule_conflict" if "冲突" in message
+                        else "stale" if "已修订" in message or "已变化" in message else "validation")
+                defer(code, "自动校验未通过，请核对证据和日程归属")
             else:
-                result["published"] += 1
+                result["published"] += int(before == outcomes["replayed"])
                 if candidate["kind"] == "version":
                     with Session(engine) as db:
                         versions = list(db.scalars(select(Event).join(Announcement).where(
@@ -405,4 +472,8 @@ def review_official_source(engine, source_key, extractor, reviewer, extract, *, 
                             Event.kind == "version",
                             Event.active.is_(True),
                         ).order_by(Event.starts_on.desc(), Event.id.desc())))
+    report = {**outcomes, "needs_review": result["needs_review"], "reasons": dict(reasons)}
+    if stats is not None:
+        stats.update(report)
+    logging.getLogger(__name__).info("official_review %s %s %s", source_key, extractor, report)
     return result
