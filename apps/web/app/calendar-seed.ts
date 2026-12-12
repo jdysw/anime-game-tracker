@@ -7,7 +7,7 @@ export type CalendarSeed = {
   agenda?: Schedule[];
 };
 
-export async function calendarSeed(day: string, days: number): Promise<CalendarSeed> {
+export async function calendarSeed(day: string): Promise<CalendarSeed> {
   const base = (process.env.TRACKER_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
   async function read<T>(path: string, ttl = 60): Promise<T[] | undefined> {
     try {
@@ -23,15 +23,12 @@ export async function calendarSeed(day: string, days: number): Promise<CalendarS
       return undefined;
     }
   }
-  function events(length: number) {
-    const end = new Date(day + "T00:00:00Z");
-    end.setUTCDate(end.getUTCDate() + length);
-    return read<Schedule>("/events?start=" + day + "&end=" + end.toISOString().slice(0, 10)
-      + "&hide_other_activities=false&include_ongoing_versions=true");
-  }
+  const events = "/events?start=" + day + "&hide_other_activities=false&include_ongoing_versions=true";
+  const agendaEnd = new Date(day + "T00:00:00Z");
+  agendaEnd.setUTCDate(agendaEnd.getUTCDate() + 8);
   const [games, previews, agenda, list] = await Promise.all([
     read<string>("/games", 600), read<SchedulePreview>("/schedule-previews?as_of=" + day),
-    events(8), events(days),
+    read<Schedule>(events + "&end=" + agendaEnd.toISOString().slice(0, 10)), read<Schedule>(events + "&all_future=true"),
   ]);
   return { games, previews, agenda, list };
 }

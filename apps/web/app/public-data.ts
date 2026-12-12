@@ -31,6 +31,6 @@ export function gameName(slug: string) {
 
 export async function gameEvents(name: string) {
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
-  const rows = await read<Schedule[]>("/events?include_ongoing_versions=true&start=" + day);
+  const rows = await read<Schedule[]>("/events?all_future=true&include_ongoing_versions=true&start=" + day);
   return rows.filter(item => item.game === name);
 }

@@ -7,7 +7,6 @@ import type { CalendarSeed } from "./calendar-seed";
 import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import AgendaPanel from "./agenda-panel";
 import CalendarFilters, {
@@ -21,7 +20,6 @@ import type { Filters, Kind } from "./calendar-filters";
 import {
   POLL_INTERVAL_MS,
   VISIBILITY_THROTTLE_MS,
-  LIST_RANGE_DAYS,
   calendarDay,
   timeUntilCalendarDayChanges,
   createCalendarSyncController,
@@ -91,15 +89,8 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
   const [agendaView, setAgendaView] = useState<"today" | "upcoming">("today");
 
   const hydrated = useRef(false);
-  const [page, setPage] = useState(0);
-  const listFrom = nextDay(initialDate, page * LIST_RANGE_DAYS);
-  function changePage(target: number) {
-    listRowsRef.current = null;
-    setListRows(null);
-    setListError(false);
-    setPage(target);
-  }
-  const listEnd = nextDay(listFrom, onlyNext30Days ? 30 : LIST_RANGE_DAYS);
+  const listFrom = initialDate;
+  const listEnd = onlyNext30Days ? nextDay(initialDate, 30) : null;
   const scope: CalendarViewScope = useMemo(
     () =>
       view === "list"
@@ -277,7 +268,7 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
         reason,
         targets: reason === "initial" && seed && initialDate === serverDate ? {
           previews: !seed.previews, games: !seed.games, agenda: !seed.agenda,
-          list: currentScope.view === "list" && (!seed.list || listFrom !== serverDate || onlyNext30Days),
+          list: currentScope.view === "list" && (!seed.list || onlyNext30Days),
           calendar: currentScope.view === "month",
         } : undefined,
         initialDate,
@@ -420,7 +411,7 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
     listSyncHealthy,
   ).filter((item) => {
     const day = timelineDay(item, listFrom);
-    if (day ? day < listFrom || day >= listEnd
+    if (day ? day < listFrom || (listEnd !== null && day >= listEnd)
       : item.status !== "official_preview" || item.source !== "星穹铁道国服版本专题") return false;
     const searchable = (item.title + " " + item.game + " " + item.version).normalize("NFKC").toLowerCase();
     return (
@@ -540,7 +531,6 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
                         listRowsRef.current = null;
                         setListRows(null);
                         setListError(false);
-                        setPage(0);
                         setOnlyNext30Days(event.target.checked);
                       }}
                       className="size-3.5 accent-[var(--primary)]"
@@ -567,13 +557,6 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
                 </div>
               </div>
 
-              {!onlyNext30Days && (
-                <nav aria-label="日程翻页" className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <Button variant="outline" size="sm" disabled={!page} onClick={() => changePage(page - 1)}>上一页</Button>
-                  <span>{listFrom} 至 {nextDay(listEnd, -1)}</span>
-                  <Button variant="outline" size="sm" onClick={() => changePage(page + 1)}>后 100 天</Button>
-                </nav>
-              )}
               {listError ? (
                 <p className="py-6 text-sm text-muted-foreground" role="alert">
                   列表暂时无法加载。{" "}

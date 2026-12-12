@@ -17,7 +17,7 @@ export default async function GamePage({ params }: Props) {
     <main className="mx-auto max-w-3xl space-y-5 p-6">
       <Link href="/games">← 游戏目录</Link>
       <h1 className="text-2xl font-bold">{name} · 国服日历</h1>
-      <p className="text-sm text-muted-foreground">进行中及未来 100 天 · 北京时间</p>
+      <p className="text-sm text-muted-foreground">进行中及全部未来日程 · 北京时间</p>
       {!rows.length && <p>暂无已发布的日程。</p>}
       <ul className="divide-y">
         {rows.map(item => (

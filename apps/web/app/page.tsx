@@ -1,5 +1,4 @@
 import { calendarSeed } from "./calendar-seed";
-import { LIST_RANGE_DAYS } from "./calendar-sync";
 import Link from "next/link";
 import BrandMark from "./brand-mark";
 import Calendar, { CalendarDateLabel } from "./calendar";
@@ -71,7 +70,7 @@ export default async function Page() {
       </header>
 
       <main className="mx-auto w-full max-w-[1120px] px-4 py-5 pb-14 sm:px-8">
-        <Calendar seed={await calendarSeed(shanghaiDay, LIST_RANGE_DAYS)} initialDate={shanghaiDay} />
+        <Calendar seed={await calendarSeed(shanghaiDay)} initialDate={shanghaiDay} />
       </main>
     </div>
   );

@@ -8,6 +8,7 @@ export async function getSchedules(start: string, end: string | null, signal: Ab
     include_ongoing_versions: "true",
   });
   if (end) query.set("end", end);
+  else query.set("all_future", "true");
   const response = await fetch("/backend/events?" + query, { signal, cache: "no-store" });
   if (!response.ok) throw new Error();
   return response.json();

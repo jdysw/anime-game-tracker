@@ -71,7 +71,10 @@ def test_release_contract(release_db, monkeypatch):
         created = client.post(path, json=launch_payload(day), headers=headers)
         assert created.status_code == 200, created.text
         event_id = created.json()["event_id"]
-        response = client.get("/events", params={"start": day.isoformat()})
+        start = day - timedelta(days=150)
+        limited = client.get("/events", params={"start": start, "end": start + timedelta(days=30)})
+        assert limited.status_code == 200 and not limited.json()
+        response = client.get("/events", params={"start": start.isoformat(), "all_future": True})
         assert "s-maxage=60" in response.headers["cache-control"]
         assert response.headers["server-timing"].startswith("api;dur=")
         assert any(Schedule.model_validate(row).id == event_id for row in response.json())

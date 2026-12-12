@@ -285,10 +285,14 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
 def events(start: date, end: date | None = None,
            kind: Literal["launch", "version", "livestream", "banner", "activity"] | None = None,
            hide_other_activities: bool = False,
-           include_ongoing_versions: bool = False):
+           include_ongoing_versions: bool = False,
+           all_future: bool = False):
+    if all_future and end is not None:
+        raise HTTPException(422, "查询全部未来日程时不能同时指定结束日期")
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
-    end = end or (start + timedelta(days=min(100, (date.max - start).days)))
+    if end is None and not all_future:
+        end = start + timedelta(days=min(100, (date.max - start).days))
     ongoing_version_clause = and_(
         Event.kind == "version",
         Event.starts_on >= start - timedelta(days=90),
@@ -297,10 +301,9 @@ def events(start: date, end: date | None = None,
     date_clauses = [func.coalesce(Event.ends_on, Event.starts_on) >= start, endfield_open_activities(start)]
     if include_ongoing_versions and kind in (None, "version"):
         date_clauses.append(ongoing_version_clause)
-    query = active_schedules().where(
-        or_(*date_clauses),
-        Event.starts_on < end,
-    )
+    query = active_schedules().where(or_(*date_clauses))
+    if end is not None:
+        query = query.where(Event.starts_on < end)
     if kind in ("launch", "version", "livestream"):
         query = query.where(Event.kind == kind)
     elif kind in ("banner", "activity"):
