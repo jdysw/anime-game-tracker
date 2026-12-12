@@ -37,7 +37,7 @@ from apps.api.models import (
 from apps.api.title_normalization import normalize_event_title, validate_event_title
 from apps.api.version_context import banner_phase_from_text
 from workers.collection_status import collection_status
-from workers.processors.proposals import LocalDateTime
+from workers.processors.proposals import LocalDateTime, Proposal
 from workers.publishers.candidate_policy import CandidateChanged
 from workers.publishers.launch_leads import publish_launch_lead
 from workers.publishers.review import ReviewedSchedule, ReviewRequest, review_candidate
@@ -238,8 +238,43 @@ def _list_forecast_candidates(db: Session, previews=()) -> dict:
     }
 
 
+class PublicationCard(Proposal):
+    revision_id: int = Field(gt=0)
+    start: LocalDateTime
+    reason: str = Field(min_length=1, max_length=500)
+    distinct: bool = False
+    link_event_id: int | None = Field(default=None, gt=0)
+
+
 def review_router(get_engine, get_previews):
     router = APIRouter(prefix="/admin", dependencies=[Depends(identify_operator)])
+
+    @router.get("/publication-source")
+    def publication_source(url: Annotated[str, Query(min_length=8, max_length=2048)]):
+        with Session(get_engine()) as db:
+            row = db.execute(select(AnnouncementRevision, Source).join(
+                Announcement, Announcement.id == AnnouncementRevision.announcement_id
+            ).join(Source, Source.key == Announcement.source_key).where(
+                AnnouncementRevision.url == url.strip()
+            ).order_by(AnnouncementRevision.id.desc()).limit(1)).first()
+            if not row:
+                raise HTTPException(404, "未找到已采集的公告，请使用公告原文链接")
+            revision, source = row
+            return dict(id=revision.id, game=source.game, source=source.name, title=revision.title,
+                        text=revision.body + "\n" + (revision.ocr_text or ""))
+
+    @router.post("/publications")
+    def publish_card(payload: PublicationCard, operator: Annotated[str, Depends(identify_operator)]):
+        card = payload.model_dump(mode="json", include=set(Proposal.model_fields))
+        try:
+            decision, event = review_candidate(
+                get_engine(), None, 1, ReviewRequest(status="approved", reviewer=operator,
+                    reason=payload.reason, distinct=payload.distinct, link_event_id=payload.link_event_id),
+                manual=(payload.revision_id, card),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return {"event_id": event, "review_id": decision}
 
     @router.get("/collection")
     def collection(before: Annotated[int | None, Query(gt=0)] = None):

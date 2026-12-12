@@ -71,15 +71,24 @@ class ReviewRequest(BaseModel):
 
 
 def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, *, match_r1999=False,
-                     expected=None, automatic=False, reason_code=None, outcomes=None):
+                     expected=None, automatic=False, reason_code=None, outcomes=None, manual=None):
     request = review.model_dump(mode="json")
     with Session(engine) as db, db.begin():
         if engine.dialect.name == "sqlite":
             db.execute(text("BEGIN IMMEDIATE"))
-        batch = db.get(EventProposalBatch, batch_id)
+        if manual is not None:
+            revision_id, card = manual
+            batch = EventProposalBatch(
+                announcement_revision_id=revision_id, extractor="manual-card", model=fingerprint(card),
+                candidates=[card], created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        else:
+            batch = db.get(EventProposalBatch, batch_id)
         if batch is None or candidate_number < 1 or (not expected and candidate_number > len(batch.candidates)):
             raise ValueError("批次或候选编号不存在")
         revision = db.get(AnnouncementRevision, batch.announcement_revision_id)
+        if revision is None:
+            raise ValueError("公告快照不存在")
         announcement = db.get(Announcement, revision.announcement_id)
         source = db.get(Source, announcement.source_key)
         if engine.dialect.name == "postgresql":
@@ -88,6 +97,16 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
             db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
         # PostgreSQL ingestion and review acquire the same source lock before checking revisions.
         db.execute(select(Source.key).where(Source.key == announcement.source_key).with_for_update()).one()
+        if manual is not None:
+            previous_batch = db.scalar(select(EventProposalBatch).filter_by(
+                announcement_revision_id=revision.id, extractor=batch.extractor, model=batch.model,
+            ))
+            if previous_batch is None:
+                db.add(batch)
+                db.flush()
+            else:
+                batch = previous_batch
+            batch_id = batch.id
         batch = db.scalar(select(EventProposalBatch).filter_by(id=batch_id)
                           .with_for_update().execution_options(populate_existing=True))
         if candidate_number > len(batch.candidates) or (

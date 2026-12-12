@@ -127,6 +127,72 @@ type BatchPage = {
 
 const SESSION_KEY = "tracker_admin_token";
 
+type Snapshot = {id:number; game:string; title:string; text:string};
+
+function PublicationCard({ token }: { token: string }) {
+  const [source, setSource] = useState<Snapshot>();
+  const [url, setUrl] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setStatus("");
+    try { await action(); }
+    catch (e) { setStatus(e instanceof Error ? e.message : "操作失败"); }
+    finally { setBusy(false); }
+  }
+  const field = "block w-full rounded-md border bg-background p-2 mt-1";
+  return <details className="rounded-xl border bg-card p-4 text-sm">
+    <summary className="cursor-pointer font-semibold">人工发布日程</summary>
+    <fieldset disabled={busy} className="mt-4 space-y-3">
+      <label>已采集公告链接<input className={field} value={url} onChange={e=>{
+        setUrl(e.target.value); setSource(undefined); setStatus("");
+      }}/></label>
+      <button type="button" className="rounded border px-3 py-2" onClick={()=>run(async()=>{
+        setSource(await adminRequest<Snapshot>(token,"/publication-source?url="+encodeURIComponent(url.trim())));
+      })}>读取来源</button>
+      {source && <form className="grid gap-3 md:grid-cols-2" onSubmit={e=>{
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const val = (k:string)=>String(data.get(k)||"").trim();
+        const point = (k:string)=>val(k) ? {day:val(k), clock:val(k+"Time")||null,
+          quote:val(k+"Quote"), year_inferred:!/[0-9]{4}/.test(val(k+"Quote"))} : null;
+        if (!!val("end") !== !!val("endQuote") || (!val("end") && val("endTime"))) {
+          setStatus("结束日期和引文需一起填写"); return;
+        }
+        if (!confirm("确认发布 "+source.game+" · "+val("title")+"（"+val("start")+"）？")) return;
+        run(async()=>{
+          const result = await adminRequest<{event_id:number}>(token,"/publications",undefined,{
+            method:"POST",body:JSON.stringify({revision_id:source.id,kind:val("kind"),title:val("title"),
+              title_quote:val("quote"),start:point("start"),end:point("end"),reason:val("reason"),
+              distinct:data.has("distinct"),link_event_id:Number(val("link"))||null})
+          });
+          setStatus("已发布或关联日程 #"+result.event_id);
+          setSource(undefined);
+        });
+      }}>
+        <div className="md:col-span-2"><strong>{source.game} · {source.title}</strong>
+          <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all bg-muted p-3">{source.text}</pre>
+        </div>
+        <label>类型<select name="kind" className={field}><option value="activity">活动 / 卡池</option>
+          <option value="version">版本</option><option value="launch">开服</option><option value="livestream">直播</option></select></label>
+        <label>日程标题<input required className={field} name="title" placeholder="「池名」限时剧目 · 角色名"/></label>
+        <label className="md:col-span-2">标题依据（公告或 OCR 原文）<textarea required name="quote" className={field}/></label>
+        {["start","end"].map((k,i)=><div key={k} className="space-y-2">
+          <label>{i?"结束日期（可选）":"开始日期"}<input name={k} required={!i} type="date" className={field}/></label>
+          <label>北京时间（可选）<input name={k+"Time"} type="time" className={field}/></label>
+          <label>含日期和时刻的原文<textarea name={k+"Quote"} required={!i} className={field}/></label>
+        </div>)}
+        <label>审核说明<input name="reason" required className={field}/></label>
+        <label>关联已有日程编号（可选）<input type="number" min="1" name="link" className={field}/></label>
+        <label><input type="checkbox" name="distinct"/> 已核实与同日日程相互独立</label>
+        <button className="rounded bg-primary p-2 text-primary-foreground">确认并发布</button>
+      </form>}
+    </fieldset>
+    <p role="status">{busy?"处理中…":status}</p>
+  </details>;
+}
+
 async function adminRequest<T>(token: string, route: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch("/backend/admin" + route, {
     cache: "no-store",
@@ -619,6 +685,7 @@ export default function ReviewDesk() {
         </p>
       )}
 
+      <PublicationCard token={token} />
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="后台概览">
         <button
           type="button"
