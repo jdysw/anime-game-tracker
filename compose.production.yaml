@@ -10,6 +10,7 @@ x-database: &database
   DATABASE_URL: "postgresql+psycopg://tracker:${TRACKER_POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password}@postgres:5432/tracker"
 
 x-queue: &queue
+  TRACKER_SPLIT_QUEUES: "1"
   CELERY_BROKER_URL: redis://redis:6379/0
   TRACKER_ARKNIGHTS_INTERVAL_SECONDS: "${TRACKER_ARKNIGHTS_INTERVAL_SECONDS:-1800}"
   TRACKER_ENDFIELD_INTERVAL_SECONDS: "${TRACKER_ENDFIELD_INTERVAL_SECONDS:-1800}"
@@ -80,7 +81,7 @@ services:
       retries: 5
     restart: unless-stopped
 
-  worker:
+  worker: &worker
     <<: *backend
     environment:
       <<: [*database, *queue]
@@ -98,13 +99,21 @@ services:
       TRACKER_LLM_MODEL: "${TRACKER_LLM_MODEL:-}"
       TRACKER_LLM_OUTPUT_MODE: "${TRACKER_LLM_OUTPUT_MODE:-json_schema}"
       TRACKER_LLM_REASONING_EFFORT: "${TRACKER_LLM_REASONING_EFFORT:-}"
-    command: ["celery", "-A", "workers.tasks:app", "worker", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
+    command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "celery", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
     volumes: [gacha-core-data:/app/.data]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     init: true
     restart: unless-stopped
+
+  worker-heavy:
+    <<: *worker
+    command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "heavy", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_HEAVY_CONCURRENCY:-1}", "--loglevel=INFO"]
+
+  worker-review:
+    <<: *worker
+    command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "review", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_REVIEW_CONCURRENCY:-1}", "--loglevel=INFO"]
 
   beat:
     <<: *backend

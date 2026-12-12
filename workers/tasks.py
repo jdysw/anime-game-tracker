@@ -8,7 +8,7 @@ from celery.schedules import schedstate, schedule as IntervalSchedule
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from apps.api.community_forecasts import FEEDS
+from workers.collector_registry import GROUPS, task_queue
 from apps.api.db import make_engine
 from apps.api.models import CollectionRun
 from workers.cn_games_review import run_cn_game_review
@@ -16,23 +16,14 @@ from workers.collection_config import paused_collection_sources
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
 from workers.arknights_auto import run_auto_review, run_story_version_review
 from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
-from workers.collectors.arknights import ARKNIGHTS_SOURCE
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
-from workers.collectors.bilibili_livestreams import BILIBILI_LIVESTREAM_SOURCE
-from workers.collectors.endfield import ENDFIELD_SOURCE
-from workers.collectors.ffxiv import FFXIV_SOURCE
-from workers.collectors.gacha_core import GACHA_CORE_SOURCE, run_gacha_core_self_check
-from workers.collectors.genshin import GENSHIN_SOURCE
-from workers.collectors.launch_calendar import DISCOVERY_SOURCE
+from workers.collectors.gacha_core import run_gacha_core_self_check
 from workers.collectors.mihoyo import MIHOYO_SOURCES
-from workers.collectors.starrail_special import SOURCE as STARRAIL_SPECIAL_SOURCE
 from workers.collectors.nte import NTE_SOURCE
-from workers.collectors.promilia import PROMILIA_SOURCE
 from workers.collectors.re1999 import RE1999_SOURCE
 from workers.collectors.re1999_weibo import RE1999_WEIBO_SOURCE
 from workers.collectors.silverpalace import SILVERPALACE_SOURCE
 from workers.collectors.sra import SRA_SOURCES
-from workers.collectors.taptap_launches import TAPTAP_LAUNCH_SOURCE
 from workers.collectors.wuwa import WUWA_SOURCE
 from workers.endfield_review import run_endfield_review
 from workers.extract_cli import extract_uncovered_revisions
@@ -72,39 +63,23 @@ class StaggeredCollectionSchedule(IntervalSchedule):
         return type(self), (self.run_every, self.offset)
 
 
-def scheduled_collections(
-    interval, endfield_interval=0, starrail_interval=0, zzz_interval=0,
-    genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0, *,
-    re1999_weibo_interval=0, launch_discovery_interval=0, silverpalace_interval=0,
-    taptap_launches_interval=0, bilibili_livestreams_interval=0,
-    sra_interval=0, bilibili_dynamics_interval=0, promilia_interval=0, gacha_core_interval=0, ffxiv_interval=0,
-    community_forecast_interval=0, starrail_special_interval=0,
-):
+def scheduled_collections(interval=0, endfield_interval=0, starrail_interval=0, zzz_interval=0,
+                          genshin_interval=0, wuwa_interval=0, re1999_interval=0, nte_interval=0,
+                          **additional):
+    intervals = dict(arknights=interval, endfield=endfield_interval, starrail=starrail_interval,
+                     zzz=zzz_interval, genshin=genshin_interval, wuwa=wuwa_interval,
+                     re1999=re1999_interval, nte=nte_interval)
+    allowed = {group.key + "_interval" for group in GROUPS} - {key + "_interval" for key in intervals}
+    if unknown := additional.keys() - allowed:
+        raise TypeError(f"Unknown interval: {sorted(unknown)}")
+    intervals.update({key.removesuffix("_interval"): value for key, value in additional.items()})
+    return collection_schedule(intervals)
+
+
+def collection_schedule(intervals):
+    bilibili_dynamics_interval = intervals.get("bilibili_dynamics", 0)
     schedule = {}
-    entries = [
-        (ARKNIGHTS_SOURCE, interval),
-        (ENDFIELD_SOURCE, endfield_interval),
-        (MIHOYO_SOURCES["starrail"], starrail_interval),
-        (STARRAIL_SPECIAL_SOURCE, starrail_special_interval),
-        (MIHOYO_SOURCES["zzz"], zzz_interval),
-        (GENSHIN_SOURCE, genshin_interval),
-        (WUWA_SOURCE, wuwa_interval),
-        (RE1999_SOURCE, re1999_interval),
-        (RE1999_WEIBO_SOURCE, re1999_weibo_interval),
-        (DISCOVERY_SOURCE, launch_discovery_interval),
-        (SILVERPALACE_SOURCE, silverpalace_interval),
-        (TAPTAP_LAUNCH_SOURCE, taptap_launches_interval),
-        (BILIBILI_LIVESTREAM_SOURCE, bilibili_livestreams_interval),
-        (NTE_SOURCE, nte_interval),
-        (PROMILIA_SOURCE, promilia_interval),
-        (GACHA_CORE_SOURCE, gacha_core_interval),
-        (FFXIV_SOURCE, ffxiv_interval),
-    ]
-    for source in SRA_SOURCES.values():
-        entries.append((source, sra_interval))
-    for source in BILIBILI_DYNAMIC_SOURCES.values():
-        entries.append((source, bilibili_dynamics_interval))
-    entries.extend((feed.source, community_forecast_interval) for feed in FEEDS.values())
+    entries = ((source, intervals.get(group.key, 0)) for group in GROUPS for source in group.sources)
     for source, seconds in entries:
         if seconds == 0:
             continue
@@ -124,28 +99,7 @@ def scheduled_collections(
     return schedule
 
 app = Celery("tracker", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:56379/0"))
-schedule = scheduled_collections(
-    int(os.getenv("TRACKER_ARKNIGHTS_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_ENDFIELD_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_STARRAIL_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_ZZZ_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_GENSHIN_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_WUWA_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_RE1999_INTERVAL_SECONDS", "1800")),
-    int(os.getenv("TRACKER_NTE_INTERVAL_SECONDS", "1800")),
-    re1999_weibo_interval=int(os.getenv("TRACKER_RE1999_WEIBO_INTERVAL_SECONDS", "1800")),
-    launch_discovery_interval=int(os.getenv("TRACKER_LAUNCH_DISCOVERY_INTERVAL_SECONDS", "21600")),
-    silverpalace_interval=int(os.getenv("TRACKER_SILVERPALACE_INTERVAL_SECONDS", "1800")),
-    taptap_launches_interval=int(os.getenv("TRACKER_TAPTAP_LAUNCHES_INTERVAL_SECONDS", "3600")),
-    bilibili_livestreams_interval=int(os.getenv("TRACKER_BILIBILI_LIVESTREAMS_INTERVAL_SECONDS", "1800")),
-    sra_interval=int(os.getenv("TRACKER_SRA_INTERVAL_SECONDS", "3600")),
-    bilibili_dynamics_interval=int(os.getenv("TRACKER_BILIBILI_DYNAMICS_INTERVAL_SECONDS", "7200")),
-    promilia_interval=int(os.getenv("TRACKER_PROMILIA_INTERVAL_SECONDS", "1800")),
-    gacha_core_interval=int(os.getenv("TRACKER_GACHA_CORE_INTERVAL_SECONDS", "3600")),
-    ffxiv_interval=int(os.getenv("TRACKER_FFXIV_INTERVAL_SECONDS", "1800")),
-    community_forecast_interval=int(os.getenv("TRACKER_COMMUNITY_FORECAST_INTERVAL_SECONDS", "7200")),
-    starrail_special_interval=int(os.getenv("TRACKER_STARRAIL_SPECIAL_INTERVAL_SECONDS", "1800")),
-)
+schedule = collection_schedule({group.key: group.interval() for group in GROUPS})
 for source_key in paused_collection_sources():
     schedule.pop(source_key + "-archive", None)
 if "taptap-cn-launches-archive" in schedule:
@@ -244,6 +198,8 @@ if (
         "options": {"expires": 900},
     }
 app.conf.update(
+    worker_prefetch_multiplier=1,
+    task_routes=(task_queue,) if os.getenv("TRACKER_SPLIT_QUEUES") == "1" else (),
     accept_content=["json"], task_serializer="json", task_ignore_result=True,
     timezone="Asia/Shanghai",
     beat_schedule=schedule,
