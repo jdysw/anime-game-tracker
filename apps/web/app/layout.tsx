@@ -3,6 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.TRACKER_SITE_URL || "https://games.zhixia.uk"),
   title: "星历 · 国服二游日历",
   description: "追踪国服二游的新游开服、版本、前瞻直播、卡池排期与限时活动。",
 };

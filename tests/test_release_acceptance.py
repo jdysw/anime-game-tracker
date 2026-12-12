@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from apps.api import main
+from apps.api.public_schema import Schedule
 from apps.api.db import Base
 from apps.api.models import Announcement, AnnouncementRevision, CollectionRun, EventProposalBatch, EventRevision, Source
 
@@ -70,6 +71,13 @@ def test_release_contract(release_db, monkeypatch):
         created = client.post(path, json=launch_payload(day), headers=headers)
         assert created.status_code == 200, created.text
         event_id = created.json()["event_id"]
+        response = client.get("/events", params={"start": day.isoformat()})
+        assert "s-maxage=60" in response.headers["cache-control"]
+        assert response.headers["server-timing"].startswith("api;dur=")
+        assert any(Schedule.model_validate(row).id == event_id for row in response.json())
+        invalid = client.get("/events", params={"start": day, "end": day + timedelta(days=101)})
+        assert invalid.status_code == 422 and "cache-control" not in invalid.headers
+        assert "public" not in created.headers.get("cache-control", "")
         amended = client.post(path, json=launch_payload(day + timedelta(days=1)), headers=headers)
         assert amended.status_code == 200, amended.text
         assert amended.json()["event_id"] == event_id

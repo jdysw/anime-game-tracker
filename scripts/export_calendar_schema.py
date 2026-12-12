@@ -1,4 +1,4 @@
-"""Pipe the calendar subset of FastAPI OpenAPI into openapi-typescript."""
+"""Export calendar schemas for openapi-typescript."""
 import json
 
 from apps.api.main import app

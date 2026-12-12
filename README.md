@@ -130,5 +130,14 @@ npm --prefix apps/web run build
 修改 `apps/api/public_schema.py` 后，在仓库根目录重新生成前端类型并提交差异。
 
 ```bash
-uv run python -m scripts.export_calendar_schema | npx --yes openapi-typescript@7.10.1 - --default-non-nullable false -o apps/web/app/generated-calendar.d.ts
+uv run python -m scripts.export_calendar_schema > calendar.openapi.json
+npx --yes openapi-typescript@7.10.1 calendar.openapi.json --default-non-nullable false -o apps/web/app/generated-calendar.d.ts
 ```
+
+## 升级与巡检
+
+- 生产环境用同一版本的 Compose 文件和镜像一次更新 Beat、worker、worker-heavy、worker-review。只启动旧 worker 会导致新队列积压。默认并发分别为 2、1、1，可用 TRACKER_WORKER_CONCURRENCY、TRACKER_HEAVY_CONCURRENCY 和 TRACKER_REVIEW_CONCURRENCY 调节。部署前检查 VPS 内存。本地未启用 TRACKER_SPLIT_QUEUES 时仍使用单队列。
+- 普通采集使用 celery 队列。OCR、第三方引擎采集与自检、归档及模型提取使用 heavy，审核和巡检使用 review。新增定时采集源在 workers/collector_registry.py 注册，新增游戏在 apps/api/game_registry.py 注册并运行游戏表同步脚本。
+- 每 30 分钟在审核 Worker 日志检查 calendar_quality。启用且未暂停的采集源首次成功前为 no_success。距最近一次成功超过 3 个采集周期且超过 30 分钟为 stale。invalid_range 表示公开候选中存在结束早于开始的活动。日志告警不向外部服务发送数据。
+- API 响应含 Server-Timing。超过 1 秒或返回 5xx 的响应在 API 日志标记路由模板、状态码及耗时。首页预取超时为 1.8 秒，未返回的部分由浏览器补取。公共日程与预告缓存周期为 60 秒，游戏列表为 600 秒。管理接口不参与公共缓存。
+- /games 提供独立游戏页面入口，公开日程可通过 /events/{id} 分享。自托管时设置 TRACKER_SITE_URL 为公开站点根地址，重新构建站点地图。

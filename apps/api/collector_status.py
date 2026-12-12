@@ -39,13 +39,12 @@ def collector_status(engine):
 
         runs_summary = []
         paused = paused_collection_sources()
+        latest = select(func.max(CollectionRun.id)).group_by(CollectionRun.source_key)
+        runs = {run.source_key: run for run in db.scalars(
+            select(CollectionRun).where(CollectionRun.id.in_(latest))
+        )}
         for source_key, game in sorted(source_games.items()):
-            last = db.scalar(
-                select(CollectionRun)
-                .where(CollectionRun.source_key == source_key)
-                .order_by(CollectionRun.id.desc())
-                .limit(1)
-            )
+            last = runs.get(source_key)
             entry = {
                 "source_key": source_key,
                 "game": game,

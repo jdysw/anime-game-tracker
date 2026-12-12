@@ -1,3 +1,6 @@
+import logging
+from time import perf_counter
+
 from apps.api.calendar_rules import activity_end_hint, endfield_open_activities, ffxiv_name_lookup
 from apps.api.collector_status import collector_status
 from apps.api.public_schema import Schedule
@@ -54,7 +57,15 @@ app.include_router(review_router(lambda: engine, lambda: upcoming_previews()))
 
 @app.middleware("http")
 async def public_cache(request: Request, call_next):
+    started = perf_counter()
     response = await call_next(request)
+    elapsed = (perf_counter() - started) * 1000
+    response.headers["Server-Timing"] = f"api;dur={elapsed:.1f}"
+    if elapsed >= 1000 or response.status_code >= 500:
+        route = getattr(request.scope.get("route"), "path", "unknown")
+        logging.getLogger("uvicorn.error").warning(
+            "api route=%s status=%s duration_ms=%.1f", route, response.status_code, elapsed,
+        )
     ttl = {"/events": 60, "/games": 600, "/schedule-previews": 60}.get(request.url.path)
     if ttl and request.method == "GET" and response.status_code == 200:
         response.headers.setdefault("Cache-Control", f"public, max-age=0, s-maxage={ttl}")

@@ -62,7 +62,7 @@ def task_queue(name, args, kwargs, options, task=None, **extra):
         if kwargs.get("source_key") == GACHA_CORE_SOURCE["source_key"]:
             return {"queue": "heavy"}
         return {"queue": "celery"}
-    if name.startswith("workers.tasks.review_") or name == "workers.tasks.complete_review":
+    if name.startswith("workers.tasks.review_") or name in {"workers.tasks.complete_review", "workers.tasks.check_calendar_quality"}:
         return {"queue": "review"}
     if name in {"workers.tasks.ocr_media", "workers.tasks.self_check_gacha_core",
                 "workers.tasks.extract_llm_pending", "workers.tasks.archive_snapshots"}:

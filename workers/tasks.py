@@ -197,6 +197,9 @@ if (
         "schedule": 900,
         "options": {"expires": 900},
     }
+schedule["calendar-quality"] = {
+    "task": "workers.tasks.check_calendar_quality", "schedule": 1800, "options": {"expires": 1800},
+}
 app.conf.update(
     worker_prefetch_multiplier=1,
     task_routes=(task_queue,) if os.getenv("TRACKER_SPLIT_QUEUES") == "1" else (),
@@ -422,5 +425,21 @@ def ingest_feed(self, location, *, trigger="queued", **source):
             except Exception:
                 finish_run(engine, run_id, "failed", prior="retrying", error_code="retry_dispatch")
                 raise
+    finally:
+        engine.dispose()
+
+
+@app.task
+def check_calendar_quality():
+    import logging
+    from workers.quality import quality_issues
+
+    engine = make_engine()
+    try:
+        with Session(engine) as db:
+            issues = quality_issues(db, datetime.now(timezone.utc))
+        if issues:
+            logging.getLogger(__name__).warning("calendar_quality issues=%s", issues)
+        return len(issues)
     finally:
         engine.dispose()

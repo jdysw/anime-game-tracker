@@ -1,4 +1,17 @@
 {
+  "slugs": {
+    "genshin": "原神",
+    "starrail": "崩坏：星穹铁道",
+    "zzz": "绝区零",
+    "arknights": "明日方舟",
+    "endfield": "明日方舟：终末地",
+    "wuwa": "鸣潮",
+    "re1999": "重返未来：1999",
+    "nte": "异环",
+    "silverpalace": "白银之城",
+    "promilia": "蓝色星原：旅谣",
+    "ffxiv": "最终幻想14"
+  },
   "badges": {
     "原神": {
       "short": "原神",

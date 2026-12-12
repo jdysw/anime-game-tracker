@@ -24,8 +24,8 @@ class Schedule(BaseModel):
     kind: Literal["launch", "version", "livestream", "banner", "activity"]
     starts_on: date
     ends_on: date | None
-    starts_at: datetime | None
-    ends_at: datetime | None
+    starts_at: str | None
+    ends_at: str | None
     active: bool
     evidence: Evidence
     source: str

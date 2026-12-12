@@ -58,6 +58,7 @@ export default async function Page() {
               >
                 主页
               </a>
+              <Link href="/games" className="px-2 text-xs font-medium text-muted-foreground">游戏</Link>
               <Link
                 href="/admin"
                 className="rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground no-underline transition hover:bg-white/65 hover:text-foreground sm:px-3 sm:text-[13px]"
