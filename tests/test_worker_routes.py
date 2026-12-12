@@ -3,10 +3,12 @@ from workers.tasks import collection_schedule
 
 
 def test_registry_schedules_every_source_once():
-    sources = [source["source_key"] for group in GROUPS for source in group.sources]
+    sources = [source for group in GROUPS for source in group.sources]
     entries = collection_schedule({group.key: group.seconds for group in GROUPS})
     assert len(entries) == len(sources)
-    assert {entry["kwargs"]["source_key"] for entry in entries.values()} == set(sources)
+    for source in sources:
+        entry = entries[source["source_key"] + "-archive"]
+        assert entry["kwargs"] == {"trigger": "scheduled", **source}
 
 
 def test_heavy_collectors_do_not_block_review():

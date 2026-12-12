@@ -5,7 +5,6 @@ import pytest
 
 from workers.collectors.mihoyo import article_snapshot
 from workers.mihoyo_review import official_candidates
-from workers.tasks import scheduled_collections
 
 
 def test_official_news_canonical_id_and_html():
@@ -29,7 +28,6 @@ def test_explicit_activity_range_and_relative_time():
     assert result["end"]["day"] == "2027-01-12"
     pending, = official_candidates("样例活动说明", "【活动时间】\n3.4版本更新后~2027/01/12 03:59")
     assert pending["start"] is None
-    assert set(scheduled_collections(0, 0, 60, 1800)) == {"starrail-cn-archive", "zzz-cn-archive"}
 
 
 def test_version_anchored_relative_activity_and_inline_time():

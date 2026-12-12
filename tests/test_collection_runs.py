@@ -2,14 +2,11 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from apps.api import main
-from apps.api.db import make_engine
 from apps.api.models import CollectionRun
 from workers import collection_runs, tasks
 from workers.collection_status import collection_status
@@ -18,15 +15,6 @@ SOURCE = {
     "source_key": "test", "source_name": "Test", "game": "Test",
     "source_url": "https://example.com",
 }
-
-
-@pytest.fixture
-def engine(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'tracker.db'}")
-    command.upgrade(Config("alembic.ini"), "head")
-    instance = make_engine()
-    yield instance
-    instance.dispose()
 
 
 def test_scheduled_collection_defaults_to_archive():

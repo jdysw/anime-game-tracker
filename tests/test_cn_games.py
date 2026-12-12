@@ -14,7 +14,6 @@ from workers.collectors.nte import parse_nte_article, parse_nte_index
 from workers.collectors.re1999 import parse_re1999_payload
 from workers.collectors.re1999_weibo import AUTHOR_CERTIFICATION, AUTHOR_URL, parse_weibo_article, read_official_weibo
 from workers.collectors.wuwa import parse_wuwa_article
-from workers.tasks import scheduled_collections
 
 
 def test_sina_partial_redirect_preserves_other_articles(monkeypatch):
@@ -82,7 +81,7 @@ def test_collectors_parse_official_payloads():
     assert "11月26日06:00 - 11:00" in nte_item.body
 
 
-def test_cn_games_auto_review_rules_and_schedule():
+def test_cn_games_auto_review_rules():
     re_c, = cn_official_candidates(
         "4.1「亚特兰蒂斯谋杀案」版本更新维护公告",
         "【维护时间】\n2026/11/5 6:00 - 2026/11/5 10:00",
@@ -99,8 +98,6 @@ def test_cn_games_auto_review_rules_and_schedule():
         "version", "2026-11-26", True, "11:00",
     )
 
-    sched = scheduled_collections(0, 0, 0, 0, 0, 1800, 1800, 1800)
-    assert set(sched) == {"wuwa-cn-archive", "re1999-cn-archive", "nte-cn-archive"}
     wuwa_c, = cn_official_candidates(
         "「旧梦凋零的百合」3.8版本内容说明",
         "✦更新维护时间：\n2026年11月12日04:00 ~ 2026年11月12日11:00（UTC+8）\n"
@@ -124,8 +121,6 @@ def test_re1999_weibo_release_and_website_maintenance_link_to_one_version():
         "4.2版本「荒野或仙境」即将登场",
         "2026-12-02 12:00\n4.2版本「荒野或仙境」PV将于12月3日12:00发布。",
     )
-    schedule = scheduled_collections(0, re1999_weibo_interval=60)
-    assert schedule["re1999-cn-weibo-archive"]["kwargs"]["collector"] == "re1999_weibo"
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)

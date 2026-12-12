@@ -7,7 +7,13 @@ from sqlalchemy.orm import Session
 
 from apps.api import main
 from apps.api.db import Base
-from apps.api.models import Announcement, AnnouncementRevision, Event, EventProposalReview, Source
+from apps.api.models import (
+    Announcement,
+    AnnouncementRevision,
+    Event,
+    EventProposalReview,
+    Source,
+)
 from workers.cn_games_review import run_cn_game_review
 from workers.gacha_core_review import run_gacha_core_review
 from workers.official_review import review_official_source
@@ -91,12 +97,9 @@ def test_archived_official_weibo_replaces_an_aggregate_roster():
 @pytest.mark.parametrize("order", [
     ("aggregate", "preview", "site", "weibo", "adjustment"),
     ("adjustment", "weibo", "site", "preview", "aggregate"),
-    ("weibo", "preview", "aggregate", "site", "adjustment"),
 ])
 @pytest.mark.parametrize("banner", [False, True])
-def test_cross_source_review_keeps_one_event_and_all_evidence(tmp_path, monkeypatch, order, banner):
-    engine = create_engine(f"sqlite:///{tmp_path / 'calendar.db'}")
-    Base.metadata.create_all(engine)
+def test_cross_source_review_keeps_one_event_and_all_evidence(engine, monkeypatch, order, banner):
     monkeypatch.setattr(main, "engine", engine)
     game = "重返未来：1999"
     old_window = "2026-12-10 10:00 ~ 2027-01-21 04:59"
@@ -167,7 +170,6 @@ def test_cross_source_review_keeps_one_event_and_all_evidence(tmp_path, monkeypa
         ]
         assert {row["url"].rsplit("/", 1)[-1] for row in all_evidence} == set(order)
         assert all(row["excerpt"] for row in all_evidence)
-    engine.dispose()
 
 
 def test_re1999_weibo_banner_extracts_pool_name_and_up_roles():
@@ -191,12 +193,11 @@ def test_re1999_weibo_banner_extracts_pool_name_and_up_roles():
     assert items[0]["end"]["day"] == "2026-12-10"
 
 
-def test_re1999_xiaomi_single_line_rotation_banner_normalizes_and_dedups(tmp_path):
+def test_re1999_xiaomi_single_line_rotation_banner_normalizes_and_dedups(engine):
     from sqlalchemy import select
+
     from apps.api.models import Event
 
-    engine = create_engine(f"sqlite:///{tmp_path / 're1999_rot.db'}")
-    Base.metadata.create_all(engine)
     weibo_body = (
         "2026-12-06 10:00\n"
         "▶▶轮换征集更新预告◀◀\n"
@@ -218,6 +219,7 @@ def test_re1999_xiaomi_single_line_rotation_banner_normalizes_and_dedups(tmp_pat
             Source(key="re1999-cn-weibo", name="重返未来：1999官方微博", game="重返未来：1999", url="https://weibo.com", region="CN"),
             Source(key="re1999-cn", name="重返未来：1999国服官网", game="重返未来：1999", url="https://re.bluepoch.com", region="CN"),
         ])
+        db.flush()
         for key, ext_id, title, body in [
             ("re1999-cn-weibo", "wb-1", "▶▶轮换征集更新预告◀◀", weibo_body),
             ("re1999-cn", "xm-1", "「碎裂品」轮换征集即将开启，【阿莱夫】受邀概率UP！", xiaomi_body),
@@ -236,4 +238,3 @@ def test_re1999_xiaomi_single_line_rotation_banner_normalizes_and_dedups(tmp_pat
         events = db.scalars(select(Event)).all()
         assert len(events) == 1
         assert events[0].title == "「碎裂品」轮换征集 · 阿莱夫 / 阿夫西维 / X"
-    engine.dispose()

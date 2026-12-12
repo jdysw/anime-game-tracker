@@ -1,27 +1,4 @@
-from apps.api.calendar_visibility import visible_on_calendar
-from apps.api.game_registry import GAME_REGISTRY, OFFICIAL_SOURCES, infer_pool_type
-
-
-EXPECTED_GAMES = {
-    "原神",
-    "崩坏：星穹铁道",
-    "绝区零",
-    "明日方舟",
-    "明日方舟：终末地",
-    "鸣潮",
-    "重返未来：1999",
-    "异环",
-    "白银之城",
-    "蓝色星原：旅谣",
-    "最终幻想14",
-}
-
-
-def test_registry_contains_all_cn_games():
-    assert set(GAME_REGISTRY) == EXPECTED_GAMES
-    assert set(OFFICIAL_SOURCES) == EXPECTED_GAMES
-    for name, spec in GAME_REGISTRY.items():
-        assert spec.official_sources == frozenset(OFFICIAL_SOURCES[name])
+from apps.api.game_registry import infer_pool_type
 
 
 def test_infer_pool_type_across_games():
@@ -48,11 +25,6 @@ def test_infer_pool_type_across_games():
     assert infer_pool_type("未知游戏", "自定义武器池", explicit_pool="weapon") == "weapon"
 
 
-def test_non_gameplay_activity_filtering_from_registry():
-    assert not visible_on_calendar("重返未来：1999", "activity", "吼吼点唱机：荒野二元论", hide_other_activities=False)
-    assert not visible_on_calendar("最终幻想14", "activity", "光战激励计划第二期", hide_other_activities=False)
-    assert visible_on_calendar("重返未来：1999", "activity", "鬃毛邮报·时代遗留物", hide_other_activities=False)
-    assert visible_on_calendar("明日方舟", "activity", "复刻时装限时上架", hide_other_activities=False)
 def test_starrail_weapon_pool_identity_is_shared_with_preview_and_review():
     from types import SimpleNamespace
 

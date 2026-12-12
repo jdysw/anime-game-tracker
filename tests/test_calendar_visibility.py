@@ -69,6 +69,8 @@ def test_focus_recognizes_banner_terms_across_games():
     assert not visible_on_calendar("白银之城", "activity", "公测预抽卡活动")
     assert visible_on_calendar("明日方舟", "version", "礼包上架资源更新维护公告")
     assert visible_on_calendar("白银之城", "launch", "白银之城公测开服")
+    assert not visible_on_calendar("最终幻想14", "activity", "光战激励计划第二期", hide_other_activities=False)
+    assert visible_on_calendar("明日方舟", "activity", "复刻时装限时上架", hide_other_activities=False)
 
 
 def test_r1999_sra_style_activity_filtering():
