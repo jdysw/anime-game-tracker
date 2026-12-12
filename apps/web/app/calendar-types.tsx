@@ -5,44 +5,12 @@ import { KIND_PRIORITY, gameBadge, labels } from "./calendar-filters";
 import type { Kind } from "./calendar-filters";
 import { cn } from "@/lib/utils";
 
-export type Evidence = {
-  title: string;
-  url: string;
-  observed_at: string;
-  excerpt: string | null;
-};
+import type { components } from "./generated-calendar";
 
-export type VersionRef = {
-  id: number;
-  title: string;
-  number: string | null;
-};
-
-export type PoolType = "role" | "weapon" | "chronicled";
-
-export type Schedule = {
-  id: number;
-  title: string;
-  kind: Kind;
-  starts_on: string;
-  ends_on: string | null;
-  starts_at: string | null;
-  ends_at: string | null;
-  end_hint?: string;
-  game: string;
-  source?: string;
-  evidence: Evidence;
-  active: boolean;
-  icon_url?: string | null;
-  version?: VersionRef | null;
-  version_phase?: string | null;
-  banner_phase?: "上半" | "下半" | "同期" | null;
-  activity_type?: "banner" | "other" | null;
-  pool_type?: PoolType | null;
-  is_major_version?: boolean;
-  version_ends_on?: string | null;
-  version_ends_estimated?: boolean;
-};
+export type Schedule = components["schemas"]["Schedule"];
+export type Evidence = components["schemas"]["Evidence"];
+export type VersionRef = components["schemas"]["VersionRef"];
+export type PoolType = NonNullable<Schedule["pool_type"]>;
 
 export type Relations = {
   version: Schedule | null;

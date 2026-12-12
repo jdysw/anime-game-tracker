@@ -1,3 +1,6 @@
+from apps.api.calendar_rules import activity_end_hint, endfield_open_activities, ffxiv_name_lookup
+from apps.api.collector_status import collector_status
+from apps.api.public_schema import Schedule
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -8,7 +11,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request, FastAPI, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, aliased, load_only
+from sqlalchemy.orm import Session, load_only
 
 from apps.api.admin import review_router
 from apps.api.banner_previews import (
@@ -20,7 +23,7 @@ from apps.api.banner_previews import (
     with_community_updates,
 )
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
-from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window, make_candidate_key, read_forecast_snapshot_full
+from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
 from apps.api.game_registry import infer_pool_type
@@ -93,14 +96,7 @@ def is_story_version(item):
 def event_fields(item, *, public_kind: str | None = None):
     story_period = is_story_version(item)
     spans_days = item.kind == "version" and not story_period and item.ends_on is not None and item.ends_on > item.starts_on
-    excerpt = item.evidence_excerpt or ""
-    end_hint = None
-    if item.kind == "activity" and item.ends_on is None:
-        if ("重构寻访" in item.title or "重构申领" in item.title) and "版本更新维护前" in excerpt:
-            end_hint = "版本更新维护前"
-        elif "武库申领" in item.title:
-            if match := re.search(r"于(\d+)(?:次|期)「?特许寻访」?(?:活动)?后结束", excerpt):
-                end_hint = f"{match.group(1)}次特许寻访后结束"
+    end_hint = activity_end_hint(item)
     return {
         "title": item.title, "kind": public_kind or item.kind, "starts_on": item.starts_on,
         "ends_on": None if spans_days else item.ends_on, "active": item.active,
@@ -231,27 +227,7 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
                 named_by_game_ver.setdefault((gname, ver), quoted.group(1).strip())
         elif ev.kind == "activity":
             activities_by_game[gname].append((ev.starts_on, ev.ends_on))
-    ffxiv_minor_cache: dict[str, str | None] = {}
-
-    def _ffxiv_minor_name(base_minor: str) -> str | None:
-        if base_minor in ffxiv_minor_cache:
-            return ffxiv_minor_cache[base_minor]
-        token = f"{base_minor}版本「"
-        titles = db.scalars(
-            select(AnnouncementRevision.title)
-            .join(Announcement)
-            .where(Announcement.source_key == "ffxiv-cn", AnnouncementRevision.title.contains(token))
-            .order_by(AnnouncementRevision.id.desc())
-            .limit(3)
-        ).all()
-        found = None
-        for raw_title in titles:
-            m = re.search(rf"{re.escape(base_minor)}\s*版本「([^」]+)」", raw_title)
-            if m:
-                found = m.group(1).strip()
-                break
-        ffxiv_minor_cache[base_minor] = found
-        return found
+    _ffxiv_minor_name = ffxiv_name_lookup(db)
 
     preview_days_by_game: dict[str, list[date]] = defaultdict(list)
     for preview in previews:
@@ -294,7 +270,7 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
         item["version_ends_estimated"] = is_est
 
 
-@app.get("/events")
+@app.get("/events", responses={200: {"model": list[Schedule]}})
 def events(start: date, end: date | None = None,
            kind: Literal["launch", "version", "livestream", "banner", "activity"] | None = None,
            hide_other_activities: bool = False,
@@ -302,29 +278,12 @@ def events(start: date, end: date | None = None,
     if end is not None and (start >= end or (end - start).days > 100):
         raise HTTPException(422, "日期范围必须在 1 至 100 天之间")
     end = end or (start + timedelta(days=min(100, (date.max - start).days)))
-    next_event, next_announcement = aliased(Event), aliased(Announcement)
-    maintenance_already_started = select(next_event.id).join(
-        next_announcement, next_event.announcement_id == next_announcement.id,
-    ).where(next_announcement.source_key == "endfield-cn", next_event.kind == "version",
-            next_event.active.is_(True), next_event.starts_on > Event.starts_on,
-            next_event.starts_on < start).exists()
-    open_reconstruction = and_(
-        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
-        or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
-        Event.evidence_excerpt.contains("版本更新维护前"), ~maintenance_already_started,
-    )
-    open_arsenal = and_(
-        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
-        Event.title.contains("武库申领"),
-        Event.evidence_excerpt.contains("特许寻访"),
-        Event.starts_on >= start - timedelta(days=90),
-    )
     ongoing_version_clause = and_(
         Event.kind == "version",
         Event.starts_on >= start - timedelta(days=90),
         Event.starts_on < start,
     )
-    date_clauses = [func.coalesce(Event.ends_on, Event.starts_on) >= start, open_reconstruction, open_arsenal]
+    date_clauses = [func.coalesce(Event.ends_on, Event.starts_on) >= start, endfield_open_activities(start)]
     if include_ongoing_versions and kind in (None, "version"):
         date_clauses.append(ongoing_version_clause)
     query = active_schedules().where(
@@ -643,60 +602,7 @@ def _event_relations(db, event_id, hide_other_activities, *, row=None, context=N
 
 @app.get("/health/collectors")
 def collector_health():
-    from apps.api.models import CollectionRun
-    from workers.collection_config import paused_collection_sources
-    from workers.collectors.gacha_core import load_gacha_core_health
-
-    with Session(engine) as db:
-        sources = list(db.scalars(select(Source).where(Source.region == "CN").order_by(Source.key)))
-        source_games = {source.key: source.game for source in sources}
-        source_games.update({key: feed.game for key, feed in FEEDS.items()})
-        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
-        decisions = {item.candidate_key: item for item in db.scalars(select(ForecastDecision))}
-        pending_by_source: dict[str, int] = {}
-        for body, source_key in db.execute(
-            select(AnnouncementRevision.body, Announcement.source_key).select_from(AnnouncementRevision)
-            .join(Announcement).where(
-                Announcement.source_key.in_(FEEDS), Announcement.external_id == SNAPSHOT_ID,
-                AnnouncementRevision.id.in_(latest_revisions),
-            )
-        ):
-            try:
-                _, pending_rows = read_forecast_snapshot_full(body)
-            except (TypeError, ValueError, KeyError):
-                continue
-            unresolved = 0
-            for item in pending_rows:
-                cand_key = item.get("candidate_key") or make_candidate_key(
-                    source_key, item["version"], item.get("phase", ""), item.get("raw_slug") or item["id"],
-                )
-                if cand_key not in decisions:
-                    unresolved += 1
-            pending_by_source[source_key] = unresolved
-
-        runs_summary = []
-        paused = paused_collection_sources()
-        for source_key, game in sorted(source_games.items()):
-            last = db.scalar(
-                select(CollectionRun)
-                .where(CollectionRun.source_key == source_key)
-                .order_by(CollectionRun.id.desc())
-                .limit(1)
-            )
-            entry = {
-                "source_key": source_key,
-                "game": game,
-                "status": "paused" if source_key in paused else last.status if last else "never",
-                "finished_at": last.finished_at if last else None,
-                "error_code": last.error_code if last else None,
-            }
-            if source_key in FEEDS:
-                entry["pending_count"] = pending_by_source.get(source_key, 0)
-            runs_summary.append(entry)
-    return {
-        "sources": runs_summary,
-        "gacha_core": load_gacha_core_health(),
-    }
+    return collector_status(engine)
 
 
 @app.get("/games")

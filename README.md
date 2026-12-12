@@ -124,3 +124,11 @@ npm --prefix apps/web run build
 - 感谢 [EastMG/dsh-gacha-calendar](https://github.com/EastMG/dsh-gacha-calendar)（MIT License）提供的零依赖 `gacha-calendar-core` 引擎与多源解析思路。
 - 感谢 [StarRailAssistant](https://starrailassistant.top/reference/public-api/) 提供的免费公共活动 JSON API。
 - 本项目主代码基于 **Apache-2.0** 协议开源，详见 [LICENSE](LICENSE)。
+
+## 日程类型同步
+
+修改 `apps/api/public_schema.py` 后，在仓库根目录重新生成前端类型并提交差异。
+
+```bash
+uv run python -m scripts.export_calendar_schema | npx --yes openapi-typescript@7.10.1 - --default-non-nullable false -o apps/web/app/generated-calendar.d.ts
+```

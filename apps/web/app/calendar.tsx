@@ -1,13 +1,13 @@
 "use client";
 
+import SubscriptionMenu from "./subscription-menu";
+import { getDetail, getGames, getPreviews, getSchedules } from "./calendar-api";
 import dynamic from "next/dynamic";
 import type { CalendarSeed } from "./calendar-seed";
 import { toast } from "sonner";
-import { CalendarPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import AgendaPanel from "./agenda-panel";
 import CalendarFilters, {
@@ -27,7 +27,7 @@ import {
   createCalendarSyncController,
   reconcileTimelinePreviews,
 } from "./calendar-sync";
-import type { CalendarViewScope, ScheduleDetail, SyncBatchResult } from "./calendar-sync";
+import type { CalendarViewScope, SyncBatchResult } from "./calendar-sync";
 import {
   bannerVersionLabel,
   compareSchedulePriority,
@@ -46,41 +46,6 @@ import EventDetailSheet from "./event-detail-sheet";
 import TimelineList from "./timeline-list";
 
 const MonthCalendar = dynamic(() => import("./month-calendar"), { ssr: false });
-
-async function getSchedules(start: string, end: string | null, signal: AbortSignal): Promise<Schedule[]> {
-  const query = new URLSearchParams({
-    start,
-    hide_other_activities: "false",
-    include_ongoing_versions: "true",
-  });
-  if (end) query.set("end", end);
-  const response = await fetch("/backend/events?" + query, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error();
-  return response.json();
-}
-
-async function getPreviews(signal: AbortSignal): Promise<SchedulePreview[]> {
-  const response = await fetch("/backend/schedule-previews", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error();
-  return response.json();
-}
-
-async function getGames(signal: AbortSignal): Promise<string[]> {
-  const response = await fetch("/backend/games", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error();
-  return response.json();
-}
-
-async function getDetail(id: number, signal: AbortSignal): Promise<ScheduleDetail> {
-  const response = await fetch("/backend/events/" + id + "/detail", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error();
-  const data: ScheduleDetail = await response.json();
-  if (data?.status === "unavailable") return data;
-  if (data?.status !== "available" || data.schedule?.id !== id || !Array.isArray(data.changes) || !data.relations) {
-    throw new Error();
-  }
-  return data;
-}
 
 const calendarDateLabel = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", month: "long", day: "numeric", weekday: "short",
@@ -111,7 +76,6 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
   const [calendarError, setCalendarError] = useState(false);
   const [view, setView] = useState<"month" | "list">("list");
   const [onlyNext30Days, setOnlyNext30Days] = useState(false);
-  const [subscribePreviews, setSubscribePreviews] = useState(false);
   const [initialDate, setCalendarDay] = useState(serverDate);
   const [listRows, setListRows] = useState<Schedule[] | null>(seed?.list ?? null);
   const [listError, setListError] = useState(false);
@@ -449,11 +413,6 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
     hiddenGames: savedFilters.hiddenGames.filter((game) => allGames.includes(game)),
   }), [savedFilters, allGames]);
   const hasFilters = filtersActive(filters);
-  const subscriptionParams = new URLSearchParams();
-  for (const game of filters.games) subscriptionParams.append("game", game);
-  for (const kind of filters.kinds) subscriptionParams.append("kind", kind);
-  if (subscribePreviews) subscriptionParams.set("include_previews", "true");
-  const subscriptionPath = "/backend/calendar.ics" + (subscriptionParams.size ? "?" + subscriptionParams : "");
   const visiblePreviews = reconcileTimelinePreviews(
     schedulePreviews,
     listRows,
@@ -556,29 +515,7 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
             <h2 id="calendar-title" className="text-lg font-extrabold tracking-tight text-foreground">
               日程一览
             </h2>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button className="order-last ml-auto" variant="outline" size="sm" type="button">
-                  <CalendarPlus aria-hidden="true" /> 订阅日历
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" sideOffset={8} collisionPadding={12} aria-label="订阅选项"
-                className="max-w-[calc(100vw-1.5rem)] space-y-3 text-sm">
-                <label><input type="checkbox" checked={subscribePreviews}
-                  onChange={event => setSubscribePreviews(event.target.checked)} /> 包含预告与预测</label>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" type="button" onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(new URL(subscriptionPath, window.location.origin).href);
-                      toast.success("已复制订阅地址");
-                    } catch {
-                      toast.error("无法复制，可下载 ICS 文件");
-                    }
-                  }}>复制订阅地址</Button>
-                  <Button size="sm" variant="outline" asChild><a href={subscriptionPath} download>下载 ICS</a></Button>
-                </div>
-              </PopoverContent>
-            </Popover>
+            <SubscriptionMenu filters={filters} />
             {view === "list" && matchedList && !listError && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums" role="status">
                 {matchedList.length} 项
