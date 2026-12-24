@@ -263,7 +263,11 @@ def cn_official_candidates(
                     "quote": quote, "year_inferred": False,
                 }
             if end["day"] - start["day"] <= timedelta(days=120):
-                split_entries = _wuwa_split_banners(title, body) if kind == "activity" else []
+                split_entries = (
+                    _wuwa_split_banners(title, body)
+                    if (kind == "activity" and schedule_text is None and "唤取" in title)
+                    else []
+                )
                 if split_entries:
                     events = [
                         {"kind": kind, "title": ev_title, "title_quote": title_quote, "start": start, "end": end}

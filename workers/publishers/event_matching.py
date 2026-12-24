@@ -22,11 +22,19 @@ def game_event_rows(db, source, revision, *criteria):
             if actual_game_name(row[1], row[2]) == game]
 
 
-def possible_duplicates(db, source, revision, kind, day, clock, *, limit=10):
+def possible_duplicates(db, source, revision, kind, day, clock, *, limit=10, title=None, excerpt=""):
     criteria = [Event.kind == kind, Event.starts_on == day]
     if clock:
         criteria.append(or_(Event.starts_at.is_(None), Event.starts_at == clock))
-    return [row[0] for row in game_event_rows(db, source, revision, *criteria)[:limit]]
+    rows = game_event_rows(db, source, revision, *criteria)
+    if kind == "activity" and title is not None:
+        game = actual_game_name(source, revision) or source.game
+        target_type = activity_type(game, title, excerpt)
+        rows = [
+            row for row in rows
+            if activity_type(game, row[0].title, row[0].evidence_excerpt or "") == target_type
+        ]
+    return [row[0] for row in rows[:limit]]
 
 
 def same_schedule(event, proposal):
@@ -41,7 +49,8 @@ def same_schedule(event, proposal):
 R1999_SOURCES = {"re1999-cn", "re1999-cn-weibo", "re1999-cn-bili", "gacha-core-cn"}
 BRACKETED = re.compile(r"^[「【『]([^」】』]+)[」】』](.*)$")
 LEAD_BRACKETED = re.compile(r"^[「【『\[]([^」】』\]]{2,40})[」】』\]]")
-ACTIVITY_SUFFIX = re.compile(r"\s*(?:活动)?(?:即将开启|现已开启|限时开启|时间调整公告)[！!。\s]*$")
+ACTIVITY_PREFIX = re.compile(r"^(?:限时活动|活动预告|活动说明)[：:\s]*")
+ACTIVITY_SUFFIX = re.compile(r"\s*(?:活动)?(?:即将开始|即将开启|现已开启|限时开启|时间调整公告).*$")
 BANNER_TRAILING_PROMO = re.compile(r"(?:即将开启|现已开启|限时开启).*$")
 R1999_TIME_CHANGE = re.compile(r"(?:活动|征集)时间(?:调整为|延期至)[：:]?\s*([^\n。]+)")
 ORIGINAL_WINDOW = re.compile(
@@ -78,6 +87,7 @@ def _r1999_identity(title, revision, excerpt=""):
     name = title.removeprefix("限定卡池 · ")
     if kind == "banner":
         name = re.split(r"\s+·\s+", name, maxsplit=1)[0] if not name.startswith("轮换征集更新 · ") else name
+    name = ACTIVITY_PREFIX.sub("", name).strip()
     name = ACTIVITY_SUFFIX.sub("", name).strip()
     if match := BRACKETED.fullmatch(name):
         label, suffix = match.groups()

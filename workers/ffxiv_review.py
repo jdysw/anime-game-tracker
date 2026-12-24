@@ -14,6 +14,9 @@ TIME_RANGE = re.compile(
     rf"(?P<start>{DAY}(?:\s*{CLOCK})?)\s*(?:~|～|—|–|-|至)\s*"
     rf"(?P<end>{DAY}(?:\s*{CLOCK})?|{CLOCK})(?![\d:：])"
 )
+NOW_TO_END = re.compile(
+    rf"即日起\s*(?:~|～|—|–|-|至)\s*(?P<end>{DAY}(?:\s*{CLOCK})?)(?![\d:：])"
+)
 RELEASE = re.compile(
     rf"(?P<version>\d+\.\d+\s*版本)\s*(?P<name>[「《『【][^」》』】\n]{{1,30}}[」》』】])?[^\n。]{{0,35}}?(?:将于|定于|于)?\s*"
     rf"(?P<date>{DAY}(?:\s*{CLOCK})?)\s*[，,]?\s*(?:正式)?(?:上线|开放|实装|更新)"
@@ -49,14 +52,28 @@ def _point(text: str, quote: str, ref: date | None, same_day: LocalDateTime | No
                          quote=quote, year_inferred=year is None)
 
 
-def _ranges(lines, ref):
+def _ranges(lines, ref, *, pub_line: str | None = None):
+    lines = list(lines)
     unique = {match[0]: match for line in lines for match in TIME_RANGE.finditer(line)}
-    if len(unique) != 1:
-        return None
-    match, = unique.values()
-    start = _point(match["start"], match[0], ref)
-    end = _point(match["end"], match[0], start.day, start)
-    return start, end
+    if len(unique) == 1:
+        match, = unique.values()
+        start = _point(match["start"], match[0], ref)
+        end = _point(match["end"], match[0], start.day, start)
+        return start, end
+    if not unique and ref is not None and pub_line:
+        now_matches = {match[0]: match for line in lines for match in NOW_TO_END.finditer(line)}
+        if len(now_matches) == 1:
+            match, = now_matches.values()
+            end = _point(match["end"], match[0], ref)
+            pub_clock = re.search(CLOCK, pub_line)
+            start = LocalDateTime(
+                day=ref,
+                clock=pub_clock[0].replace("：", ":").zfill(5) if pub_clock else None,
+                quote=pub_line[:400],
+                year_inferred=False,
+            )
+            return start, end
+    return None
 
 
 def _timed_lines(lines, label):
@@ -125,7 +142,8 @@ def ffxiv_candidates(title: str, body: str):
             if entry.start is None and SOFT_VERSION_INFO.search(title):
                 return []
         elif kind == "activity":
-            if times := _ranges(_timed_lines(lines, ACTIVITY_TIME), ref):
+            pub_line = lines[0].strip() if lines and lines[0].startswith("发布日期：") else None
+            if times := _ranges(_timed_lines(lines, ACTIVITY_TIME), ref, pub_line=pub_line):
                 entry.start, entry.end = times
         else:
             matches = {match[0]: match for line in _timed_lines(lines, LIVE_TIME) if (match := LIVE_DATE.match(line))}

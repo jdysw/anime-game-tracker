@@ -195,7 +195,17 @@ def _normalize_banner(game: str, text: str) -> str:
             if ("「" in left or any(marker in left for marker in BANNER_POOL_MARKERS))
             else r"\s*/\s*"
         )
-        parts = [_clean_spaces(p) for p in re.split(split_pattern, right) if p.strip()]
+        parts = []
+        for raw_part in re.split(split_pattern, right):
+            part = _clean_spaces(raw_part)
+            if not part:
+                continue
+            if BANNER_TRAILING_RERUN.search(part):
+                rerun = True
+                part = BANNER_TRAILING_RERUN.sub("", part).strip()
+            if part:
+                parts.append(part)
+        parts = list(dict.fromkeys(parts))
         right_norm = " / ".join(parts)
         if rerun and right_norm:
             right_norm += "（复刻）"

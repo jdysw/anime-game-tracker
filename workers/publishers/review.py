@@ -125,6 +125,8 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                 point = candidate.get(key)
                 if point and re.fullmatch(r"\d{2}:\d{2}:00", point.get("clock") or ""):
                     candidate[key] = {**point, "clock": point["clock"][:5]}
+            if review.title is not None:
+                candidate["title"] = review.title
             if review.schedule is not None:
                 candidate.update(review.schedule.model_dump())
             anchored_events = {}
@@ -135,32 +137,40 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                     rows = game_event_rows(db, source, revision, Event.id == anchor_id, Event.kind == "version")
                     if rows:
                         anchored_events[anchor_id] = rows[0][0].starts_on
-            proposal = Proposals.model_validate(
-                {"events": [candidate]},
-                context={
-                    "announcement_body": revision.body,
-                    "announcement_title": revision.title,
-                    "ocr_text": revision.ocr_text or "",
-                    "anchored_events": anchored_events,
-                    "reference_day": announcement_reference_day(revision.body, revision.observed_at),
-                },
-            ).events[0]
-            if proposal.start is None:
-                raise ValueError("候选缺少有证据的开始日期，无法发布")
-            kind = review.kind or proposal.kind
-            excerpts = [proposal.start.quote]
-            if proposal.end and proposal.end.quote != proposal.start.quote:
-                excerpts.append(proposal.end.quote)
-            if (
-                proposal.title_quote
-                and proposal.title_quote != revision.title
-                and proposal.title_quote != proposal.title
-                and all(proposal.title_quote not in part for part in excerpts)
-            ):
-                excerpts.append(proposal.title_quote)
-            excerpt = "\n".join(excerpts)
+            manual_unscheduled_link = bool(
+                review.link_event_id and not automatic and candidate.get("start") is None
+            )
+            if manual_unscheduled_link:
+                proposal = None
+                kind = review.kind or candidate.get("kind") or "activity"
+                excerpt = candidate.get("title_quote") or revision.title
+            else:
+                proposal = Proposals.model_validate(
+                    {"events": [candidate]},
+                    context={
+                        "announcement_body": revision.body,
+                        "announcement_title": revision.title,
+                        "ocr_text": revision.ocr_text or "",
+                        "anchored_events": anchored_events,
+                        "reference_day": announcement_reference_day(revision.body, revision.observed_at),
+                    },
+                ).events[0]
+                if proposal.start is None:
+                    raise ValueError("候选缺少有证据的开始日期，无法发布")
+                kind = review.kind or proposal.kind
+                excerpts = [proposal.start.quote]
+                if proposal.end and proposal.end.quote != proposal.start.quote:
+                    excerpts.append(proposal.end.quote)
+                if (
+                    proposal.title_quote
+                    and proposal.title_quote != revision.title
+                    and proposal.title_quote != proposal.title
+                    and all(proposal.title_quote not in part for part in excerpts)
+                ):
+                    excerpts.append(proposal.title_quote)
+                excerpt = "\n".join(excerpts)
             link_id = review.link_event_id
-            if match_r1999:
+            if match_r1999 and proposal is not None:
                 match, exact = match_r1999_activity(
                     db, source, revision, proposal, single_schedule=len(batch.candidates) == 1,
                 )
@@ -179,7 +189,9 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                 if not rows or rows[0][2].announcement_id == announcement.id:
                     raise ValueError("关联需要同一游戏和地区下另一篇公告的有效事件")
                 event = rows[0][0]
-                if event.kind != kind or (not match_r1999 and not same_schedule(event, proposal)):
+                if not manual_unscheduled_link and (
+                    event.kind != kind or (not match_r1999 and not same_schedule(event, proposal))
+                ):
                     raise ValueError("候选的类别或已知时间与现有事件不一致，请复核证据")
                 linked_revision_id = db.scalar(select(EventRevision.id).filter_by(
                     event_id=event.id,
@@ -193,7 +205,10 @@ def review_candidate(engine, batch_id, candidate_number, review: ReviewRequest, 
                     raise ValueError("只能更新同一公告下的日历事件")
             elif event is None:
                 if not review.distinct and not match_r1999:
-                    matches = possible_duplicates(db, source, revision, kind, proposal.start.day, proposal.start.clock)
+                    matches = possible_duplicates(
+                        db, source, revision, kind, proposal.start.day, proposal.start.clock,
+                        title=review.title or proposal.title, excerpt=excerpt,
+                    )
                     if matches:
                         choices = "、".join(f"{item.id} {item.title}" for item in matches)
                         raise ValueError(f"发现可能重复的日程：{choices}。请选择关联、更新或确认独立")

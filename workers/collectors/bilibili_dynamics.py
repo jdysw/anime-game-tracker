@@ -43,7 +43,13 @@ BILIBILI_DYNAMIC_SOURCES: dict[str, dict] = {
 
 INCLUDE_RE = re.compile(r"征集|活动|版本|研募|棋盘|概率提升|概率UP|限时|卡池|更新|维护|前瞻|汇总|情报|公测")
 SUMMARY_PIC_RE = re.compile(r"前瞻|汇总|情报|一图流|版本(?:说明|更新|内容)|公测")
-EXCLUDE_RE = re.compile(r"转发抽奖|抽送|周边|壁纸|表情包|音乐会|同人|创作征集|作品征集|攻略征集|封禁公示")
+EXCLUDE_RE = re.compile(
+    r"转发抽奖|互动抽奖|抽送|周边|壁纸|表情包|音乐会|音乐专辑|原声音乐|上架音乐平台"
+    r"|盲盒|交通卡|同人|创作征集|作品征集|攻略征集|创作激励|封禁公示"
+    r"|角色档案|学员档案|奇波图鉴|角色前瞻|角色PV|幕后创作|活动奖励家具|新增服饰|赠送头像|定制头像"
+    r"|延迟开服|动画区特别活动|百屏共贺|箱外回音"
+)
+FOOTER_SEP_RE = re.compile(r"(?m)^\s*(?:[—\-_=]{6,})\s*$")
 HASHTAG_RE = re.compile(r"#[^#\n]+#")
 
 
@@ -120,10 +126,12 @@ def parse_bilibili_dynamics(payload: dict) -> list[CollectedAnnouncement]:
                              and isinstance(p.get("width"), int) and p["height"] >= 1200
                              and p["height"] >= 1.5 * p["width"] for p in pictures)
         combined = f"{opus_title}\n{text}".strip()
-        if not (INCLUDE_RE.search(combined) or pics and (has_long_image or not combined)):
+        main_text = FOOTER_SEP_RE.split(text, maxsplit=1)[0].strip() if text else ""
+        main_combined = f"{opus_title}\n{main_text}".strip()
+        if not (INCLUDE_RE.search(main_combined) or (pics and (has_long_image or not main_combined))):
             continue
         title = _extract_title(opus_title, text) or "官方图片动态"
-        if EXCLUDE_RE.search(title) or (not SUMMARY_PIC_RE.search(combined) and EXCLUDE_RE.search(combined)):
+        if EXCLUDE_RE.search(title) or (not SUMMARY_PIC_RE.search(main_combined) and EXCLUDE_RE.search(main_combined)):
             continue
         pub_line = ""
         try:

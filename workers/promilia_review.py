@@ -22,7 +22,10 @@ def _clean_name(raw: str) -> str:
 
 
 def promilia_candidates(title: str, body: str):
-    if not any(k in title for k in ("弦定观测", "羁点观测", "版本更新", "公测", "活动")):
+    if not (
+        any(k in title for k in ("弦定观测", "羁点观测", "版本更新", "公测", "活动"))
+        or "活动时间" in body
+    ):
         return []
     kind = "version" if "版本更新" in title else "launch" if "公测" in title else "activity"
     match = OBSERVE_RANGE.search(body)

@@ -82,6 +82,9 @@ class CandidateDecision(BaseModel):
     status: Literal["approved", "rejected"]
     reason: str = Field(min_length=1, max_length=500)
     link_event_id: int | None = Field(default=None, gt=0)
+    distinct: bool = False
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: Literal["launch", "version", "activity", "livestream"] | None = None
     schedule: ReviewedSchedule | None = None
 
 
