@@ -1,7 +1,7 @@
 import logging
 from time import perf_counter
 
-from apps.api.calendar_rules import activity_end_hint, endfield_open_activities, ffxiv_name_lookup
+from apps.api.calendar_rules import activity_end_hint, minor_version_name_lookup, open_ended_activities
 from apps.api.collector_status import collector_status
 from apps.api.public_schema import Schedule
 import re
@@ -17,19 +17,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only
 
 from apps.api.admin import review_router
-from apps.api.banner_previews import (
-    OFFICIAL_SOURCES,
-    SchedulePreview,
-    derive_manual_preview_aliases,
-    normalize_preview_version,
-    schedule_previews,
-    with_community_updates,
-)
 from apps.api.calendar_visibility import activity_type, visible_on_calendar
-from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, date_window
 from apps.api.db import make_engine
 from apps.api.game_identity import MULTI_GAME_SOURCES, actual_game_name
-from apps.api.game_registry import infer_pool_type
+from apps.api.game_registry import (
+    infer_pool_type,
+    is_story_version_for_game,
+    minor_version_name_source,
+    should_strip_version_qualifier,
+)
 from apps.api.ical import calendar_feed
 from apps.api.models import (
     Announcement,
@@ -37,38 +33,76 @@ from apps.api.models import (
     Event,
     EventProposalReview,
     EventRevision,
-    ForecastDecision,
-    ManualPreview,
     Source,
 )
+from apps.api.preview_queries import active_schedules, read_schedule_previews as _read_schedule_previews
+from apps.api.response_cache import cache_enabled, get_cached_response, set_cached_response
 from apps.api.version_context import LOOKBACK, PERMANENT_BANNER, VersionContext, banner_phase_from_text
-from apps.api.version_cycles import (
-    estimate_cycle_versions,
-    estimate_preview_version_end,
-    is_major_version_event,
-    resolve_version_end,
-)
-from workers.version_evidence import version_number, version_phase
+from apps.api.version_cycles import is_major_version_event, resolve_version_end
+from apps.api.version_evidence import version_number, version_phase
 
 app = FastAPI(title="国服二游资讯聚合")
 engine = make_engine()
 app.include_router(review_router(lambda: engine, lambda: upcoming_previews()))
 
 
+_PUBLIC_CACHE_TTLS = {
+    "/events": 60,
+    "/events/{event_id}/detail": 60,
+    "/games": 600,
+    "/schedule-previews": 60,
+}
+_DETAIL_PATH_RE = re.compile(r"^/events/\d+/detail$")
+
+
+def _public_cache_ttl(path: str) -> int | None:
+    if path in _PUBLIC_CACHE_TTLS:
+        return _PUBLIC_CACHE_TTLS[path]
+    if _DETAIL_PATH_RE.fullmatch(path):
+        return 60
+    return None
+
+
 @app.middleware("http")
 async def public_cache(request: Request, call_next):
     started = perf_counter()
+    ttl = _public_cache_ttl(request.url.path) if request.method == "GET" else None
+    use_redis = bool(ttl and cache_enabled())
+    if use_redis:
+        cached = get_cached_response(request.url.path, request.query_params.multi_items())
+        if cached is not None:
+            elapsed = (perf_counter() - started) * 1000
+            return Response(
+                content=cached,
+                status_code=200,
+                media_type="application/json",
+                headers={
+                    "Cache-Control": f"public, max-age=0, s-maxage={ttl}",
+                    "Server-Timing": f"api;dur={elapsed:.1f}",
+                    "X-Cache": "HIT",
+                },
+            )
     response = await call_next(request)
     elapsed = (perf_counter() - started) * 1000
-    response.headers["Server-Timing"] = f"api;dur={elapsed:.1f}"
+    if use_redis and response.status_code == 200:
+        chunks = [chunk async for chunk in response.body_iterator]
+        body = b"".join(chunks)
+        set_cached_response(request.url.path, request.query_params.multi_items(), body, ttl)
+        headers = dict(response.headers)
+        headers.pop("content-length", None)
+        headers.setdefault("Cache-Control", f"public, max-age=0, s-maxage={ttl}")
+        headers["Server-Timing"] = f"api;dur={elapsed:.1f}"
+        headers["X-Cache"] = "MISS"
+        response = Response(content=body, status_code=200, headers=headers, media_type=response.media_type)
+    else:
+        response.headers["Server-Timing"] = f"api;dur={elapsed:.1f}"
+        if ttl and response.status_code == 200:
+            response.headers.setdefault("Cache-Control", f"public, max-age=0, s-maxage={ttl}")
     if elapsed >= 1000 or response.status_code >= 500:
         route = getattr(request.scope.get("route"), "path", "unknown")
         logging.getLogger("uvicorn.error").warning(
             "api route=%s status=%s duration_ms=%.1f", route, response.status_code, elapsed,
         )
-    ttl = {"/events": 60, "/games": 600, "/schedule-previews": 60}.get(request.url.path)
-    if ttl and request.method == "GET" and response.status_code == 200:
-        response.headers.setdefault("Cache-Control", f"public, max-age=0, s-maxage={ttl}")
     return response
 
 
@@ -104,8 +138,12 @@ def is_story_version(item):
     return item.kind == "version" and item.title.startswith(("主线", "SideStory", "故事集"))
 
 
-def event_fields(item, *, public_kind: str | None = None):
-    story_period = is_story_version(item)
+def event_fields(item, *, game_name: str | None = None, public_kind: str | None = None):
+    story_period = (
+        is_story_version_for_game(game_name, item.kind, item.title)
+        if game_name is not None
+        else is_story_version(item)
+    )
     spans_days = item.kind == "version" and not story_period and item.ends_on is not None and item.ends_on > item.starts_on
     end_hint = activity_end_hint(item)
     return {
@@ -116,12 +154,6 @@ def event_fields(item, *, public_kind: str | None = None):
     }
 
 
-def active_schedules():
-    return select(Event, Source, AnnouncementRevision, Announcement).select_from(Event).join(
-        AnnouncementRevision, Event.evidence_id == AnnouncementRevision.id,
-    ).join(Announcement, AnnouncementRevision.announcement_id == Announcement.id).join(Source).where(
-        Event.active.is_(True), Source.region == "CN",
-    )
 
 
 def is_public(row, hide_other_activities):
@@ -180,7 +212,7 @@ def schedule(row, context):
         "activity_type": act_type,
         "pool_type": infer_pool_type(game_name, event.title) if p_kind == "banner" else None,
         **({"banner_phase": context.for_banner_phase(row, parent)} if p_kind == "banner" else {}),
-        **event_fields(event, public_kind=p_kind),
+        **event_fields(event, game_name=game_name, public_kind=p_kind),
     }
 
 
@@ -238,7 +270,7 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
                 named_by_game_ver.setdefault((gname, ver), quoted.group(1).strip())
         elif ev.kind == "activity":
             activities_by_game[gname].append((ev.starts_on, ev.ends_on))
-    _ffxiv_minor_name = ffxiv_name_lookup(db)
+    minor_name_lookups: dict[str, object] = {}
 
     preview_days_by_game: dict[str, list[date]] = defaultdict(list)
     for preview in previews:
@@ -261,13 +293,16 @@ def _attach_version_spans(db, rows_by_id: dict[int, tuple], result: list[dict], 
             ver = version_number(item["title"])
             if ver:
                 resolved_name = named_by_game_ver.get((gname, ver))
-                if not resolved_name and gname == "最终幻想14":
+                if not resolved_name and (minor_source := minor_version_name_source(gname)):
                     minor_match = re.fullmatch(r"(\d+\.\d)\d+", ver)
                     if minor_match:
-                        resolved_name = _ffxiv_minor_name(minor_match.group(1))
+                        lookup = minor_name_lookups.setdefault(
+                            minor_source, minor_version_name_lookup(db, minor_source),
+                        )
+                        resolved_name = lookup(minor_match.group(1))
                 if resolved_name:
                     qual = re.search(r"（(?:预计|暂定|待定)）$", item["title"])
-                    keep_qual = "" if gname == "最终幻想14" else (qual.group(0) if qual else "")
+                    keep_qual = "" if should_strip_version_qualifier(gname) else (qual.group(0) if qual else "")
                     item["title"] = f"{ver}版本「{resolved_name}」" + keep_qual
         end_day, is_est = resolve_version_end(
             ev,
@@ -298,7 +333,11 @@ def events(start: date, end: date | None = None,
         Event.starts_on >= start - timedelta(days=90),
         Event.starts_on < start,
     )
-    date_clauses = [func.coalesce(Event.ends_on, Event.starts_on) >= start, endfield_open_activities(start)]
+    date_clauses = [
+        Event.ends_on >= start,
+        and_(Event.ends_on.is_(None), Event.starts_on >= start),
+        open_ended_activities(start),
+    ]
     if include_ongoing_versions and kind in (None, "version"):
         date_clauses.append(ongoing_version_clause)
     query = active_schedules().where(or_(*date_clauses))
@@ -315,8 +354,8 @@ def events(start: date, end: date | None = None,
             gname = display_game_name(src, rev)
             # Maintenance and ordinary updates are release-day milestones.
             if ev.kind == "version" and ev.starts_on < start:
-                is_arknights_story = src.game == "明日方舟" and is_story_version(ev)
-                if not is_arknights_story and not (include_ongoing_versions and is_major_version_event(ev, gname)):
+                is_story_period = is_story_version_for_game(src.game, ev.kind, ev.title)
+                if not is_story_period and not (include_ongoing_versions and is_major_version_event(ev, gname)):
                     continue
             if not is_public(row, hide_other_activities):
                 continue
@@ -332,7 +371,7 @@ def events(start: date, end: date | None = None,
             schedule(row, context) for row in rows
             if row[0].kind != "version" or context.canonical[row[0].id][0].id == row[0].id
         ]
-        previews = _schedule_preview_rows(start) if any(item["kind"] in {"banner", "version"} for item in result) else []
+        previews = _read_schedule_previews(db, start) if any(item["kind"] in {"banner", "version"} for item in result) else []
         if previews:
             apply_confirmed_preview_metadata(result, previews)
         _attach_version_spans(db, rows_by_id, result, previews)
@@ -347,11 +386,11 @@ def events(start: date, end: date | None = None,
             for item in result:
                 if item["kind"] == "version" and item["starts_on"] < start:
                     row = rows_by_id.get(item["id"])
-                    is_arknights_story = bool(row and row[1].game == "明日方舟" and is_story_version(row[0]))
+                    is_story_period = bool(row and is_story_version_for_game(row[1].game, row[0].kind, row[0].title))
                     ver_end = item.get("version_ends_on")
                     if not ver_end or ver_end < start.isoformat():
                         continue
-                    if not is_arknights_story and item["starts_on"] < latest_started_by_game.get(item["game"], item["starts_on"]):
+                    if not is_story_period and item["starts_on"] < latest_started_by_game.get(item["game"], item["starts_on"]):
                         continue
                 filtered.append(item)
             result = filtered
@@ -361,14 +400,20 @@ def events(start: date, end: date | None = None,
 @app.get("/calendar.ics")
 def calendar_subscription(
     game: Annotated[list[str] | None, Query()] = None,
+    exclude_game: Annotated[list[str] | None, Query()] = None,
     kind: Annotated[list[Literal["launch", "version", "livestream", "banner", "activity"]] | None, Query()] = None,
     include_previews: bool = False,
 ):
     now = datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
     start = today - timedelta(days=7)
-    rows = [row for row in events(start, start + timedelta(days=100))
-            if (not game or row["game"] in game) and (not kind or row["kind"] in kind)]
+    excluded = set(exclude_game or ())
+    rows = [
+        row for row in events(start, start + timedelta(days=100), include_ongoing_versions=True)
+        if (not game or row["game"] in game)
+        and row["game"] not in excluded
+        and (not kind or row["kind"] in kind)
+    ]
     with Session(engine) as db:
         latest_revisions = select(func.max(EventRevision.id))
         latest_revisions = latest_revisions.where(EventRevision.event_id.in_([row["id"] for row in rows]))
@@ -385,7 +430,9 @@ def calendar_subscription(
     if include_previews:
         for row in upcoming_previews(today):
             preview_day = row["announced_on"] or row["estimated_on"]
-            if (row["event_id"] is None and preview_day and (not game or row["game"] in game)
+            if (row["event_id"] is None and preview_day
+                    and (not game or row["game"] in game)
+                    and row["game"] not in excluded
                     and (not kind or row["kind"] in kind)
                     and start <= date.fromisoformat(preview_day) < start + timedelta(days=100)):
                 previews.append({**row, "day": preview_day})
@@ -409,151 +456,7 @@ def _schedule_preview_rows(today, kind=None, *, include_cycle_estimates=False):
         return _read_schedule_previews(db, today, kind, include_cycle_estimates=include_cycle_estimates)
 
 
-def _read_schedule_previews(db, today, kind=None, *, include_cycle_estimates=False):
-    from workers.collectors.starrail_special import SOURCE as special_source, picture_opening, topic_payload
-    from workers.ocr_recap_extract import extract_starrail_recap_previews
-    from workers.processors.proposals import announcement_reference_day
-    from workers.version_evidence import version_number
 
-    latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
-    snapshots = db.execute(
-        select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
-        .join(Announcement).join(Source).where(
-            Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
-            AnnouncementRevision.id.in_(latest_revisions),
-        )
-    ).all()
-    decisions = {
-        item.candidate_key: item
-        for item in db.scalars(select(ForecastDecision))
-    }
-    catalog = with_community_updates(snapshots, decisions)
-    if kind != "version":
-        topics = db.scalars(select(AnnouncementRevision).join(Announcement).where(
-            Announcement.source_key == special_source["source_key"],
-            AnnouncementRevision.id.in_(latest_revisions),
-        ).order_by(AnnouncementRevision.id.desc()))
-        seen_specials = set()
-        for revision in topics:
-            data = topic_payload(revision.body)
-            if not data or not data.get("pools") or data["version"] in seen_specials:
-                continue
-            seen_specials.add(data["version"])
-            observed = date.fromisoformat(data["observed_day"])
-            expires = observed + timedelta(days=65)
-            if today > expires:
-                continue
-            for index, pool in enumerate(data["pools"]):
-                announced = pool.get("starts_on") or picture_opening(
-                    (revision.ocr_images or {}).get(pool.get("picture")), observed,
-                )
-                pool_end = pool.get("ends_on")
-                latest_day = max(expires.isoformat(), pool_end) if pool_end else expires.isoformat()
-                catalog.append(SchedulePreview(
-                    id=f"starrail-special-{data['version']}-{index}", game=special_source["game"],
-                    version=data["version"], title=pool["title"], aliases=(pool["target"],),
-                    earliest=observed.isoformat(), latest=latest_day,
-                    source=special_source["source_name"], url=revision.url,
-                    pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=False,
-                    announced_on=announced,
-                    starts_at=pool.get("starts_at"),
-                    ends_on=pool_end,
-                    ends_at=pool.get("ends_at"),
-                    estimate=None if announced else "具体跃迁时段待官方公告",
-                ))
-        recaps = db.execute(
-            select(AnnouncementRevision, Source, Announcement)
-            .select_from(AnnouncementRevision)
-            .join(Announcement).join(Source)
-            .where(
-                Announcement.source_key == "starrail-cn-bili",
-                AnnouncementRevision.id.in_(latest_revisions),
-                AnnouncementRevision.ocr_text.is_not(None),
-                AnnouncementRevision.ocr_text.contains("跃迁情报"),
-            )
-            .order_by(AnnouncementRevision.id.desc())
-            .limit(4)
-        ).all()
-        for revision, source, announcement in recaps:
-            version = version_number(revision.title)
-            if not version or version in seen_specials:
-                continue
-            pools = extract_starrail_recap_previews(revision.title, revision.ocr_text)
-            if not pools:
-                continue
-            observed = announcement_reference_day(revision.body, revision.observed_at)
-            expires = observed + timedelta(days=65)
-            if today > expires:
-                continue
-            seen_specials.add(version)
-            public_url = announcement.public_url(revision.url)
-            for index, pool in enumerate(pools):
-                catalog.append(SchedulePreview(
-                    id=f"starrail-recap-{version}-{index}", game=special_source["game"],
-                    version=version, title=pool["title"], aliases=(pool["target"],),
-                    earliest=observed.isoformat(), latest=expires.isoformat(),
-                    source=source.name, url=public_url,
-                    pool=pool["pool"], phase=pool["phase"], official=True, anchor_undated=True,
-                ))
-    for item in db.scalars(select(ManualPreview).order_by(ManualPreview.id)):
-        if item.game not in OFFICIAL_SOURCES or item.kind not in {"banner", "version"}:
-            continue
-        earliest_day, latest_day = date_window(item.day)
-        aliases = tuple(derive_manual_preview_aliases(item.kind, item.title, item.aliases)) or (item.title,)
-        catalog.append(SchedulePreview(
-            id=f"manual-{item.id}",
-            game=item.game,
-            version=normalize_preview_version(item.version),
-            kind=item.kind,
-            phase=(item.phase or "") if item.kind == "banner" else "",
-            pool=(item.pool if item.pool in {"role", "weapon"} else "role") if item.kind == "banner" else "",
-            title=item.title,
-            aliases=aliases,
-            earliest=earliest_day,
-            latest=latest_day,
-            source=item.source,
-            url=item.url,
-            estimate=item.estimate,
-            estimated_on=None if item.official else item.day,
-            announced_on=item.day if item.official else None,
-            official=bool(item.official),
-        ))
-    active = [preview for preview in catalog if today.isoformat() <= preview.latest
-              and (kind is None or preview.kind == kind)]
-    previews: list[dict] = []
-    if active:
-        sources = set().union(*(OFFICIAL_SOURCES[preview.game] for preview in active))
-        earliest = date.fromisoformat(min(preview.earliest for preview in catalog))
-        latest = date.fromisoformat(max(preview.latest for preview in catalog))
-        rows = db.execute(active_schedules().where(
-            (Source.key.in_(sources)) | (Event.kind == "launch"),
-            Event.kind.in_({"activity", "version", "launch"}),
-            Event.starts_on >= earliest, Event.starts_on <= latest,
-        )).all()
-        announcements = db.execute(
-            select(AnnouncementRevision, Source, Announcement).select_from(AnnouncementRevision)
-            .join(Announcement).join(Source).where(
-                Source.key.in_(sources), Source.region == "CN",
-                AnnouncementRevision.content_kind.in_(("official_article", "official_media")),
-                AnnouncementRevision.observed_at >= (earliest - timedelta(days=30)).isoformat(),
-                AnnouncementRevision.id.in_(latest_revisions),
-            )
-        ).all()
-        previews = schedule_previews(rows, announcements, active, catalog)
-    if include_cycle_estimates and kind in (None, "version"):
-        recent_versions = db.execute(active_schedules().where(
-            Event.kind == "version",
-            Event.starts_on >= today - timedelta(days=90),
-        )).all()
-        previews.extend(estimate_cycle_versions(recent_versions, previews, today))
-    for preview in previews:
-        if preview.get("kind") == "version" and not preview.get("version_ends_on"):
-            raw_start = preview.get("announced_on") or preview.get("estimated_on") or preview.get("starts_on")
-            start_iso = raw_start.isoformat() if isinstance(raw_start, date) else raw_start
-            ver_end, is_est = estimate_preview_version_end(preview["game"], start_iso)
-            preview["version_ends_on"] = ver_end
-            preview["version_ends_estimated"] = is_est
-    return previews
 
 
 @app.get("/events/{event_id}/relations")
@@ -676,7 +579,7 @@ def _event_history(db, event_id, hide_other_activities, *, row=None):
     for change, revision, announcement, source in db.execute(query):
         proof = evidence(revision, event.event_key, change.evidence_excerpt, announcement)
         game = display_game_name(source, revision)
-        fields = event_fields(change, public_kind=public_kind_for(change, game))
+        fields = event_fields(change, game_name=game, public_kind=public_kind_for(change, game))
         # Cosmetic title normalizations and excerpt enrichments on the same announcement and schedule should not duplicate history entries.
         schedule_signature = (
             change.kind,

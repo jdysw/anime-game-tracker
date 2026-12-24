@@ -20,11 +20,10 @@ CONFIRMED_VERSION_DAY = re.compile(r"(?:将于|定于)\s*(?:(20\d{2})年)?(\d{1,
 
 def version_audit(db, previews=(), *, now=None):
     now = now or datetime.now(timezone.utc)
-    latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     sources = {key for game in AUDIT_GAMES for key in GAME_REGISTRY[game].official_sources}
     archive = db.execute(select(AnnouncementRevision, Announcement, Source).select_from(AnnouncementRevision)
-        .join(Announcement).join(Source)
-        .where(Source.key.in_(sources), AnnouncementRevision.id.in_(latest),
+        .join(Announcement, Announcement.latest_revision_id == AnnouncementRevision.id).join(Source)
+        .where(Source.key.in_(sources),
                AnnouncementRevision.observed_at >= (now - timedelta(days=45)).date().isoformat())
         .order_by(AnnouncementRevision.id.desc()))
     notices = [(r, a, source) for r, a, source in archive if VERSION_NOTICE.search(r.title)]

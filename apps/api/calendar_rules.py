@@ -4,28 +4,41 @@ from datetime import timedelta
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import aliased
 
+from apps.api.game_registry import GAME_SPECS
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
 
 
-def endfield_open_activities(start):
-    next_event, next_announcement = aliased(Event), aliased(Announcement)
-    maintenance_already_started = select(next_event.id).join(
-        next_announcement, next_event.announcement_id == next_announcement.id,
-    ).where(next_announcement.source_key == "endfield-cn", next_event.kind == "version",
-            next_event.active.is_(True), next_event.starts_on > Event.starts_on,
-            next_event.starts_on < start).exists()
-    open_reconstruction = and_(
-        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
-        or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
-        Event.evidence_excerpt.contains("版本更新维护前"), ~maintenance_already_started,
-    )
-    open_arsenal = and_(
-        Source.game == "明日方舟：终末地", Event.kind == "activity", Event.ends_on.is_(None),
-        Event.title.contains("武库申领"),
-        Event.evidence_excerpt.contains("特许寻访"),
-        Event.starts_on >= start - timedelta(days=90),
-    )
-    return or_(open_reconstruction, open_arsenal)
+def open_ended_activities(start):
+    clauses = []
+    for spec in GAME_SPECS:
+        if not spec.open_activity_source_key:
+            continue
+        next_event, next_announcement = aliased(Event), aliased(Announcement)
+        maintenance_already_started = select(next_event.id).join(
+            next_announcement, next_event.announcement_id == next_announcement.id,
+        ).where(
+            next_announcement.source_key == spec.open_activity_source_key,
+            next_event.kind == "version",
+            next_event.active.is_(True),
+            next_event.starts_on > Event.starts_on,
+            next_event.starts_on < start,
+        ).exists()
+        open_reconstruction = and_(
+            Source.game == spec.name, Event.kind == "activity", Event.ends_on.is_(None),
+            or_(Event.title.contains("重构寻访"), Event.title.contains("重构申领")),
+            Event.evidence_excerpt.contains("版本更新维护前"), ~maintenance_already_started,
+        )
+        open_arsenal = and_(
+            Source.game == spec.name, Event.kind == "activity", Event.ends_on.is_(None),
+            Event.title.contains("武库申领"),
+            Event.evidence_excerpt.contains("特许寻访"),
+            Event.starts_on >= start - timedelta(days=90),
+        )
+        clauses.extend((open_reconstruction, open_arsenal))
+    return or_(*clauses)
+
+
+endfield_open_activities = open_ended_activities
 
 
 def activity_end_hint(item):
@@ -40,17 +53,17 @@ def activity_end_hint(item):
     return end_hint
 
 
-def ffxiv_name_lookup(db):
-    ffxiv_minor_cache: dict[str, str | None] = {}
+def minor_version_name_lookup(db, source_key: str):
+    minor_cache: dict[str, str | None] = {}
 
-    def _ffxiv_minor_name(base_minor: str) -> str | None:
-        if base_minor in ffxiv_minor_cache:
-            return ffxiv_minor_cache[base_minor]
+    def _minor_name(base_minor: str) -> str | None:
+        if base_minor in minor_cache:
+            return minor_cache[base_minor]
         token = f"{base_minor}版本「"
         titles = db.scalars(
             select(AnnouncementRevision.title)
             .join(Announcement)
-            .where(Announcement.source_key == "ffxiv-cn", AnnouncementRevision.title.contains(token))
+            .where(Announcement.source_key == source_key, AnnouncementRevision.title.contains(token))
             .order_by(AnnouncementRevision.id.desc())
             .limit(3)
         ).all()
@@ -60,7 +73,11 @@ def ffxiv_name_lookup(db):
             if m:
                 found = m.group(1).strip()
                 break
-        ffxiv_minor_cache[base_minor] = found
+        minor_cache[base_minor] = found
         return found
 
-    return _ffxiv_minor_name
+    return _minor_name
+
+
+def ffxiv_name_lookup(db):
+    return minor_version_name_lookup(db, "ffxiv-cn")

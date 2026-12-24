@@ -90,6 +90,8 @@ async def read_collector(collector, source_key, location, engine, skipped_articl
         return await read_community_forecasts(source_key)
     if collector == "starrail_special":
         return await read_starrail_special(engine)
+    if collector == "gacha_core":
+        return await read_gacha_core(engine=engine)
     if collector in PARAMETERIZED:
         reader, arg = PARAMETERIZED[collector]
         return await reader(arg)
@@ -123,7 +125,11 @@ def task_queue(name, args, kwargs, options, task=None, **extra):
         if kwargs.get("source_key") == GACHA_CORE_SOURCE["source_key"]:
             return {"queue": "heavy"}
         return {"queue": "celery"}
-    if name.startswith("workers.tasks.review_") or name in {"workers.tasks.complete_review", "workers.tasks.check_calendar_quality"}:
+    if name.startswith("workers.tasks.review_") or name in {
+        "workers.tasks.run_registered_review",
+        "workers.tasks.complete_review",
+        "workers.tasks.check_calendar_quality",
+    }:
         return {"queue": "review"}
     if name in {"workers.tasks.ocr_media", "workers.tasks.self_check_gacha_core",
                 "workers.tasks.extract_llm_pending", "workers.tasks.archive_snapshots"}:

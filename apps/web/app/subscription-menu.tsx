@@ -11,6 +11,9 @@ export default function SubscriptionMenu({ filters }: { filters: Filters }) {
   const [subscribePreviews, setSubscribePreviews] = useState(false);
   const subscriptionParams = new URLSearchParams();
   for (const game of filters.games) subscriptionParams.append("game", game);
+  if (!filters.games.length) {
+    for (const game of filters.hiddenGames) subscriptionParams.append("exclude_game", game);
+  }
   for (const kind of filters.kinds) subscriptionParams.append("kind", kind);
   if (subscribePreviews) subscriptionParams.set("include_previews", "true");
   const subscriptionPath = "/backend/calendar.ics" + (subscriptionParams.size ? "?" + subscriptionParams : "");

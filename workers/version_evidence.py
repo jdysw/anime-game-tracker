@@ -1,26 +1,14 @@
 import re
 from datetime import date
 
+from apps.api.version_evidence import ACTIVITY_WORDS, NUMBER, PHASE, version_number, version_phase
 from workers.processors.proposals import Proposals, ground_proposals
 
-NUMBER = re.compile(r"(?<![\d.])(\d+\.\d+)\s*(?=版本|全新主线版本|[「【])")
-PHASE = re.compile(r"(?:版本|阶段)(?:\s*[「【][^」】]+[」】])?(?:的|[ ·：:])*\s*([上下])半(?:期|场)?")
-ACTIVITY_WORDS = ("卡池", "祈愿", "跃迁", "寻访", "频段", "唤取", "签到", "活动")
 PHASE_TIME = re.compile(
     r"(?m)^[✦■▌【〓 ]*(?:开启时间|阶段开启时间|下半开启时间|上线时间)[】〓：: ]*"
     r"(?:\n[ \t]*)?(?P<quote>(?P<year>20\d{2})[年/-](?P<month>\d{1,2})[月/-](?P<day>\d{1,2})日?\s*"
     r"(?P<hour>[01]?\d|2[0-3])[:：](?P<minute>[0-5]\d))(?:\s*[（(](?:UTC\s*\+\s*8|北京时间)[）)])?[。 ]*$"
 )
-
-
-def version_number(text):
-    match = NUMBER.search(text)
-    return match[1] if match else None
-
-
-def version_phase(title):
-    match = PHASE.search(title)
-    return match[1] + "半" if match and not any(word in title for word in ACTIVITY_WORDS) else None
 
 
 def phase_candidates(title, body):

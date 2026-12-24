@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from apps.api.db import make_engine
 from apps.api.models import Announcement, AnnouncementRevision, EventProposalBatch
+from apps.api.time_utils import format_utc_iso, utc_now_iso
 
 EXTRACTOR = "media-ocr-v1"
 MODEL = "rapidocr-onnxruntime"
@@ -141,10 +142,16 @@ def _decode_image(raw: bytes):
         raise InvalidMedia("图片无法安全解码") from error
 
 
-def _default_recognizer():
-    from rapidocr_onnxruntime import RapidOCR
+_OCR_ENGINE = None
 
-    engine = RapidOCR()
+
+def _default_recognizer():
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _OCR_ENGINE = RapidOCR()
+    engine = _OCR_ENGINE
 
     def recognize(raw: bytes) -> str:
         return recognize_image_tiles(_decode_image(raw), engine)
@@ -207,15 +214,15 @@ def reread_poster_time(image, box, top, engine):
 
 
 def _stamp(moment):
-    return moment.isoformat(timespec="microseconds")
+    return format_utc_iso(moment)
 
 
 def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now=None, revision_id=None) -> dict:
     clock = now or (lambda: datetime.now(timezone.utc))
-    latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     with Session(engine) as db:
-        query = select(AnnouncementRevision, Announcement.source_key).join(Announcement).where(
-                AnnouncementRevision.id.in_(latest),
+        query = select(AnnouncementRevision, Announcement.source_key).join(
+                Announcement, Announcement.latest_revision_id == AnnouncementRevision.id,
+        ).where(
                 AnnouncementRevision.content_kind == "official_media",
                 or_(AnnouncementRevision.ocr_status.is_(None), AnnouncementRevision.ocr_status.in_(("queued", "retry", "failed"))),
                 AnnouncementRevision.ocr_attempts < MAX_OCR_ATTEMPTS,
@@ -295,7 +302,7 @@ def ocr_pending_revisions(engine, *, limit=3, fetcher=None, recognizer=None, now
                 db.execute(insert(EventProposalBatch).values(
                     **keys,
                     candidates=[candidate],
-                    created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    created_at=utc_now_iso(),
                 ).on_conflict_do_nothing(index_elements=list(keys)))
         bucket = status if status in ("done", "empty", "queued", "partial") else "failed"
         counts[bucket] = counts.get(bucket, 0) + 1

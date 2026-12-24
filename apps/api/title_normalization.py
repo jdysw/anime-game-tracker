@@ -2,7 +2,7 @@ import re
 
 from apps.api.calendar_visibility import activity_type
 from apps.api.game_registry import GAME_ALIAS_MAP
-from workers.version_evidence import version_number, version_phase
+from apps.api.version_evidence import version_number, version_phase
 
 NOTICE_TAG_PREFIX = re.compile(
     r"^(?:\[(?:活动预告|公告|维护公告|更新公告)\]|【(?:季节活动|活动预告|公告|版本活动|版本预告)】)\s*"

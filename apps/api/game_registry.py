@@ -26,6 +26,10 @@ class GameSpec:
     version_cycle_days: int | None = None
     version_horizon_days: int = 65
     bilibili: tuple[int, int] | None = None  # Official account UID and collection slot.
+    story_version_prefixes: tuple[str, ...] = ()
+    inherit_minor_version_name_from: str | None = None
+    strip_version_qualifier: bool = False
+    open_activity_source_key: str | None = None
 
 
 GAME_SPECS: tuple[GameSpec, ...] = (
@@ -65,6 +69,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
         bilibili=(161775300, 8),
         short="方舟",
         official_sources=frozenset({"arknights-cn", "arknights-cn-bili"}),
+        story_version_prefixes=("主线", "SideStory", "故事集"),
     ),
     GameSpec(
         name="明日方舟：终末地",
@@ -75,6 +80,7 @@ GAME_SPECS: tuple[GameSpec, ...] = (
         aliases=("明日方舟：终末地", "明日方舟:终末地", "终末地"),
         banner_terms=re.compile(r"(?:重构|武库)?申领"),
         weapon_terms=re.compile(r"武库申领|重构申领|武器(?:活动)?申领"),
+        open_activity_source_key="endfield-cn",
     ),
     GameSpec(
         name="鸣潮",
@@ -134,6 +140,8 @@ GAME_SPECS: tuple[GameSpec, ...] = (
         official_sources=frozenset({"ffxiv-cn"}),
         aliases=("最终幻想14", "FF14"),
         non_gameplay_activity=re.compile(r"创作者(?:激励|活动|招募|扶持)|(?:光之战士|光战)激励计划"),
+        inherit_minor_version_name_from="ffxiv-cn",
+        strip_version_qualifier=True,
     ),
 )
 
@@ -159,6 +167,23 @@ def is_non_gameplay_activity(game: str, title: str) -> bool:
     if spec is None or spec.non_gameplay_activity is None:
         return False
     return bool(spec.non_gameplay_activity.search(title))
+
+
+def is_story_version_for_game(game: str, kind: str, title: str) -> bool:
+    if kind != "version":
+        return False
+    spec = GAME_REGISTRY.get(game)
+    return bool(spec and spec.story_version_prefixes and title.startswith(spec.story_version_prefixes))
+
+
+def minor_version_name_source(game: str) -> str | None:
+    spec = GAME_REGISTRY.get(game)
+    return spec.inherit_minor_version_name_from if spec else None
+
+
+def should_strip_version_qualifier(game: str) -> bool:
+    spec = GAME_REGISTRY.get(game)
+    return bool(spec and spec.strip_version_qualifier)
 
 
 def infer_pool_type(game: str, title: str, explicit_pool: str = "") -> PoolType:

@@ -276,11 +276,10 @@ def fill_reconstruction_deadlines(engine):
         maintenance_evidence = set(db.scalars(select(EventRevision.evidence_id)
             .join(Event).join(Announcement).where(Announcement.source_key == source_key, Event.kind == "version")))
 
-        latest = select(func.max(AnnouncementRevision.id)).join(Announcement).where(
+        notices = db.scalars(select(AnnouncementRevision).join(
+            Announcement, Announcement.latest_revision_id == AnnouncementRevision.id,
+        ).where(
             Announcement.source_key == source_key,
-        ).group_by(AnnouncementRevision.announcement_id)
-        notices = db.scalars(select(AnnouncementRevision).where(
-            AnnouncementRevision.id.in_(latest),
             or_(AnnouncementRevision.title.contains("重构"), AnnouncementRevision.title.contains("版本更新说明")),
         ).order_by(AnnouncementRevision.id.desc()))
         explicit = defaultdict(list)
@@ -353,11 +352,10 @@ def fill_arsenal_deadlines(engine):
             Announcement.source_key == source_key, Event.active.is_(True), Event.kind == "version",
         ).order_by(Event.starts_on, Event.id)))
 
-        latest = select(func.max(AnnouncementRevision.id)).join(Announcement).where(
+        notices = db.scalars(select(AnnouncementRevision).join(
+            Announcement, Announcement.latest_revision_id == AnnouncementRevision.id,
+        ).where(
             Announcement.source_key == source_key,
-        ).group_by(AnnouncementRevision.announcement_id)
-        notices = db.scalars(select(AnnouncementRevision).where(
-            AnnouncementRevision.id.in_(latest),
             or_(AnnouncementRevision.title.contains("申领"), AnnouncementRevision.title.contains("版本更新说明")),
         ).order_by(AnnouncementRevision.id.desc()))
         explicit = defaultdict(list)

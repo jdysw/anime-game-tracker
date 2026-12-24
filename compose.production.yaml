@@ -1,10 +1,18 @@
 name: anime-game-tracker-prod
 
-x-backend: &backend
-  image: anime-game-tracker-backend:local
+x-api-image: &api-image
+  image: anime-game-tracker-api:local
   build:
     context: .
     dockerfile: infrastructure/docker/Dockerfile
+    target: api
+
+x-worker-image: &worker-image
+  image: anime-game-tracker-worker:local
+  build:
+    context: .
+    dockerfile: infrastructure/docker/Dockerfile
+    target: worker
 
 x-database: &database
   DATABASE_URL: "postgresql+psycopg://tracker:${TRACKER_POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password}@postgres:5432/tracker"
@@ -61,7 +69,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    <<: *backend
+    <<: *api-image
     environment:
       <<: *database
     command: ["alembic", "upgrade", "head"]
@@ -69,16 +77,17 @@ services:
       postgres: {condition: service_healthy}
 
   api:
-    <<: *backend
+    <<: *api-image
     environment:
       <<: *database
+      TRACKER_CACHE_REDIS_URL: "${TRACKER_CACHE_REDIS_URL:-redis://redis:6379/1}"
       TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-}"
       TRACKER_ADMIN_USER: "${TRACKER_ADMIN_USER:-}"
       TRACKER_ADMIN_TOKEN: "${TRACKER_ADMIN_TOKEN:-}"
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
     ports: ["127.0.0.1:${TRACKER_VPS_API_PORT:-18080}:8000"]
-    volumes: [gacha-core-data:/app/.data]
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
       interval: 15s
@@ -87,9 +96,10 @@ services:
     restart: unless-stopped
 
   worker: &worker
-    <<: *backend
+    <<: *worker-image
     environment:
       <<: [*database, *queue]
+      TRACKER_CACHE_REDIS_URL: "${TRACKER_CACHE_REDIS_URL:-redis://redis:6379/1}"
       TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-}"
       TRACKER_R2_BUCKET: "${TRACKER_R2_BUCKET:-}"
       TRACKER_R2_ENDPOINT: "${TRACKER_R2_ENDPOINT:-}"
@@ -105,7 +115,6 @@ services:
       TRACKER_LLM_OUTPUT_MODE: "${TRACKER_LLM_OUTPUT_MODE:-json_schema}"
       TRACKER_LLM_REASONING_EFFORT: "${TRACKER_LLM_REASONING_EFFORT:-}"
     command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "celery", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_WORKER_CONCURRENCY:-2}", "--loglevel=INFO"]
-    volumes: [gacha-core-data:/app/.data]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -114,14 +123,17 @@ services:
 
   worker-heavy:
     <<: *worker
-    command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "heavy", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_HEAVY_CONCURRENCY:-1}", "--loglevel=INFO"]
+    command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "heavy", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_HEAVY_CONCURRENCY:-1}", "--max-tasks-per-child", "${TRACKER_HEAVY_MAX_TASKS_PER_CHILD:-50}", "--loglevel=INFO"]
+    volumes: [gacha-core-data:/app/.data]
+    cpus: ${TRACKER_HEAVY_CPUS:-1.0}
+    mem_limit: ${TRACKER_HEAVY_MEM_LIMIT:-1536m}
 
   worker-review:
     <<: *worker
     command: ["celery", "-A", "workers.tasks:app", "worker", "-Q", "review", "--pool", "${TRACKER_WORKER_POOL:-prefork}", "--concurrency", "${TRACKER_REVIEW_CONCURRENCY:-1}", "--loglevel=INFO"]
 
   beat:
-    <<: *backend
+    <<: *api-image
     environment:
       <<: *queue
       TRACKER_PAUSED_COLLECTION_SOURCES: "${TRACKER_PAUSED_COLLECTION_SOURCES-}"

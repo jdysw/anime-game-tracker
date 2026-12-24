@@ -104,7 +104,7 @@ export default function Calendar({ initialDate: serverDate, seed }: { initialDat
   const agendaRef = useRef<Schedule[] | null>(seed?.agenda ?? null);
   const listRowsRef = useRef<Schedule[] | null>(seed?.list ?? null);
   const calendarRowsRef = useRef<Schedule[] | null>(null);
-  const previewsRef = useRef<SchedulePreview[]>([]);
+  const previewsRef = useRef<SchedulePreview[]>(seed?.previews ?? []);
   const previousPreviewsRef = useRef<SchedulePreview[]>([]);
   const skipInitialListScopeKeyRef = useRef<string | null>(null);
   const syncControllerRef = useRef<ReturnType<typeof createCalendarSyncController> | null>(null);

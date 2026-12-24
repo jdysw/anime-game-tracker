@@ -14,8 +14,10 @@ def make_engine():
     engine = create_engine(url, pool_pre_ping=True)
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")
-        def enable_foreign_keys(connection, _):
+        def configure_sqlite(connection, _):
             connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA busy_timeout=5000")
     return engine
 
 

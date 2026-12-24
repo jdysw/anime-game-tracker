@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from apps.api.game_identity import actual_game_name
 from apps.api.game_registry import GAME_SPECS
-from workers.version_evidence import version_number, version_phase
+from apps.api.version_evidence import version_number, version_phase
 
 MAINTENANCE_VERSION_RE = re.compile(r"闪断更新|不停服更新|停服维护|版本更新停机维护|停机维护|热更")
 

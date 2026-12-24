@@ -7,7 +7,6 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from bs4 import BeautifulSoup
-from crawlee import ConcurrencySettings
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -65,7 +64,7 @@ def test_sequential_crawls_get_fresh_request_queues(monkeypatch):
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr(arknights, "NEWS_URL", f"http://127.0.0.1:{server.server_port}/news")
-    monkeypatch.setattr(official_pages, "ConcurrencySettings", lambda **_: ConcurrencySettings(max_concurrency=1))
+    monkeypatch.setattr(official_pages, "REQUEST_DELAY_SECONDS", 0)
     try:
         for _ in range(2):
             item, = asyncio.run(arknights.read_arknights_news())

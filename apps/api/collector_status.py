@@ -2,14 +2,29 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from apps.api.community_forecasts import FEEDS, SNAPSHOT_ID, make_candidate_key, read_forecast_snapshot_full
+from apps.api.kv_store import HEALTH_SNAPSHOT_KEY, SELFCHECK_SNAPSHOT_KEY, load_kv_snapshot
 from apps.api.models import Announcement, AnnouncementRevision, ForecastDecision, Source
+
+
+def _read_gacha_core_health(db: Session) -> dict:
+    data: dict = {}
+    if (last_refresh := load_kv_snapshot(db, HEALTH_SNAPSHOT_KEY)) is not None:
+        data["last_refresh"] = last_refresh
+    if (last_self_check := load_kv_snapshot(db, SELFCHECK_SNAPSHOT_KEY)) is not None:
+        data["last_self_check"] = last_self_check
+    if "last_refresh" not in data or "last_self_check" not in data:
+        from workers.collectors.gacha_core import load_gacha_core_health
+
+        fallback = load_gacha_core_health(db=None)
+        data.setdefault("last_refresh", fallback["last_refresh"]) if "last_refresh" in fallback else None
+        data.setdefault("last_self_check", fallback["last_self_check"]) if "last_self_check" in fallback else None
+    return data
 
 
 def collector_status(engine):
     from apps.api.models import CollectionRun
     from workers.collector_registry import SOURCE_INDEX
     from workers.collection_config import paused_collection_sources
-    from workers.collectors.gacha_core import load_gacha_core_health
 
     with Session(engine) as db:
         sources = list(db.scalars(select(Source).where(Source.region == "CN").order_by(Source.key)))
@@ -17,14 +32,13 @@ def collector_status(engine):
                         for src in SOURCE_INDEX.values()}
         source_games.update({source.key: source.game for source in sources})
         source_games.update({key: feed.game for key, feed in FEEDS.items()})
-        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
         decisions = {item.candidate_key: item for item in db.scalars(select(ForecastDecision))}
         pending_by_source: dict[str, int] = {}
         for body, source_key in db.execute(
             select(AnnouncementRevision.body, Announcement.source_key).select_from(AnnouncementRevision)
             .join(Announcement).where(
                 Announcement.source_key.in_(FEEDS), Announcement.external_id == SNAPSHOT_ID,
-                AnnouncementRevision.id.in_(latest_revisions),
+                AnnouncementRevision.id == Announcement.latest_revision_id,
             )
         ):
             try:
@@ -77,7 +91,8 @@ def collector_status(engine):
             if source_key in FEEDS:
                 entry["pending_count"] = pending_by_source.get(source_key, 0)
             runs_summary.append(entry)
+        gacha_health = _read_gacha_core_health(db)
     return {
         "sources": runs_summary,
-        "gacha_core": load_gacha_core_health(),
+        "gacha_core": gacha_health,
     }

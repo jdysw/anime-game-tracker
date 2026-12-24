@@ -8,6 +8,14 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
+from apps.api.kv_store import (
+    HEALTH_SNAPSHOT_KEY,
+    SELFCHECK_SNAPSHOT_KEY,
+    load_kv_snapshot,
+    save_kv_snapshot,
+)
 from workers.collectors.items import CollectedAnnouncement, CollectionResult
 from workers.collectors.official_pages import ArchiveUnavailable
 from workers.collectors.re1999_notice import NOTICE_URL, parse_r1999_notice
@@ -324,22 +332,31 @@ def write_snapshot(path: Path, payload: dict):
         temp.unlink(missing_ok=True)
 
 
-def run_gacha_core_self_check(games: list[str] | None = None) -> dict:
+
+
+
+def run_gacha_core_self_check(games: list[str] | None = None, *, engine=None) -> dict:
     target = games or enabled_gacha_core_games()
     result = run_gacha_core_bridge("self-check", target, timeout=120)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     write_snapshot(SELFCHECK_FILE, result)
+    save_kv_snapshot(engine, SELFCHECK_SNAPSHOT_KEY, result)
     return result
 
 
-def load_gacha_core_health() -> dict:
+def load_gacha_core_health(db: Session | None = None) -> dict:
     data: dict = {}
-    if HEALTH_FILE.exists():
+    if db is not None:
+        if (last_refresh := load_kv_snapshot(db, HEALTH_SNAPSHOT_KEY)) is not None:
+            data["last_refresh"] = last_refresh
+        if (last_self_check := load_kv_snapshot(db, SELFCHECK_SNAPSHOT_KEY)) is not None:
+            data["last_self_check"] = last_self_check
+    if "last_refresh" not in data and HEALTH_FILE.exists():
         try:
             data["last_refresh"] = json.loads(HEALTH_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             logging.getLogger(__name__).warning("Unreadable gacha health snapshot", exc_info=True)
-    if SELFCHECK_FILE.exists():
+    if "last_self_check" not in data and SELFCHECK_FILE.exists():
         try:
             data["last_self_check"] = json.loads(SELFCHECK_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -347,7 +364,7 @@ def load_gacha_core_health() -> dict:
     return data
 
 
-async def read_gacha_core() -> CollectionResult:
+async def read_gacha_core(*, engine=None) -> CollectionResult:
     games = enabled_gacha_core_games()
     payload = run_gacha_core_bridge("refresh", games, timeout=90)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -360,6 +377,7 @@ async def read_gacha_core() -> CollectionResult:
         "health": payload.get("health"),
     }
     write_snapshot(HEALTH_FILE, health_snapshot)
+    save_kv_snapshot(engine, HEALTH_SNAPSHOT_KEY, health_snapshot)
     health = payload.get("health") or {}
     details = health.get("details") or {}
     if not isinstance(details, dict):

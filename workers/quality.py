@@ -6,12 +6,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from apps.api.models import (
+    Announcement,
     AnnouncementRevision,
     CollectionRun,
     Event,
     EventProposalBatch,
     EventProposalReview,
 )
+from apps.api.time_utils import format_utc_iso
 from workers.collection_config import paused_collection_sources
 from workers.collector_registry import GROUPS
 from workers.publishers.candidate_policy import subject
@@ -69,11 +71,12 @@ def quality_issues(db: Session, now: datetime):
             if now - finished > timedelta(seconds=max(3 * interval, 1800)):
                 issues.append((key, "stale"))
     # Check only current revisions. Older superseded posters are not actionable.
-    current = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
-    slow_ocr = db.scalar(select(func.count()).select_from(AnnouncementRevision).where(
-        AnnouncementRevision.id.in_(current),
+    current = select(Announcement.latest_revision_id).where(Announcement.latest_revision_id.is_not(None))
+    slow_ocr = db.scalar(select(func.count()).select_from(AnnouncementRevision).join(
+        Announcement, Announcement.latest_revision_id == AnnouncementRevision.id,
+    ).where(
         AnnouncementRevision.content_kind == "official_media",
-        AnnouncementRevision.observed_at < (now - timedelta(hours=6)).isoformat(),
+        AnnouncementRevision.observed_at < format_utc_iso(now - timedelta(hours=6)),
         AnnouncementRevision.ocr_status.is_(None) |
         AnnouncementRevision.ocr_status.in_(("queued", "retry", "failed")),
     ))
@@ -85,7 +88,7 @@ def quality_issues(db: Session, now: datetime):
     size = func.json_array_length(EventProposalBatch.candidates)
     backlog = db.scalar(select(func.count()).select_from(EventProposalBatch).where(
         EventProposalBatch.announcement_revision_id.in_(current),
-        EventProposalBatch.created_at < (now - timedelta(hours=24)).isoformat(),
+        EventProposalBatch.created_at < format_utc_iso(now - timedelta(hours=24)),
         size > reviewed,
     ))
     if backlog:

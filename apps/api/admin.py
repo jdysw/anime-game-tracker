@@ -34,6 +34,8 @@ from apps.api.models import (
     ManualPreview,
     Source,
 )
+from apps.api.response_cache import bump_public_cache_version
+from apps.api.time_utils import utc_now_iso
 from apps.api.title_normalization import normalize_event_title, validate_event_title
 from apps.api.version_context import banner_phase_from_text
 from workers.collection_status import collection_status
@@ -141,12 +143,11 @@ def _official_forecast_replacement(candidate, previews):
 
 
 def _list_forecast_candidates(db: Session, previews=()) -> dict:
-    latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     snapshots = db.execute(
         select(AnnouncementRevision.body, Source, Announcement.observed_at).select_from(AnnouncementRevision)
         .join(Announcement).join(Source).where(
             Source.key.in_(FEEDS), Source.region == "CN", Announcement.external_id == SNAPSHOT_ID,
-            AnnouncementRevision.id.in_(latest_revisions),
+            AnnouncementRevision.id == Announcement.latest_revision_id,
         )
     ).all()
     decisions = {item.candidate_key: item for item in db.scalars(select(ForecastDecision))}
@@ -254,21 +255,24 @@ def review_router(get_engine, get_previews):
                 withdraw_reservation(db, event_id, payload.observed_at, operator)
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
+        bump_public_cache_version()
         return {"event_id": event_id}
 
     @router.get("/coverage")
     def coverage():
         from workers.collection_status import coverage_matrix
 
+        previews = get_previews()
         with Session(get_engine()) as db:
-            return coverage_matrix(db, get_previews())
+            return coverage_matrix(db, previews)
 
     @router.get("/version-audit")
     def audit_versions():
         from workers.version_coverage_audit import version_audit
 
+        previews = get_previews()
         with Session(get_engine()) as db:
-            return version_audit(db, get_previews())
+            return version_audit(db, previews)
 
     @router.post("/launch-leads/{game_id}/publish")
     def publish_lead(game_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")], payload: LaunchLeadDecision,
@@ -281,6 +285,7 @@ def review_router(get_engine, get_previews):
                                            payload.evidence, payload.start, operator)
         except ValueError as error:
             raise HTTPException(422, str(error), headers={"Cache-Control": "no-store"}) from None
+        bump_public_cache_version()
         return {"event_id": event_id}
 
     @router.get("/batches")
@@ -307,6 +312,7 @@ def review_router(get_engine, get_previews):
             raise HTTPException(409, str(error), headers={"Cache-Control": "no-store"}) from None
         except ValueError as error:
             raise HTTPException(422, str(error), headers={"Cache-Control": "no-store"}) from None
+        bump_public_cache_version()
         with Session(get_engine()) as db:
             return batch_details(db, batch_id, include_body=True)
 
@@ -327,6 +333,7 @@ def review_router(get_engine, get_previews):
             if payload.status == "reset":
                 if existing is not None:
                     db.delete(existing)
+                bump_public_cache_version()
                 return {"status": "reset", "candidate_key": payload.candidate_key}
             clean_title = (payload.title or "").strip() or None
             if payload.status == "approved" and not clean_title:
@@ -334,7 +341,7 @@ def review_router(get_engine, get_previews):
             clean_aliases = [alias.strip() for alias in (payload.aliases or []) if alias.strip()]
             if clean_title and clean_title not in clean_aliases:
                 clean_aliases.insert(0, clean_title)
-            now_iso = datetime.now(timezone.utc).isoformat()
+            now_iso = utc_now_iso()
             if existing is None:
                 db.add(ForecastDecision(
                     candidate_key=payload.candidate_key,
@@ -356,6 +363,7 @@ def review_router(get_engine, get_previews):
                 existing.aliases = clean_aliases or None
                 existing.reviewer = operator
                 existing.reviewed_at = now_iso
+        bump_public_cache_version()
         return {"status": payload.status, "candidate_key": payload.candidate_key}
 
     @router.post("/previews")
@@ -399,7 +407,7 @@ def review_router(get_engine, get_previews):
             source=clean_source,
             url=payload.url.strip(),
             created_by=operator,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=utc_now_iso(),
         )
         with Session(get_engine()) as db, db.begin():
             db.add(row)
@@ -407,6 +415,7 @@ def review_router(get_engine, get_previews):
             preview_id = row.id
             preview_kind = row.kind
             preview_pool = row.pool
+        bump_public_cache_version()
         return {"id": preview_id, "status": "created", "kind": preview_kind, "pool": preview_pool}
 
     @router.delete("/previews/{preview_id}")
@@ -416,6 +425,7 @@ def review_router(get_engine, get_previews):
             if row is None:
                 raise HTTPException(404, "手动预告不存在", headers={"Cache-Control": "no-store"})
             db.delete(row)
+        bump_public_cache_version()
         return {"id": preview_id, "status": "deleted"}
 
     return router

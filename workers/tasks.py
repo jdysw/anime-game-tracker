@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -5,36 +6,21 @@ from uuid import uuid4
 from celery import Celery
 from celery.exceptions import Retry
 from celery.schedules import schedstate, schedule as IntervalSchedule
+from celery.signals import worker_process_init, worker_process_shutdown
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from workers.collector_registry import GROUPS, TAPTAP_KEYS, review_jobs, task_queue
 from apps.api.db import make_engine
 from apps.api.models import CollectionRun
-from workers.cn_games_review import run_cn_game_review
+from apps.api.response_cache import bump_public_cache_version
 from workers.collection_config import paused_collection_sources
 from workers.collection_runs import CollectionFailed, collect, finish_run, start_run, timestamp
-from workers.arknights_auto import run_auto_review, run_story_version_review
-from workers.bilibili_dynamics_review import run_bilibili_dynamics_review
 from workers.collectors.bilibili_dynamics import BILIBILI_DYNAMIC_SOURCES
 from workers.collectors.gacha_core import run_gacha_core_self_check
-from workers.collectors.silverpalace import SILVERPALACE_SOURCE
-from workers.endfield_review import run_endfield_review
-from workers.extract_cli import extract_uncovered_revisions
-from workers.ffxiv_review import run_ffxiv_review
-from workers.gacha_core_review import run_gacha_core_review
-from workers.silverpalace_banner_review import review_silverpalace_banners
-from workers.genshin_review import run_genshin_review
 from workers.genshin_links import sync_genshin_links as resolve_genshin_links
-from workers.launch_review import review_launch_source
-from workers.livestream_review import run_bilibili_livestream_review
-from workers.mihoyo_review import run_mihoyo_review
-from workers.ocr import ocr_pending_revisions
-from workers.promilia_review import run_promilia_review
 from workers.review_completion import complete_unreviewed
-from workers.snapshot_archive import ObjectArchive, archive_pending
-from workers.sra_review import run_sra_review
-from workers.taptap_review import run_taptap_launch_review
+from workers.review_registry import run_reviewer
 
 MAX_RETRIES = 3
 BILIBILI_DYNAMIC_KEYS = tuple(source["source_key"] for source in BILIBILI_DYNAMIC_SOURCES.values())
@@ -140,194 +126,173 @@ app.conf.update(
 )
 
 
-@app.task
-def review_arknights():
+_WORKER_ENGINE = None
+
+
+@worker_process_init.connect
+def _init_worker_engine(**_kwargs):
+    global _WORKER_ENGINE
+    _WORKER_ENGINE = make_engine()
+
+
+@worker_process_shutdown.connect
+def _shutdown_worker_engine(**_kwargs):
+    global _WORKER_ENGINE
+    if _WORKER_ENGINE is not None:
+        _WORKER_ENGINE.dispose()
+        _WORKER_ENGINE = None
+
+
+@contextmanager
+def _task_engine(*, invalidate_cache: bool = False):
+    if _WORKER_ENGINE is not None:
+        yield _WORKER_ENGINE
+        if invalidate_cache:
+            bump_public_cache_version()
+        return
     engine = make_engine()
     try:
-        result = run_auto_review(engine)
-        story = run_story_version_review(engine)
-        return {**result, "story_versions_published": story["published"], "story_versions_needing_review": story["needs_review"]}
+        yield engine
     finally:
         engine.dispose()
+    if invalidate_cache:
+        bump_public_cache_version()
+
+
+@app.task
+def run_registered_review(reviewer_key: str, *args):
+    with _task_engine(invalidate_cache=True) as engine:
+        return run_reviewer(reviewer_key, engine, *args)
+
+
+@app.task
+def review_arknights():
+    return run_registered_review("arknights")
 
 
 @app.task
 def review_endfield():
-    engine = make_engine()
-    try:
-        return run_endfield_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("endfield")
 
 
 @app.task
 def review_mihoyo(game):
-    engine = make_engine()
-    try:
-        return run_mihoyo_review(engine, game)
-    finally:
-        engine.dispose()
+    return run_registered_review("mihoyo", game)
 
 
 @app.task
 def sync_genshin_links():
-    engine = make_engine()
-    try:
+    with _task_engine(invalidate_cache=True) as engine:
         return resolve_genshin_links(engine)
-    finally:
-        engine.dispose()
 
 
 @app.task
 def review_genshin():
-    engine = make_engine()
-    try:
-        return run_genshin_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("genshin")
 
 
 @app.task
 def review_cn_game(game):
-    engine = make_engine()
-    try:
-        return run_cn_game_review(engine, game)
-    finally:
-        engine.dispose()
+    return run_registered_review("cn_game", game)
 
 
 @app.task
 def review_taptap_launches():
-    engine = make_engine()
-    try:
-        return run_taptap_launch_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("taptap_launches")
 
 
 @app.task
 def review_bilibili_livestreams():
-    engine = make_engine()
-    try:
-        return run_bilibili_livestream_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("bilibili_livestreams")
 
 
 @app.task
 def complete_review():
     from apps.api.admin import _list_forecast_candidates
-    from apps.api.main import upcoming_previews
+    from apps.api.preview_queries import read_upcoming_previews
 
-    engine = make_engine()
-    try:
+    with _task_engine(invalidate_cache=True) as engine:
         result = complete_unreviewed(engine)
-        previews = upcoming_previews()
         with Session(engine) as db, db.begin():
+            previews = read_upcoming_previews(db)
             _list_forecast_candidates(db, previews)
         return result
-    finally:
-        engine.dispose()
 
 
 @app.task
 def review_silverpalace():
-    engine = make_engine()
-    try:
-        result = review_launch_source(engine, SILVERPALACE_SOURCE)
-        banners = review_silverpalace_banners(engine, SILVERPALACE_SOURCE)
-        return {key: value + banners[key] for key, value in result.items()}
-    finally:
-        engine.dispose()
+    return run_registered_review("silverpalace")
 
 
 @app.task(soft_time_limit=540, time_limit=600)
 def ocr_media():
-    engine = make_engine()
-    try:
-        return ocr_pending_revisions(engine, limit=3)
-    finally:
-        engine.dispose()
+    from workers.ocr import ocr_pending_revisions
+
+    with _task_engine() as engine:
+        result = ocr_pending_revisions(engine, limit=3)
+    if result.get("done", 0) > 0:
+        bump_public_cache_version()
+    return result
 
 
 @app.task
 def extract_llm_pending():
-    engine = make_engine()
-    try:
+    from workers.extract_cli import extract_uncovered_revisions
+
+    with _task_engine() as engine:
         return extract_uncovered_revisions(engine, os.getenv("TRACKER_LLM_MODEL"), limit=3)
-    finally:
-        engine.dispose()
 
 
 @app.task
 def archive_snapshots():
+    from workers.snapshot_archive import ObjectArchive, archive_pending
+
     storage = ObjectArchive.from_env()
     if storage is None:
         return {"status": "disabled"}
-    engine = make_engine()
     try:
-        return archive_pending(engine, storage)
+        with _task_engine() as engine:
+            return archive_pending(engine, storage)
     finally:
-        engine.dispose()
         storage.client.close()
 
 
 @app.task
 def review_gacha_core():
-    engine = make_engine()
-    try:
-        return run_gacha_core_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("gacha_core")
 
 
 @app.task
 def self_check_gacha_core():
-    return run_gacha_core_self_check()
+    with _task_engine() as engine:
+        return run_gacha_core_self_check(engine=engine)
 
 
 @app.task
 def review_promilia():
-    engine = make_engine()
-    try:
-        return run_promilia_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("promilia")
 
 
 @app.task
 def review_ffxiv():
-    engine = make_engine()
-    try:
-        return run_ffxiv_review(engine)
-    finally:
-        engine.dispose()
+    return run_registered_review("ffxiv")
 
 
 @app.task
 def review_sra(game_id):
-    engine = make_engine()
-    try:
-        return run_sra_review(engine, game_id)
-    finally:
-        engine.dispose()
+    return run_registered_review("sra", game_id)
 
 
 @app.task
 def review_bilibili_dynamics(game_key):
-    engine = make_engine()
-    try:
-        return run_bilibili_dynamics_review(engine, game_key)
-    finally:
-        engine.dispose()
+    return run_registered_review("bilibili_dynamics", game_key)
 
 
 @app.task(bind=True, max_retries=MAX_RETRIES)
 def ingest_feed(self, location, *, trigger="queued", **source):
     if trigger == "scheduled" and source["source_key"] in paused_collection_sources():
         return {"status": "skipped", "reason": "source_paused"}
-    engine = make_engine()
-    try:
+    with _task_engine() as engine:
         if trigger == "scheduled" and source["source_key"] in TAPTAP_KEYS:
             # Retry a blocked public page at most once per six hours, without hiding its failure.
             with Session(engine) as db:
@@ -366,8 +331,6 @@ def ingest_feed(self, location, *, trigger="queued", **source):
             except Exception:
                 finish_run(engine, run_id, "failed", prior="retrying", error_code="retry_dispatch")
                 raise
-    finally:
-        engine.dispose()
 
 
 @app.task
@@ -377,8 +340,7 @@ def check_calendar_quality():
     from workers.collection_status import coverage_gaps
     from workers.reservation_status import missing_reservations
 
-    engine = make_engine()
-    try:
+    with _task_engine() as engine:
         with Session(engine) as db:
             issues = quality_issues(db, datetime.now(timezone.utc))
             issues.extend((gap["game"], "missing_version") for gap in coverage_gaps(db))
@@ -386,5 +348,3 @@ def check_calendar_quality():
         if issues:
             logging.getLogger(__name__).warning("calendar_quality issues=%s", issues)
         return len(issues)
-    finally:
-        engine.dispose()

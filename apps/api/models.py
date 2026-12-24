@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint, event, or_, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from apps.api.db import Base
@@ -25,6 +25,7 @@ class Announcement(Base):
     external_id: Mapped[str] = mapped_column(String(64))
     observed_at: Mapped[str] = mapped_column(String(32))
     official_url: Mapped[str | None] = mapped_column(Text)
+    latest_revision_id: Mapped[int | None] = mapped_column(index=True)
 
     def public_url(self, fallback: str) -> str:
         if self.official_url:
@@ -60,12 +61,31 @@ class AnnouncementRevision(Base):
             "ix_announcement_revisions_archive_pending", "archive_available_at", "id",
             sqlite_where=text("archive_key IS NULL"), postgresql_where=text("archive_key IS NULL"),
         ),
+        Index("ix_announcement_revisions_announcement_id_id", "announcement_id", "id"),
+    )
+
+
+@event.listens_for(AnnouncementRevision, "after_insert")
+def _sync_announcement_latest_revision(_mapper, connection, target):
+    connection.execute(
+        update(Announcement)
+        .where(
+            Announcement.id == target.announcement_id,
+            or_(
+                Announcement.latest_revision_id.is_(None),
+                Announcement.latest_revision_id < target.id,
+            ),
+        )
+        .values(latest_revision_id=target.id)
     )
 
 
 class Event(Base):
     __tablename__ = "events"
-    __table_args__ = (UniqueConstraint("announcement_id", "event_key"),)
+    __table_args__ = (
+        UniqueConstraint("announcement_id", "event_key"),
+        Index("ix_events_active_kind_starts_on", "active", "kind", "starts_on"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"))
@@ -74,8 +94,8 @@ class Event(Base):
     title: Mapped[str] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(String(32))
     starts_on: Mapped[date] = mapped_column(Date, index=True)
-    ends_on: Mapped[date | None] = mapped_column(Date)
-    evidence_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"))
+    ends_on: Mapped[date | None] = mapped_column(Date, index=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("announcement_revisions.id"), index=True)
     starts_at: Mapped[str | None] = mapped_column(String(5))
     ends_at: Mapped[str | None] = mapped_column(String(5))
     evidence_excerpt: Mapped[str | None] = mapped_column(Text)
@@ -199,3 +219,11 @@ class ManualPreview(Base):
     url: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[str] = mapped_column(String(32))
+
+
+class KvSnapshot(Base):
+    __tablename__ = "kv_snapshots"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[str] = mapped_column(String(32))

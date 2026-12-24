@@ -194,13 +194,12 @@ def collection_status(db, *, before=None):
     history = db.execute(history_query.order_by(run.id.desc()).limit(31)).mappings().all()
     ocr = {}
     if before is None:
-        latest_revisions = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
         ocr_state = func.coalesce(AnnouncementRevision.ocr_status, "pending")
         ocr = dict(db.execute(select(ocr_state, func.count()).select_from(AnnouncementRevision)
             .join(Announcement).where(
                 Announcement.source_key.like("%-cn-bili"),
                 AnnouncementRevision.content_kind == "official_media",
-                AnnouncementRevision.id.in_(latest_revisions),
+                AnnouncementRevision.id == Announcement.latest_revision_id,
             ).group_by(ocr_state)).all())
     return {
         "missing_reservations": missing_reservations(db) if before is None else [],

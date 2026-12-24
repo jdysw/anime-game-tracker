@@ -17,7 +17,7 @@ from apps.api.community_forecasts import (
 from apps.api.game_identity import actual_game_name
 from apps.api.game_registry import OFFICIAL_SOURCES, infer_pool_type
 from apps.api.title_normalization import normalize_event_title
-from workers.version_evidence import version_number, version_phase
+from apps.api.version_evidence import version_number, version_phase
 
 
 @dataclass(frozen=True)

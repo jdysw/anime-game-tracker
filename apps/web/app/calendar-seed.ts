@@ -26,9 +26,12 @@ export async function calendarSeed(day: string): Promise<CalendarSeed> {
   const events = "/events?start=" + day + "&hide_other_activities=false&include_ongoing_versions=true";
   const agendaEnd = new Date(day + "T00:00:00Z");
   agendaEnd.setUTCDate(agendaEnd.getUTCDate() + 8);
-  const [games, previews, agenda, list] = await Promise.all([
-    read<string>("/games", 600), read<SchedulePreview>("/schedule-previews?as_of=" + day),
-    read<Schedule>(events + "&end=" + agendaEnd.toISOString().slice(0, 10)), read<Schedule>(events + "&all_future=true"),
+  const agendaEndIso = agendaEnd.toISOString().slice(0, 10);
+  const [games, previews, list] = await Promise.all([
+    read<string>("/games", 600),
+    read<SchedulePreview>("/schedule-previews?as_of=" + day),
+    read<Schedule>(events + "&all_future=true"),
   ]);
+  const agenda = list ? list.filter((item) => item.starts_on < agendaEndIso) : undefined;
   return { games, previews, agenda, list };
 }

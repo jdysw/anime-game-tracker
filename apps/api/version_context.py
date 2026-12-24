@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from apps.api.calendar_visibility import activity_type
 from apps.api.game_identity import actual_game_name
-from workers.version_evidence import version_number, version_phase
+from apps.api.version_evidence import version_number, version_phase
 
 VERSION_HASHTAG = re.compile(r"#重返未来(\d+\.\d+)(?:新主线|版本)[^#]*#")
 QUOTED_NAME = re.compile(r"「([^」]{2,36})」")

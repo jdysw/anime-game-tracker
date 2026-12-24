@@ -8,6 +8,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from apps.api.models import Announcement, AnnouncementRevision, Event, Source
+from apps.api.response_cache import bump_public_cache_version
+from apps.api.time_utils import utc_now_iso
 from workers.collectors.items import CollectionResult
 from workers.collector_registry import DISCOVERY, read_collector
 from workers.collectors.rss import read_feed
@@ -20,7 +22,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
            publish_structured=False, collector="rss"):
     if collector in DISCOVERY:
         return DISCOVERY[collector]()
-    observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    observed_at = utc_now_iso()
     skipped_articles = []
     if collector == "rss":
         items = read_feed(location)
@@ -72,6 +74,7 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
                 )
                 db.add(revision)
                 db.flush()
+                announcement.latest_revision_id = revision.id
                 counts["announcements"] += 1
             elif collector == "bilibili_livestreams":
                 restore_reservation(db, announcement, revision)
@@ -82,6 +85,8 @@ def ingest(engine, location, *, source_key, source_name, game, source_url,
                     counts["rejected"] += 1
                     continue
                 counts["events"] += reconcile(db, announcement.id, revision.id, candidates)
+    if counts["announcements"] > 0 or counts["events"] > 0:
+        bump_public_cache_version()
     return counts
 
 

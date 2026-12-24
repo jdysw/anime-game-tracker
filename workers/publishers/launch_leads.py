@@ -53,6 +53,7 @@ def publish_launch_lead(engine, game_id, game, official_url, evidence, start, op
                                             content_kind="official_article")
             db.add(revision)
             db.flush()
+            announcement.latest_revision_id = revision.id
         batch = db.scalar(select(EventProposalBatch).filter_by(
             announcement_revision_id=revision.id, extractor="manual-launch-lead", model="operator",
         ))

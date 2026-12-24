@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-
+import logging
 import subprocess
 
 import httpx
@@ -7,6 +7,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from apps.api.models import CollectionRun
+from apps.api.time_utils import format_utc_iso
 from workers.collectors.official_pages import ArchiveUnavailable, PageUnavailable
 from workers.publishers.ingest import ingest
 
@@ -38,7 +39,7 @@ def error_message(code):
 
 
 def timestamp(moment):
-    return moment.isoformat(timespec="microseconds")
+    return format_utc_iso(moment)
 
 
 class CollectionFailed(Exception):
@@ -112,6 +113,10 @@ def collect(engine, run_id, location, source, *, can_retry):
         counts = ingest(engine, location, **source)
     except Exception as error:
         failure = classify(error)
+        if failure.code == "internal":
+            logging.getLogger(__name__).exception(
+                "Unhandled error in collection run %s (source=%s)", run_id, source.get("source_key"),
+            )
         status = "retrying" if can_retry and failure.retryable else "failed"
         finish_run(engine, run_id, status, error_code=failure.code)
         raise failure from None

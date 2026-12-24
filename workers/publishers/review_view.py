@@ -16,7 +16,7 @@ from workers.publishers.review import WITHHELD
 
 
 def current_revisions(*, include_unrecognized_media=False):
-    latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
+    latest = select(Announcement.latest_revision_id).where(Announcement.latest_revision_id.is_not(None))
     return select(AnnouncementRevision).where(
         AnnouncementRevision.id.in_(latest),
         or_(

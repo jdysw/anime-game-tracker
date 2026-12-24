@@ -73,13 +73,12 @@ def cms_data(client, path, **parameters):
 
 
 def sync_genshin_links(engine):
-    latest = select(func.max(AnnouncementRevision.id)).group_by(AnnouncementRevision.announcement_id)
     with Session(engine) as db:
         missing = db.execute(select(
             Announcement.id, AnnouncementRevision.title, AnnouncementRevision.body,
-        ).join(AnnouncementRevision).where(
+        ).join(AnnouncementRevision, Announcement.latest_revision_id == AnnouncementRevision.id).where(
             Announcement.source_key == "genshin-cn", Announcement.official_url.is_(None),
-            AnnouncementRevision.id.in_(latest), AnnouncementRevision.content_kind == "official_article",
+            AnnouncementRevision.content_kind == "official_article",
         ).order_by(AnnouncementRevision.id.desc()).limit(60)).all()
     if not missing:
         return {"checked": 0, "linked": 0}
